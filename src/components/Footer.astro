@@ -1,6 +1,6 @@
 ---
 import type { ContactInfo, StoreHours } from '@/lib/settings';
-import { getTodayHoliday, getUpcomingHolidays, formatHoursShort } from '@/lib/settings';
+import { getTodayHoliday, getUpcomingHolidays, formatHoursLines } from '@/lib/settings';
 
 interface Props {
   contact?: ContactInfo | null;
@@ -16,7 +16,7 @@ const instagramUrl = contact?.instagramUrl || 'https://www.instagram.com/sunnyan
 const facebookUrl = contact?.facebookUrl || 'https://www.facebook.com/sunnyandranney/';
 const phoneDigits = phone.replace(/\D/g, '');
 
-const hoursLine = hours ? formatHoursShort(hours) : null;
+const hoursLines = hours ? formatHoursLines(hours) : null;
 
 // Compact holiday notice: today's holiday, else the next one within 7 days.
 const todayHoliday = hours ? getTodayHoliday(hours) : null;
@@ -129,8 +129,8 @@ if (todayHoliday) {
             {holidayNotice && (
               <li class="footer__notice"><span class="footer__badge">{holidayNotice}</span></li>
             )}
-            {hoursLine && (
-              <li class="footer__hours-line">{hoursLine}</li>
+            {hoursLines && hoursLines.length > 0 && (
+              <li class="footer__hours-line">{hoursLines.map((line) => <span>{line}</span>)}</li>
             )}
             <li><a href="/visit/">Directions &amp; Map</a></li>
           </ul>
@@ -392,10 +392,12 @@ if (todayHoliday) {
   .footer__hours-line {
     color: #A0A09D;
     font-size: 0.85rem;
+    line-height: 1.6;
     padding: 0.25rem 0;
     min-height: 44px;
     display: flex;
-    align-items: center;
+    flex-direction: column;
+    justify-content: center;
   }
 
   .footer__nav a:focus-visible {

@@ -1,6 +1,6 @@
 ---
 import Base from '@/layouts/Base.astro';
-import { getContactStatic, getHoursStatic, getReviewsStatic, formatHoursShort, toOpeningHoursSpecification } from '@/lib/settings';
+import { getContactStatic, getHoursStatic, getReviewsStatic, formatHoursShort, formatHoursLines, toOpeningHoursSpecification } from '@/lib/settings';
 import { fetchGooglePlaceData } from '@/lib/google-places';
 import { cfImage, cfSrcset } from '@/lib/images';
 
@@ -17,7 +17,11 @@ const state = contact?.state || 'GA';
 const zip = contact?.zip || '30075';
 const phone = contact?.phone || '678.888.5140';
 const phoneDigits = phone.replace(/\D/g, '');
-const hoursLine = hours ? formatHoursShort(hours) : 'Tue–Sat 10am–5pm';
+const hoursLine = hours ? formatHoursShort(hours) : 'Tue–Sat, 10am–5pm; Sun & Mon, 11am–2pm';
+const hoursLines = hours ? formatHoursLines(hours) : ['Tue–Sat, 10am–5pm', 'Sun & Mon, 11am–2pm'];
+// From the same hours: the page said "Open 5 days/week" and "Closed Sunday and Monday" after Google's
+// hours opened those days (Nov 2026)
+const openDays = hours ? hours.days.filter((d) => !d.closed).length : 7;
 
 const rating = livePlace?.rating ?? reviewsSetting?.googleRating ?? 5.0;
 const reviewCount = livePlace?.reviewCount ?? reviewsSetting?.reviewCount ?? 75;
@@ -41,7 +45,7 @@ const faqs = [
   },
   {
     q: 'What are your showroom hours?',
-    a: `${hoursLine}. Closed Sunday and Monday. Call ${phone} or check our Google Business Profile for holiday hours.`,
+    a: `${hoursLine}. Call ${phone} or check our Google Business Profile for holiday hours.`,
   },
   {
     q: 'Do you deliver furniture in the Roswell and Atlanta area?',
@@ -232,7 +236,7 @@ const neighborhoods = [
           </div>
           <div class="roswell__meta-item">
             <span class="roswell__meta-label">Hours</span>
-            <span>{hoursLine}</span>
+            {hoursLines.map((line) => <span>{line}</span>)}
           </div>
           <div class="roswell__meta-item">
             <span class="roswell__meta-label">Phone</span>
@@ -289,7 +293,7 @@ const neighborhoods = [
           <li><strong>100% of profits to charity</strong> — purchase = a child's bedroom makeover.</li>
           <li><strong>Pickup + delivery referral</strong> — collect in Roswell, or we'll connect you with a local delivery service.</li>
           <li><strong>Designer trade welcome</strong> — we work with local interior designers.</li>
-          <li><strong>Open 5 days/week</strong> — {hoursLine}.</li>
+          <li><strong>Open {openDays === 7 ? 'every day' : `${openDays} days a week`}</strong> — {hoursLine}.</li>
         </ul>
       </div>
     </section>

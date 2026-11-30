@@ -4,7 +4,7 @@
  * Each city page passes unique prose + data; shared layout, schema, and reviews.
  */
 import Base from '@/layouts/Base.astro';
-import { getContactStatic, getHoursStatic, getReviewsStatic, formatHoursShort, toOpeningHoursSpecification } from '@/lib/settings';
+import { getContactStatic, getHoursStatic, getReviewsStatic, formatHoursShort, formatHoursLines, toOpeningHoursSpecification } from '@/lib/settings';
 import { fetchGooglePlaceData } from '@/lib/google-places';
 import { cfImage, cfSrcset } from '@/lib/images';
 
@@ -23,7 +23,7 @@ export interface Props {
   directions: string;         // prose directions FROM that city
   landmarks: string[];        // 4-6 landmarks
   neighborhoods: string[];    // 5-8 neighborhoods within the city
-  faqs: FAQ[];                // 5-6 FAQ entries
+  faqs: FAQ[];                // 5 FAQ entries; the hours one is added below from the live hours
   cityLat: number;
   cityLng: number;
   otherCities: Array<{ name: string; slug: string }>; // for internal linking
@@ -44,7 +44,8 @@ const storeState = contact?.state || 'GA';
 const zip = contact?.zip || '30075';
 const phone = contact?.phone || '678.888.5140';
 const phoneDigits = phone.replace(/\D/g, '');
-const hoursLine = hours ? formatHoursShort(hours) : 'Tue–Sat 10am–5pm';
+const hoursLine = hours ? formatHoursShort(hours) : 'Tue–Sat, 10am–5pm; Sun & Mon, 11am–2pm';
+const hoursLines = hours ? formatHoursLines(hours) : ['Tue–Sat, 10am–5pm', 'Sun & Mon, 11am–2pm'];
 
 const rating = livePlace?.rating ?? reviewsSetting?.googleRating ?? 5.0;
 const reviewCount = livePlace?.reviewCount ?? reviewsSetting?.reviewCount ?? 75;
@@ -125,10 +126,17 @@ const breadcrumbSchema = {
   ],
 };
 
+// The hours question answers from Google's hours: each page had "Tuesday–Thursday 10am–5pm,
+// Friday–Saturday 10am–6pm. Closed Sunday and Monday." typed in, long after they changed (Nov 2026)
+const faqs: FAQ[] = [
+  ...p.faqs,
+  { q: 'What are your showroom hours?', a: `${hoursLine}. Call ${phone} for holiday hours.` },
+];
+
 const faqSchema = {
   '@context': 'https://schema.org',
   '@type': 'FAQPage',
-  mainEntity: p.faqs.map(f => ({
+  mainEntity: faqs.map(f => ({
     '@type': 'Question',
     name: f.q,
     acceptedAnswer: { '@type': 'Answer', text: f.a },
@@ -172,7 +180,7 @@ const faqSchema = {
             </div>
             <div class="city__meta-item">
               <span class="city__meta-label">Hours</span>
-              <span>{hoursLine}</span>
+              {hoursLines.map((line) => <span>{line}</span>)}
             </div>
             <div class="city__meta-item">
               <span class="city__meta-label">Phone</span>
@@ -323,7 +331,7 @@ const faqSchema = {
       <div class="container">
         <h2>Frequently Asked Questions</h2>
         <div class="city__faq">
-          {p.faqs.map(f => (
+          {faqs.map(f => (
             <details>
               <summary>{f.q}</summary>
               <p>{f.a}</p>
