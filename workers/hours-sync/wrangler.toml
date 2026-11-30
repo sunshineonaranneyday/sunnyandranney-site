@@ -11,9 +11,24 @@ binding = "DB"
 database_name = "sunnyandranney-db"
 database_id = "a3fbfba9-569c-4dae-af1a-4a1f290963f7"
 
+# Cloudflare Email Service, for the Apple Maps hours emails (src/lib/apple-hours-run.mjs).
+# mail.sunnyandranney.com is onboarded to Email Sending, as for the sales-tax worker.
+[[send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["reports@mail.sunnyandranney.com"]
+
+[observability]
+enabled = true
+
 # Secrets — set via wrangler secret put --config workers/hours-sync/wrangler.toml
 #   GOOGLE_PLACES_API_KEY  (required)
 #   GOOGLE_PLACE_ID        (required)
 #   CF_ACCOUNT_ID          (optional — for review avatar caching to CF Images)
 #   CF_IMAGES_TOKEN        (optional — for review avatar caching to CF Images)
 #   SYNC_SECRET            (optional — required only for POST /sync manual trigger)
+#   APPLE_HOURS_SECRET     the Apple Maps hours Action's key for POST /apple (also a GitHub
+#                          Actions secret of the same name)
+#   APPLE_HOURS_TO         who gets the changes to make in Apple Business, comma-separated
+#   APPLE_HOURS_ALERT_TO   who hears when the check itself can't read Apple Maps (optional;
+#                          APPLE_HOURS_TO when it isn't set)
+# The addresses are secrets only to keep them out of this public repo.

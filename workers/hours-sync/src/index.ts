@@ -9,7 +9,16 @@
  * POST /sync: manual sync trigger (X-Sync-Secret header required).
  *
  * Stale-while-revalidate: if Google errors, the existing D1 row is preserved.
+ *
+ * Apple Maps (src/lib/apple-hours-run.mjs): each morning the Apple Maps hours GitHub
+ * Action posts the store's Apple Maps page to POST /apple (X-Apple-Hours-Secret), and
+ * the worker compares Apple's hours with Google's and emails APPLE_HOURS_TO the
+ * changes to make in Apple Business. GET /apple shows the last check. The cron here
+ * also notices when the Action has gone quiet for 3 days.
  */
+
+// @ts-ignore: plain JS module shared with the Action's script and the tests
+import { appleStatus, checkForSilence, runAppleCheck } from '../../../src/lib/apple-hours-run.mjs';
 
 interface Env {
   DB: D1Database;
@@ -18,6 +27,11 @@ interface Env {
   CF_ACCOUNT_ID?: string;
   CF_IMAGES_TOKEN?: string;
   SYNC_SECRET?: string;
+  /** Apple Maps check: the Action's key for POST /apple, and who hears (comma-separated) */
+  APPLE_HOURS_SECRET?: string;
+  APPLE_HOURS_TO?: string;
+  APPLE_HOURS_ALERT_TO?: string;
+  EMAIL?: { send(message: unknown): Promise<{ messageId?: string }> };
 }
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
@@ -204,7 +218,9 @@ export default {
     ctx.waitUntil(syncFromGoogle(env).then(r => {
       if (!r.ok) console.warn(`[places-sync] cron sync skipped: ${r.error}`);
       else console.log('[places-sync] cron sync complete');
-    }));
+    }).then(() => checkForSilence(env)).then((r: { quiet: boolean }) => {
+      if (r.quiet) console.warn(`[apple-hours] no check for 3 days: ${JSON.stringify(r)}`);
+    }).catch((err: unknown) => console.error('[apple-hours] silence check failed', err)));
   },
 
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -219,6 +235,24 @@ export default {
           'Access-Control-Allow-Origin': '*',
         },
       });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/apple') {
+      return new Response(JSON.stringify(await appleStatus(env), null, 2), {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' },
+      });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/apple') {
+      if (!env.APPLE_HOURS_SECRET || request.headers.get('x-apple-hours-secret') !== env.APPLE_HOURS_SECRET) {
+        return new Response('Unauthorized', { status: 401 });
+      }
+      let body: unknown;
+      try { body = await request.json(); } catch { return new Response('Send JSON: { html } or { error }', { status: 400 }); }
+      // ?dry=1 sends nothing and keeps nothing, and answers with the email it would send
+      const r = await runAppleCheck(env, body, { dry: url.searchParams.get('dry') === '1' });
+      console.log(`[apple-hours] ${JSON.stringify({ ...r, email: undefined })}`);
+      return new Response(JSON.stringify(r), { headers: { 'Content-Type': 'application/json' } });
     }
 
     if (request.method === 'POST' && url.pathname === '/sync') {
