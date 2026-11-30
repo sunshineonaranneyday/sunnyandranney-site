@@ -4,7 +4,7 @@ export const prerender = true;
 import Base from '@/layouts/Base.astro';
 import { cfImage, cfSrcset, SIZES } from '@/lib/images';
 import { getCollectionByHandle, getProductByHandle, getProducts, formatPriceShort as fmt, type Product, type ShopifyImage, type ProductVariant, type ProductMedia } from '@/lib/shopify';
-import { getCollectionsStatic, getHeroStatic } from '@/lib/settings';
+import { getCollectionsStatic, getHeroStatic, getHoursStatic, formatHoursShort } from '@/lib/settings';
 
 // Shopify altText often carries raw filenames ("Screenshot2026....png", "IMG_1234").
 // Fall back to the product title so screen readers get something meaningful.
@@ -126,6 +126,9 @@ const isSoldOut = !product.availableForSale;
 const isNewArrival = product.createdAt && (Date.now() - new Date(product.createdAt).getTime()) < 30 * 24 * 60 * 60 * 1000;
 
 const productUrl = `https://sunnyandranney.com/shop/${product.handle}/`;
+// The showroom's hours as Google has them (it read "Tue–Sat 10am–5pm", typed in, after Sun & Mon opened)
+const storeHours = await getHoursStatic();
+const pickupHours = storeHours ? formatHoursShort(storeHours) : 'Tue–Sat, 10am–5pm; Sun & Mon, 11am–2pm';
 
 // Full Product schema — drives Google Shopping rich results
 const productSchema = {
@@ -517,7 +520,7 @@ const breadcrumbSchema = {
               <div class="pdp-accordion__content">
                 <p><strong>Free showroom pickup</strong></p>
                 <p>All items are available for pickup at our Roswell, GA showroom:</p>
-                <p>109A Oak Street, Roswell, GA 30075 · Tue–Sat 10am–5pm</p>
+                <p>109A Oak Street, Roswell, GA 30075<br />{pickupHours}</p>
                 <p>We don't ship, but for larger pieces we're glad to refer you to a trusted local delivery service — call 678.888.5140 to arrange it.</p>
               </div>
             </details>

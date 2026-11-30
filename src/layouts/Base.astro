@@ -8,7 +8,7 @@ import CartDrawer from '@/components/CartDrawer.astro';
 
 import StaciChat from '@/components/StaciChat.astro';
 import SEO from '@/components/SEO.astro';
-import { getHoursStatic, getSpecialsStatic, getContactStatic, getReviewsStatic, formatHoursShort, type StoreHours } from '@/lib/settings';
+import { getHoursStatic, getSpecialsStatic, getContactStatic, getReviewsStatic, formatHoursLines, type StoreHours } from '@/lib/settings';
 import { fetchGooglePlaceData } from '@/lib/google-places';
 import '@/styles/global.css';
 
@@ -16,7 +16,7 @@ import '@/styles/global.css';
 const [hours, specials, contact, reviewsSetting, liveReviews] = await Promise.all([
   getHoursStatic(), getSpecialsStatic(), getContactStatic(), getReviewsStatic(), fetchGooglePlaceData(),
 ]);
-const footerHours = hours ? formatHoursShort(hours) : null;
+const footerHours = hours ? formatHoursLines(hours) : null;
 const holidays = hours?.holidays ?? [];
 
 // AggregateRating: prefer live Google data, fall back to saved reviews

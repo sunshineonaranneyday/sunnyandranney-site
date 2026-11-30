@@ -11,7 +11,7 @@
 import { getEntry } from 'astro:content';
 import { z } from 'astro:content';
 import { fetchGoogleHours } from '@/lib/google-places';
-import { holidayName as getUSHolidayName } from '@/lib/store-hours.mjs';
+import { holidayName as getUSHolidayName, weekLines } from '@/lib/store-hours.mjs';
 
 // ─── Zod Schemas ────────────────────────────────────────────
 
@@ -208,27 +208,18 @@ export function getReviewsStatic() {
 // ─── Formatting helpers (shared by static pages + chatbot) ──
 
 /** Format hours for display in the footer */
+/**
+ * The usual week as lines, one per run of days alike, the way sunshineonaranneyday.com lists them and
+ * the weekly email has them (store-hours.mjs): ["Tue–Sat, 10am–5pm", "Sun & Mon, 11am–2pm"]. The site
+ * read "Mon 11am–2pm · Tue–Sat 10am–5pm · Sun 11am–2pm" in one line until Nov 29, 2026.
+ */
+export function formatHoursLines(hours: StoreHours): string[] {
+  return weekLines(hours.days);
+}
+
+/** The same lines in one, for sentences and meta descriptions: "Tue–Sat, 10am–5pm; Sun & Mon, 11am–2pm" */
 export function formatHoursShort(hours: StoreHours): string {
-  const open = hours.days.filter(d => !d.closed);
-  if (!open.length) return 'Currently closed';
-
-  // Group consecutive days with same hours
-  const groups: Array<{ days: string[]; open: string; close: string }> = [];
-  for (const d of open) {
-    const last = groups[groups.length - 1];
-    if (last && last.open === d.open && last.close === d.close) {
-      last.days.push(d.day);
-    } else {
-      groups.push({ days: [d.day], open: d.open, close: d.close });
-    }
-  }
-
-  return groups.map(g => {
-    const dayRange = g.days.length > 1
-      ? `${abbrev(g.days[0])}–${abbrev(g.days[g.days.length - 1])}`
-      : abbrev(g.days[0]);
-    return `${dayRange} ${formatTime(g.open)}–${formatTime(g.close)}`;
-  }).join(' · ');
+  return formatHoursLines(hours).join('; ');
 }
 
 /** Build schema.org OpeningHoursSpecification from the synced hours (single source of truth) */
@@ -288,10 +279,6 @@ function isDateLikeLabel(label: string, dateStr: string): boolean {
 export function formatHolidayShort(h: StoreHours['holidays'][number]): string {
   if (h.closed) return `Closed for ${h.label}`;
   return `${h.label}: ${formatTime(h.open)}–${formatTime(h.close)}`;
-}
-
-function abbrev(day: string): string {
-  return day.slice(0, 3);
 }
 
 function formatTime(time: string): string {
