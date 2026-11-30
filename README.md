@@ -72,6 +72,24 @@ PUBLIC_SHOPIFY_STOREFRONT_TOKEN=your_token_here
 2. Add `sunnyandranney.com`
 3. Update your domain's nameservers to Cloudflare (if not already)
 
+`sunnyandranney.com` and `www` are proxied CNAMEs (orange cloud) to
+`sunnyandranney-site.pages.dev`. Keep them proxied: anything Cloudflare does for
+the zone, like Search for Agents below, only runs on proxied hostnames. Until
+Nov 30, 2026 both were DNS-only, so requests went straight to Pages and
+`/.well-known/search` got the site's 404 page. A configuration rule ("Store pages:
+no email obfuscation") keeps the zone's email obfuscation off on those two
+hostnames, so their HTML is the same as before.
+
+### Search for Agents
+
+Cloudflare's [Search for Agents](https://developers.cloudflare.com/ai-search/how-to/search-for-agents/)
+is on for the zone. It answers `https://sunnyandranney.com/.well-known/search?q=<query>`
+with Markdown search results (and the `QUERY` method), and adds `agent:*` meta
+tags to every page's `<head>`. No site code is involved: Cloudflare serves the
+endpoint before the request reaches Pages. The index is the AI Search instance
+`sunnyandranney-com` (Dashboard → AI → AI Search), which crawls the site every
+24 hours.
+
 ## Project Structure
 
 ```
@@ -166,8 +184,8 @@ Cloudflare Pages variables, `/admin` denies everyone:
 | `ADMIN_EMAIL_EMAILS` | Logins that help with the weekly email and reach nothing else |
 | `CF_ACCESS_EMAIL_AUD` | The audience tag of the "Sunny & Ranney weekly email" Access application |
 
-The admin lives at **https://admin.sunnyandranney.com**. The store's own DNS
-records (`sunnyandranney.com`, `www`) are DNS-only, so Access can't guard them;
+The admin lives at **https://admin.sunnyandranney.com**. No Access application
+covers the store's own addresses (`sunnyandranney.com`, `www`);
 `admin` is a proxied CNAME to the Pages project, and the Access application
 "Sunny & Ranney Admin" covers that whole host, plus `/admin*` and `/api/admin*`
 on the `.pages.dev` hosts. A zone redirect rule sends `admin.sunnyandranney.com/`
