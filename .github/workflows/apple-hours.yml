@@ -1,0 +1,47 @@
+# Every morning: reads the store's Apple Maps page and hands it to the hours-sync worker, which
+# compares Apple's hours with Google's and emails the changes to make in Apple Business
+# (src/lib/apple-hours-run.mjs). It runs here, not in the worker, because maps.apple.com answers
+# Cloudflare's workers with a 403.
+#
+# On a pull request that touches the check, it only reads Apple Maps and prints what it shows, so
+# a change to the reader is proved against Apple's real page before it merges.
+#
+# Secret: APPLE_HOURS_SECRET, the same value as the hours-sync worker's secret of that name.
+
+name: Apple Maps hours
+
+on:
+  schedule:
+    # 11:20 UTC: 6:20 AM Eastern in winter, 7:20 in summer, after the worker reads Google's hours
+    # at 9:00 UTC. GitHub can start a scheduled run late; the email still comes before the store opens.
+    - cron: '20 11 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/lib/apple-hours*.mjs'
+      - 'src/lib/store-hours.mjs'
+      - 'scripts/apple-hours-read.mjs'
+      - '.github/workflows/apple-hours.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-hours-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  read:
+    name: Read Apple Maps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # The reader needs no packages: only Node and src/lib's plain modules
+      - name: Read Apple Maps${{ github.event_name != 'pull_request' && ' and check it against Google' || '' }}
+        env:
+          APPLE_HOURS_SECRET: ${{ secrets.APPLE_HOURS_SECRET }}
+        run: node scripts/apple-hours-read.mjs ${{ github.event_name != 'pull_request' && '--post' || '' }}
