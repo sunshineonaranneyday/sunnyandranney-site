@@ -7,7 +7,8 @@ import type { ContactInfo, StoreHours } from '@/lib/settings';
 
 interface Props {
   contact?: ContactInfo | null;
-  hours?: string | null;
+  /** The usual week, one line per run of days alike (formatHoursLines) */
+  hours?: string[] | null;
   holidays?: StoreHours['holidays'];
 }
 
@@ -75,12 +76,12 @@ const mapQuery = `${address}+${city}+${state}+${zip}`.replace(/\s+/g, '+');
             {holidays.length > 0 && (
               <div class="visit-strip__holidays" data-holidays={JSON.stringify(holidays)}></div>
             )}
-            {hours ? (
-              <p>{hours}</p>
+            {hours && hours.length > 0 ? (
+              hours.map((line) => <p>{line}</p>)
             ) : (
               <>
-                <p>Tue &ndash; Sat: 10am &ndash; 5pm</p>
-                <p>Closed Sun &amp; Mon</p>
+                <p>Tue&ndash;Sat, 10am&ndash;5pm</p>
+                <p>Sun &amp; Mon, 11am&ndash;2pm</p>
               </>
             )}
           </div>
