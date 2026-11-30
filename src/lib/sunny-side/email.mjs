@@ -82,8 +82,9 @@ const CF = 'https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ';
 // The store's own files on Shopify's CDN: the only source the domain's image resizing accepts.
 export const SHOP_FILES = 'https://cdn.shopify.com/s/files/1/0930/2117/6092/';
 // Cloudflare's image resizing for the domain (on since Nov 12, 2026). It runs only on hostnames
-// Cloudflare proxies, and sunnyandranney.com itself is DNS-only to the Pages site, so it's served
-// from shop.sunnyandranney.com, the proxied hostname that redirects old shop links.
+// Cloudflare proxies. sunnyandranney.com itself was DNS-only to the Pages site until Nov 30, 2026,
+// so it's served from shop.sunnyandranney.com, the proxied hostname that redirects old shop links.
+// Emails already sent link there, so it stays.
 export const RESIZE = 'https://shop.sunnyandranney.com/cdn-cgi/image';
 // The store's own uploads (the week's top photo, the story's collage) live on the site, at
 // /media/email/<id>.jpg/ (photoPath), and go out through the same resizing, cropped around what's in them.
