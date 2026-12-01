@@ -5,15 +5,10 @@ import { getProducts, getCollectionByHandle, getProductByHandle, formatPriceShor
 import { cfImage, cfSrcset } from '@/lib/images';
 import { getHeroStatic, getReviewsStatic } from '@/lib/settings';
 import { fetchGooglePlaceData } from '@/lib/google-places';
+import { getSoardStats, plus } from '@/lib/soard-stats.mjs';
 
-// Fetch live stats from SOARD at build time
-let soardStats: { roomMakeovers: number; yearsGiving: number } | null = null;
-try {
-  const res = await fetch('https://soard-site.pages.dev/api/stats.json', { signal: AbortSignal.timeout(3000) });
-  if (res.ok) soardStats = await res.json();
-} catch { /* use fallbacks */ }
-const statRooms = soardStats?.roomMakeovers ?? 269;
-const statYears = soardStats?.yearsGiving ?? 14;
+// SOARD's numbers, from SOARD's own site at build time (src/lib/soard-stats.mjs): left off if they can't be read
+const soard = await getSoardStats();
 
 // Google rating (live API → saved fallback)
 const livePlace = await fetchGooglePlaceData();
@@ -348,16 +343,20 @@ const heroSrcset = cfSrcset(heroImageBase, [280, 480, 880], HERO_QUALITY);
 
         <!-- Stats -->
         <div class="mission__stats">
-          <div class="mission__stat">
-            <span class="mission__stat-num" data-count={statRooms}>{statRooms}+</span>
-            <span class="mission__stat-label">Rooms Transformed</span>
-          </div>
-          <div class="mission__stat-divider" aria-hidden="true"></div>
-          <div class="mission__stat">
-            <span class="mission__stat-num" data-count={statYears}>{statYears}</span>
-            <span class="mission__stat-label">Years &amp; Counting</span>
-          </div>
-          <div class="mission__stat-divider" aria-hidden="true"></div>
+          {soard && (
+            <>
+              <div class="mission__stat">
+                <span class="mission__stat-num">{plus(soard.roomMakeovers)}</span>
+                <span class="mission__stat-label">Rooms Transformed</span>
+              </div>
+              <div class="mission__stat-divider" aria-hidden="true"></div>
+              <div class="mission__stat">
+                <span class="mission__stat-num">{soard.yearsOfImpact}</span>
+                <span class="mission__stat-label">Years &amp; Counting</span>
+              </div>
+              <div class="mission__stat-divider" aria-hidden="true"></div>
+            </>
+          )}
           <div class="mission__stat">
             <span class="mission__stat-num">100%</span>
             <span class="mission__stat-label">Profits Donated</span>

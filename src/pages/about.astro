@@ -2,28 +2,24 @@
 import Base from '@/layouts/Base.astro';
 import { getKidsStatic, getTeamStatic, getReviewsStatic } from '@/lib/settings';
 import { fetchGooglePlaceData } from '@/lib/google-places';
+import { getSoardStats, plus } from '@/lib/soard-stats.mjs';
 
-// Fetch live stats from SOARD at build time
-let soardStats: { roomMakeovers: number; childrenServed: number; livesImpacted: number; yearsGiving: number } | null = null;
-try {
-  const res = await fetch('https://soard-site.pages.dev/api/stats.json', { signal: AbortSignal.timeout(3000) });
-  if (res.ok) soardStats = await res.json();
-} catch { /* use fallbacks */ }
+// SOARD's numbers, from SOARD's own site at build time (src/lib/soard-stats.mjs): left off if they can't be read
+const soard = await getSoardStats();
 
 // Google rating (live API → saved fallback)
 const livePlace = await fetchGooglePlaceData();
 const savedReviews = await getReviewsStatic();
 const googleRating = livePlace?.rating ?? savedReviews?.googleRating ?? 5.0;
 
-function fmtStat(n: number | undefined, suffix = '+') {
-  if (!n) return null;
-  return `${n.toLocaleString('en-US')}${suffix}`;
-}
-
 const stats = [
-  { value: fmtStat(soardStats?.roomMakeovers) ?? '269+', label: 'Room Makeovers' },
-  { value: fmtStat(soardStats?.childrenServed) ?? '203+', label: 'Children Served' },
-  { value: fmtStat(soardStats?.livesImpacted) ?? '17,000+', label: 'Lives Impacted' },
+  ...(soard
+    ? [
+        { value: plus(soard.roomMakeovers), label: 'Room Makeovers' },
+        { value: plus(soard.childrenServed), label: 'Children Served' },
+        { value: String(soard.yearsOfImpact), label: 'Years of Impact' },
+      ]
+    : []),
   { value: '100%', label: 'Of Profits Donated' },
 ];
 
@@ -309,10 +305,12 @@ const team = teamSetting?.members?.length ? teamSetting.members : DEFAULT_TEAM;
         })}
       </div>
 
-      <div class="ab-kids__counter reveal">
-        <span class="ab-kids__counter-num">{fmtStat(soardStats?.childrenServed) ?? '203+'}</span>
-        <span class="ab-kids__counter-label">children served and counting</span>
-      </div>
+      {soard && (
+        <div class="ab-kids__counter reveal">
+          <span class="ab-kids__counter-num">{plus(soard.childrenServed)}</span>
+          <span class="ab-kids__counter-label">children served and counting</span>
+        </div>
+      )}
 
       <blockquote class="ab-pullquote reveal">
         A room is more than four walls. It's where a child starts to believe <em>anything is possible.</em>
@@ -392,8 +390,8 @@ const team = teamSetting?.members?.length ? teamSetting.members : DEFAULT_TEAM;
       <div class="ab-cta__trust">
         <span>100% of profits donated</span>
         <span class="ab-cta__dot" aria-hidden="true"></span>
-        <span>{fmtStat(soardStats?.roomMakeovers) ?? '269+'} rooms built</span>
-        <span class="ab-cta__dot" aria-hidden="true"></span>
+        {soard && <span>{plus(soard.roomMakeovers)} rooms built</span>}
+        {soard && <span class="ab-cta__dot" aria-hidden="true"></span>}
         <span>{googleRating}★ on Google</span>
       </div>
     </div>
