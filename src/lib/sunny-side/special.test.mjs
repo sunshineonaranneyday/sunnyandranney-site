@@ -106,8 +106,8 @@ test('clean reads numbers the way people type them and drops anything unknown', 
   assert.deepEqual(s.tiers, [{ spend: 1000, percent: 20 }, { spend: null, percent: null }]);
   assert.equal('hack' in s, false);
   assert.equal(clean({ kind: 'nope' }).kind, '');
-  // Only the deal, the last day and a sale by the hour's name and rows are Staci's: anything an old special saved besides is dropped
-  assert.deepEqual(Object.keys(clean({ kind: 'percent', percent: 20, ...TERMS, ...OLD_EXTRAS })).sort(), ['ends', 'kind', 'name', 'percent', 'tiers', 'windows']);
+  // Only the deal, the last day and the sale's own rows/note are Staci's: anything an old special saved besides is dropped
+  assert.deepEqual(Object.keys(clean({ kind: 'percent', percent: 20, ...TERMS, ...OLD_EXTRAS })).sort(), ['deals', 'ends', 'eyebrow', 'kind', 'name', 'note', 'percent', 'tiers', 'windows']);
 });
 
 test('a good tiered special has nothing wrong with it', () => {
@@ -443,4 +443,69 @@ test('a section turned off isn’t something the email still needs', () => {
   // A row straight from the database keeps its parts as JSON
   assert.deepEqual(emailNeeds({ parts: JSON.stringify({ off: ['sale', 'products'] }) }), []);
   assert.deepEqual(emailNeeds({ parts: '{not json' }), ['the sale', 'the products']);
+});
+
+// ─── A list of deals (The Holiday Furniture Event, Dec 8, 2026) ──────
+const HOLIDAY_FURNITURE = {
+  kind: 'deals',
+  eyebrow: 'The Holiday Furniture Event',
+  name: 'Big pieces. Bigger savings.',
+  deals: [
+    { what: 'Buy 2 accent chairs', deal: '$100 OFF' },
+    { what: 'Any sofa', deal: '$150 OFF' },
+    { what: 'Any sectional', deal: '$250 OFF' },
+    { what: 'Any console', deal: '$150 OFF' },
+    { what: 'Any dining table', deal: '$150 OFF' },
+  ],
+  note: 'Plus, a special spotlight on BEST Home Furnishings Custom Upholstery: 700+ fabrics to choose from!',
+  ends: '2026-12-13',
+};
+
+test('a list of deals reads its rows, renders cleanly on the gold band, and supports {offer} and {upto}', () => {
+  const s = clean(HOLIDAY_FURNITURE);
+  assert.deepEqual(check(s, '2026-12-08'), {});
+  assert.deepEqual(forKind(s), HOLIDAY_FURNITURE);
+  assert.equal(summary(s), 'Buy 2 accent chairs: $100 OFF · Any sofa: $150 OFF · Any sectional: $250 OFF · Any console: $150 OFF · Any dining table: $150 OFF');
+  const sale = toSale(s);
+  assert.equal(sale.name, 'The Holiday Furniture Event');
+  assert.equal(sale.headline, 'Big pieces. Bigger savings.');
+  assert.equal(sale.deals.length, 5);
+  assert.deepEqual(sale.deals[2], ['Any sectional', '$250 OFF']);
+  assert.equal(sale.note, HOLIDAY_FURNITURE.note);
+  assert.equal(sale.details, 'In the showroom and online. Ends Sunday, Dec 13.');
+  // {upto} picks the largest dollar amount; {offer} joins the rows
+  assert.equal(lines({ subject: 'Save up to {upto} on big pieces!', preheader: '{offer}', sale }).subject, 'Save up to $250 on big pieces!');
+  assert.match(offerLine(sale), /Buy 2 accent chairs: \$100 OFF · Any sofa: \$150 OFF/);
+  assert.deepEqual(offerClaims('Save up to $250 on sofas and sectionals', sale, 'subject'), []);
+  assert.deepEqual(offerClaims('20% off everything', sale, 'subject'), ['The subject says 20%, but this sale doesn’t give a percent off.']);
+  // Percent deals work with {upto} and offerClaims too
+  const pctDeals = toSale(clean({ kind: 'deals', name: 'Room deals', deals: [{ what: 'All rugs', deal: '20% OFF' }, { what: 'All lamps', deal: '30% OFF' }], ends: '2026-12-13' }));
+  assert.equal(pctDeals.name, 'This week’s sale', 'blank small label uses the store’s default');
+  assert.equal(lines({ subject: 'Up to {upto} off', preheader: '{offer}', sale: pctDeals }).subject, 'Up to 30% off');
+  assert.deepEqual(offerClaims('20% off rugs', pctDeals, 'subject'), []);
+  assert.deepEqual(offerClaims('40% off rugs', pctDeals, 'subject'), ['The subject says 40%, but the sale gives 20%, 30%.']);
+  // Email HTML renders the event label, headline, rows, spotlight note and fine print
+  const html = render({ ...previewBrief(sale, '2026-12-08'), subject: 'The Holiday Furniture Event' }, ['masthead', 'hero', 'offer', 'footer']);
+  for (const bit of ['The Holiday Furniture Event', 'Big pieces. Bigger&nbsp;savings.', 'class="deals"', 'Any&nbsp;sectional', '$250&nbsp;OFF', '700+ fabrics to choose&nbsp;from!', 'Ends Sunday, Dec&nbsp;13.']) {
+    assert.ok(html.includes(bit), bit);
+  }
+});
+
+test('a list of deals checks its headline, rows, lengths and end date', () => {
+  const s = (o) => clean({ ...HOLIDAY_FURNITURE, ...o });
+  assert.match(check(s({ name: '' }), '2026-12-08').name, /Add a headline/);
+  assert.match(check(s({ name: 'x'.repeat(41) }), '2026-12-08').name, /keep it to 40/);
+  assert.match(check(s({ eyebrow: 'x'.repeat(41) }), '2026-12-08').eyebrow, /keep it to 40/);
+  assert.match(check(s({ note: 'x'.repeat(181) }), '2026-12-08').note, /keep it to 180/);
+  assert.match(check(s({ deals: [] }), '2026-12-08').deals, /at least one deal row/);
+  const eleven = Array.from({ length: 11 }, (_, k) => ({ what: `Item ${k + 1}`, deal: '$50 OFF' }));
+  assert.match(check(s({ deals: eleven }), '2026-12-08').deals, /10 deal rows at most/);
+  const e = check(s({ deals: [{ what: '', deal: '' }, { what: 'x'.repeat(49), deal: 'y'.repeat(25) }] }), '2026-12-08');
+  assert.match(e['deals.0.what'], /Add what’s on sale/);
+  assert.match(e['deals.0.deal'], /Add the savings/);
+  assert.match(e['deals.1.what'], /Keep it to 48/);
+  assert.match(e['deals.1.deal'], /Keep it to 24/);
+  assert.match(check(s({ ends: '' }), '2026-12-08').ends, /last day of the sale/);
+  // Unfinished draft renders safely in the preview
+  assert.deepEqual(draftSale(clean({ kind: 'deals', deals: [] })).deals, [['Item or category', '$? OFF']]);
 });

@@ -1,7 +1,7 @@
 /**
  * The week's products: what Staci picks in the admin for the email's photo wall
  * ===========================================================================
- * She picks 4 to 9 products from the shop's catalog (catalog.mjs), each with the photo the
+ * She picks 4 to 20 products from the shop's catalog (catalog.mjs), each with the photo the
  * email shows and, when the store's name is too long for a tile, a short name. They're arranged
  * for her (arrange()), and she can move any of them herself. The same rules run in her browser,
  * on the server and in the weekly build, which turns the picks into the email's photo wall
@@ -12,8 +12,8 @@
 import { NAME_MAX, displayName } from './product.mjs';
 import { typeset } from './special.mjs';
 
-/** The email's photo wall holds 4 to 9 products (email.mjs, WALL_ROWS). */
-export const PICKS = [4, 9];
+/** The email's photo wall holds 4 to 20 products (email.mjs, WALL_ROWS). */
+export const PICKS = [4, 20];
 
 /** What the wall says over the products unless Staci changes it. True of any picks. */
 export const WALL_DEFAULTS = { label: 'Shop the floor', headline: 'Our picks this week.' };
@@ -156,7 +156,12 @@ export function checkWall(w, { catalog, send } = {}) {
 }
 
 /** The rows the email lays the products out in: at most two across, an odd count leading with one wide product. */
-export const ROWS = { 4: [2, 2], 5: [1, 2, 2], 6: [2, 2, 2], 7: [1, 2, 2, 2], 8: [2, 2, 2, 2], 9: [1, 2, 2, 2, 2] };
+export const ROWS = Object.fromEntries(
+  Array.from({ length: PICKS[1] - PICKS[0] + 1 }, (_, k) => {
+    const n = PICKS[0] + k;
+    return [n, n % 2 ? [1, ...Array((n - 1) / 2).fill(2)] : Array(n / 2).fill(2)];
+  }),
+);
 
 const aspect = (product, url) => {
   const ph = product?.photos.find((p) => p.url === url);
@@ -179,7 +184,7 @@ export function arrange(picks, catalog) {
   const left = [...picks].sort((a, b) => rankOf(catalog.get(a.handle)) - rankOf(catalog.get(b.handle)));
   const out = [];
   const rows = ROWS[picks.length];
-  if (!rows) return left; // fewer than 4 or more than 9: there's no layout to arrange for yet
+  if (!rows) return left; // fewer than 4 or more than 20: there's no layout to arrange for yet
   for (const n of rows) {
     if (n === 1) {
       const widest = left.reduce((best, p, k) => (aspect(catalog.get(p.handle), p.photo) > aspect(catalog.get(left[best].handle), left[best].photo) + 0.05 ? k : best), 0);

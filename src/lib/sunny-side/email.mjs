@@ -7,8 +7,8 @@
  * email. No Node or browser APIs, so it runs in both.
  *
  *   the photographer's photos -> brief.hero, brief.story.photo
- *   the store's products      -> brief.wall.photos (4-9), read live from their pages by the build
- *   Staci's special           -> brief.sale    kind: "tiers" (2-4) | "percent" | "times" (2-4) | "headline"
+ *   the store's products      -> brief.wall.photos (4-20), read live from their pages by the build
+ *   Staci's special           -> brief.sale    kind: "tiers" (2-4) | "percent" | "times" (2-4) | "deals" (1-10) | "headline"
  *   Staci's events            -> brief.events  each with dated items; past dates drop out, and the
  *                                                line under the title is written from the dates left
  *   a reveal still ahead      -> brief.reveal  the charity's invite to watch it live, right after the products
@@ -276,6 +276,11 @@ export function offerLine(sale) {
   if (sale?.kind === 'percent') return `${sale.percent}% off ${plain(sale.what)}`;
   // A sale by the hour: its best percent and its days ("Up to 30% off Friday and Saturday.")
   if (sale?.kind === 'times') return `Up to ${mostOff(sale)} off ${dayList(sale.days ?? [])}.`;
+  // A list of deals: each row joined briefly ("Buy 2 accent chairs: $100 OFF · Any sofa: $150 OFF")
+  if (sale?.kind === 'deals') {
+    const items = (sale.deals ?? []).map(([w, d]) => `${plain(w)}: ${plain(d)}`);
+    return items.length ? items.join(' · ') : plain(sale.headline || '');
+  }
   throw new Error('The brief asks for {offer}, but this week has no discount.');
 }
 
@@ -284,14 +289,30 @@ const dayList = (days) => (days.length <= 1 ? days[0] || 'this week' : days.leng
 
 /** Every percent a sale gives, or none. */
 const percentsOf = (sale) =>
-  sale?.kind === 'tiers' ? sale.tiers.map(([, off]) => off) : sale?.kind === 'percent' ? [sale.percent] : sale?.kind === 'times' ? sale.windows.map(([off]) => off) : [];
+  sale?.kind === 'tiers'
+    ? sale.tiers.map(([, off]) => off)
+    : sale?.kind === 'percent'
+      ? [sale.percent]
+      : sale?.kind === 'times'
+        ? sale.windows.map(([off]) => off)
+        : sale?.kind === 'deals'
+          ? (sale.deals ?? []).flatMap(([, deal]) => [...plain(deal).matchAll(/(\d+(?:\.\d+)?)\s?%/g)].map((m) => Number(m[1])))
+          : [];
+
+/** Every dollar discount in a list of deals, or none. */
+const dollarsOf = (sale) =>
+  sale?.kind === 'deals' ? (sale.deals ?? []).flatMap(([, deal]) => [...plain(deal).matchAll(/\$(\d[\d,]*)/g)].map((m) => Number(m[1].replace(/,/g, '')))) : [];
 
 function mostOff(sale) {
   const offs = percentsOf(sale);
-  if (!offs.length) throw new Error('The brief asks for {upto}, but this week has no discount.');
-  // While a percent is still being typed ("?"), the most is the biggest typed so far
-  const typed = offs.filter((o) => typeof o === 'number');
-  return `${typed.length ? Math.max(...typed) : '?'}%`;
+  if (offs.length) {
+    // While a percent is still being typed ("?"), the most is the biggest typed so far
+    const typed = offs.filter((o) => typeof o === 'number');
+    return `${typed.length ? Math.max(...typed) : '?'}%`;
+  }
+  const cash = dollarsOf(sale);
+  if (cash.length) return `$${dollars(Math.max(...cash))}`;
+  throw new Error('The brief asks for {upto}, but this week has no discount.');
 }
 
 /** The subject and preheader as they go out, with {offer} and {upto} written from the offer. Throws if either promises what the offer doesn't give. */
@@ -314,7 +335,11 @@ const MONEY = String.raw`\$(\d[\d,]*(?:\.\d+)?)(k)?`;
 export function offerClaims(line, sale, where) {
   const text = plain(String(line || ''));
   const offs = percentsOf(sale);
-  const gives = offs.length ? `the sale gives ${[...new Set(offs)].map((o) => `${o}%`).join(', ')}` : 'this week has no discount';
+  const gives = offs.length
+    ? `the sale gives ${[...new Set(offs)].map((o) => `${o}%`).join(', ')}`
+    : sale?.kind === 'deals'
+      ? 'this sale doesn’t give a percent off'
+      : 'this week has no discount';
   const problems = [];
   for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s?%(?!\s+of\b)/gi)) {
     if (!offs.includes(Number(m[1]))) problems.push(`The ${where} says ${m[1]}%, but ${gives}.`);
@@ -343,7 +368,12 @@ export function offerClaims(line, sale, where) {
 
 // Products sit at most two to a row: three across leaves about 95px a tile on a small phone, too narrow
 // for a name and price, and too small to tap. An odd count leads with one big product.
-const WALL_ROWS = { 4: [2, 2], 5: [1, 2, 2], 6: [2, 2, 2], 7: [1, 2, 2, 2], 8: [2, 2, 2, 2], 9: [1, 2, 2, 2, 2] };
+const WALL_ROWS = Object.fromEntries(
+  Array.from({ length: 17 }, (_, k) => {
+    const n = 4 + k;
+    return [n, n % 2 ? [1, ...Array((n - 1) / 2).fill(2)] : Array(n / 2).fill(2)];
+  }),
+);
 /** What each photo shows at 600px with the gutters taken out (3:2 for the lead, square for pairs). Outlook sizes images by these. */
 const SHAPE = { 1: [600, 400], 2: [298, 298] };
 /**
@@ -621,6 +651,30 @@ export class Email {
     return Email.T(`<tr>${tds}</tr>`, 'width="100%" style="table-layout:fixed;"');
   }
 
+  /**
+   * A list of deals: stacked rows with what's on sale on the left and the savings bold on the right,
+   * separated by charcoal rules on the gold offer band. Short savings ("$100 OFF", "20% OFF") stay on
+   * one line; longer ones wrap cleanly so they never push a narrow phone open.
+   */
+  deals(rows) {
+    const n = rows.length;
+    if (!(n >= 1 && n <= 10)) throw new Error(`sale.deals: the offer shows 1 to 10 deals, not ${n}`);
+    let trs = '';
+    rows.forEach(([what, deal], k) => {
+      const top = k ? `border-top:1px solid ${CHARCOAL};` : `border-top:2px solid ${CHARCOAL};`;
+      const bottom = k === n - 1 ? `border-bottom:2px solid ${CHARCOAL};` : '';
+      const rule = `${top}${bottom}`;
+      const nowrap = plain(deal).length <= 12 ? 'white-space:nowrap;' : '';
+      trs +=
+        `<tr>${Email.td('middle', '', `${rule}padding:10px 12px 10px 0;`)}` +
+        Email.text(noWidow(what, 16), { size: 16, lh: 22, weight: 400, cls: 'deal-what' }) +
+        `</td>${Email.td('middle', 'align="right"', `${rule}padding:10px 0;${nowrap}`)}` +
+        Email.text(noWidow(deal, 14), { size: 17, lh: 22, weight: 700, align: 'right', cls: 'deal-off', track: '-0.01em' }) +
+        '</td></tr>';
+    });
+    return Email.T(trs, 'width="100%" class="deals"');
+  }
+
   offer() {
     const s = this.b.sale;
     let out = Email.label(s.name);
@@ -632,9 +686,14 @@ export class Email {
         Email.text(s.what, { size: 32, lh: 36, weight: 700, mb: S3, cls: 'mega2', track: '-0.025em' });
     } else {
       // 26/30 on a phone, 32/36 on a computer (.h1)
-      out += Email.text(noWidow(s.headline), { size: 26, lh: 30, weight: 700, mb: s.kind === 'tiers' || s.kind === 'times' ? S3 : S2, tag: 'h1', cls: 'h1', track: '-0.015em' });
+      out += Email.text(noWidow(s.headline), { size: 26, lh: 30, weight: 700, mb: s.kind === 'tiers' || s.kind === 'times' || s.kind === 'deals' ? S3 : S2, tag: 'h1', cls: 'h1', track: '-0.015em' });
       if (s.kind === 'tiers') out += this.tiers(s.tiers) + Email.gap(S3);
       if (s.kind === 'times') out += this.windows(s.windows) + Email.gap(S3);
+      if (s.kind === 'deals') {
+        out += this.deals(s.deals);
+        if (s.note) out += Email.gap(S2) + Email.text(noWidow(s.note), { size: 15, lh: 22, weight: 700 });
+        out += Email.gap(S3);
+      }
     }
     out += this.button(`${s.cta} &#8594;`, SITE + s.url, 'offer-button', CHARCOAL, WHITE);
     // fine print after the button, so it never pushes the button down
@@ -968,7 +1027,7 @@ export class Email {
               // last line doesn't sit on the time under it
               Email.text(noWidow(first.what), { size: 21, lh: 26, weight: 700, cls: 'spot', mb: 4 }) +
               (first.note ? Email.text(first.note, { size: 15, lh: 21 }) : '') +
-              Email.text(`${first.time || e.time} at the showroom`, { size: 15, lh: 21, weight: 700 }) +
+              Email.text(noWidow(`${first.time || e.time} at the showroom`), { size: 15, lh: 21, weight: 700 }) +
               (e.one ? this.addOne(e, first) : '') +
               `</td>${Email.greg(first)}</tr>`,
           ) +
@@ -1289,6 +1348,8 @@ export class Email {
       '    .mega2 { font-size:40px !important; line-height:44px !important; }',
       tierRules(0),
       '    .cap4 { font-size:15px !important; line-height:20px !important; }',
+      '    .deal-what { font-size:18px !important; line-height:24px !important; }',
+      '    .deal-off { font-size:20px !important; line-height:24px !important; }',
       '    .spot { font-size:24px !important; line-height:29px !important; }',
       '    .soard-h { font-size:38px !important; line-height:42px !important; }',
       '    .soard-lead { font-size:24px !important; line-height:31px !important; }',

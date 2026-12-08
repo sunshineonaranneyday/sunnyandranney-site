@@ -3,7 +3,7 @@
  * ===========================================================================
  * The page's preview and the draft the admin puts into Kit both come from pageEmail, so what
  * Staci sees on the page is what goes into Kit: the masthead, the top photo, the sale, the
- * products once 4 to 9 are picked, the story and its collage, a charity reveal, the events, the charity section
+ * products once 4 to 20 are picked, the story and its collage, a charity reveal, the events, the charity section
  * with its live numbers, the visit band and the footer. No Node or browser APIs.
  */
 
@@ -57,7 +57,7 @@ export const PAGE_SECTIONS = ['em-lines', 'em-sale', 'em-products', 'em-reveal',
 /** The fields each section of the page holds, by the first part of an error's key (check, checkWall, checkParts). */
 const FIELDS = {
   'em-lines': ['subject', 'preheader'],
-  'em-sale': ['kind', 'tiers', 'percent', 'ends', 'name', 'windows'],
+  'em-sale': ['kind', 'tiers', 'percent', 'ends', 'name', 'windows', 'eyebrow', 'deals', 'note'],
   'em-reveal': ['reveal'],
   'em-photos': ['photos', 'story'],
   'em-products': ['picks', 'label', 'headline'],
@@ -79,7 +79,7 @@ export const pagePlace = (section) => {
 
 /**
  * What still stands between the saved week and sending it, in words with the page section that
- * fixes each, or [] when it's ready: a sale, 4 to 9 products that pass their checks, and the parts
+ * fixes each, or [] when it's ready: a sale, 4 to 20 products that pass their checks, and the parts
  * the finished email needs. Listed in the page's order (PAGE_SECTIONS).
  * @returns {{ text: string, section: string }[]}
  * @param {{ special: any, wall: any, parts: any, photos: Map<string, any>, kids: any[], reveals?: any[] | null, catalog: Map<string, any> | null, send: string, check: Function, checkWall: Function, checkParts: Function, sale: any }} week

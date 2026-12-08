@@ -1,7 +1,7 @@
 /** @jsxImportSource preact */
 import { LIMITS, USUAL_PERCENT, clock, isDiscount, sendLabel, summary, termsLine } from '@/lib/sunny-side/special.mjs';
 import { type Kind, type SaleForm, type SalePresets, type Special, fieldId, tidyMoney, tidyPercent } from './model';
-import { FieldError } from './parts';
+import { Counter, FieldError } from './parts';
 
 interface Props {
   form: SaleForm;
@@ -25,6 +25,10 @@ const laterOf = (t: string) => CLOCKS[Math.min(CLOCKS.indexOf(t) + 6, CLOCKS.len
 const startWindows = (day: string): SaleForm['windows'] => [
   { day, from: '10:00', to: '13:00', percent: '' },
   { day, from: '13:00', to: '17:00', percent: '' },
+];
+const startDeals = (): SaleForm['deals'] => [
+  { what: '', deal: '' },
+  { what: '', deal: '' },
 ];
 
 const money = (n: number) => n.toLocaleString('en-US');
@@ -54,8 +58,15 @@ export function Sale({ form, special, errors, shown, set, touch, presets, day }:
   const choose = (k: Kind) => {
     if (k === 'percent') set({ kind: k, percent: form.percent.trim() || String(presets.percent), ends: form.ends || presets.ends });
     else if (k === 'tiers') set({ kind: k, tiers: filled(form.tiers) ? form.tiers : presetTiers, ends: form.ends || presets.ends });
+    else if (k === 'deals') set({ kind: k, deals: form.deals.length ? form.deals : startDeals(), ends: form.ends || presets.ends });
     else if (k === 'times') set({ kind: k, windows: form.windows.length ? form.windows : startWindows(day) });
     else set({ kind: k });
+  };
+  // ── A list of deals' rows ──
+  const setDeal = (k: number, patch: Partial<SaleForm['deals'][number]>) => set({ deals: form.deals.map((d, i) => (i === k ? { ...d, ...patch } : d)) });
+  const addDeal = () => {
+    set({ deals: [...form.deals, { what: '', deal: '' }] });
+    window.setTimeout(() => document.getElementById(fieldId(`deals.${form.deals.length}.what`))?.focus(), 0);
   };
   // ── A sale by the hour's rows ──
   const setWindow = (k: number, patch: Partial<SaleForm['windows'][number]>) => set({ windows: form.windows.map((w, i) => (i === k ? { ...w, ...patch } : w)) });
@@ -92,19 +103,41 @@ export function Sale({ form, special, errors, shown, set, touch, presets, day }:
               ))}
           </span>
         </button>
+        <button type="button" class="em-sale-card" aria-pressed={kind === 'deals'} onClick={() => choose('deals')}>
+          <span class="em-sale-card-title">List of deals</span>
+          <span class="em-sale-card-sub">
+            {kind === 'deals' && form.deals.some((d) => d.what.trim() || d.deal.trim()) ? (
+              <>
+                {form.deals
+                  .filter((d) => d.what.trim() || d.deal.trim())
+                  .slice(0, 3)
+                  .map((d) => (
+                    <span class="em-sale-card-line">
+                      {d.what.trim() || '?'}: {d.deal.trim() || '?'}
+                    </span>
+                  ))}
+                {form.deals.filter((d) => d.what.trim() || d.deal.trim()).length > 3 && (
+                  <span class="em-sale-card-line">+{form.deals.filter((d) => d.what.trim() || d.deal.trim()).length - 3} more</span>
+                )}
+              </>
+            ) : (
+              'Add rows for each deal, like $150 off sofas'
+            )}
+          </span>
+        </button>
         <button type="button" class="em-sale-card" aria-pressed={kind === 'times'} onClick={() => choose('times')}>
           <span class="em-sale-card-title">By the hour</span>
           <span class="em-sale-card-sub">
             {kind === 'times' && form.windows.length ? (
               summary(special)
                 .split(' · ')
-                .map((line) => <span class="em-sale-card-line">{line}</span>)
+                .map((line: string) => <span class="em-sale-card-line">{line}</span>)
             ) : (
               'A different percent by day or hour, like Black Friday'
             )}
           </span>
         </button>
-        <button type="button" class="em-sale-card" aria-pressed={kind === 'headline'} onClick={() => choose('headline')}>
+        <button type="button" class="em-sale-card em-sale-card-full" aria-pressed={kind === 'headline'} onClick={() => choose('headline')}>
           <span class="em-sale-card-title">No sale this week</span>
           <span class="em-sale-card-sub">Shows what’s new instead</span>
         </button>
@@ -201,6 +234,113 @@ export function Sale({ form, special, errors, shown, set, touch, presets, day }:
               )}
               <FieldError id={`${fieldId('tiers')}-error`} message={shown('tiers')} />
             </fieldset>
+          )}
+
+          {kind === 'deals' && (
+            <>
+              <div class="field em-sale-eyebrow">
+                <label for={fieldId('eyebrow')}>
+                  Small label (optional) <Counter value={form.eyebrow} limit={LIMITS.eyebrow} />
+                </label>
+                <input
+                  id={fieldId('eyebrow')}
+                  value={form.eyebrow}
+                  placeholder="This week’s sale"
+                  maxLength={LIMITS.eyebrow + 20}
+                  onInput={(e) => set({ eyebrow: (e.target as HTMLInputElement).value })}
+                  onBlur={() => touch('eyebrow')}
+                  {...invalid('eyebrow')}
+                />
+                <FieldError id={`${fieldId('eyebrow')}-error`} message={shown('eyebrow')} />
+                {!shown('eyebrow') && <p class="em-hint">Like “The Holiday Furniture Event”. Left empty, it says “This week’s sale”.</p>}
+              </div>
+              <div class="field em-sale-name">
+                <label for={fieldId('name')}>
+                  Headline <Counter value={form.name} limit={LIMITS.name} />
+                </label>
+                <input
+                  id={fieldId('name')}
+                  value={form.name}
+                  placeholder="Big pieces. Bigger savings."
+                  maxLength={LIMITS.name + 20}
+                  onInput={(e) => set({ name: (e.target as HTMLInputElement).value })}
+                  onBlur={() => touch('name')}
+                  {...invalid('name')}
+                />
+                <FieldError id={`${fieldId('name')}-error`} message={shown('name')} />
+                {!shown('name') && <p class="em-hint">The big line over the deals.</p>}
+              </div>
+              <fieldset class="em-deals" id={fieldId('deals')}>
+                <legend>The deals</legend>
+                <div class="em-deal-head" aria-hidden="true">
+                  <span>What’s on sale</span>
+                  <span>Savings</span>
+                </div>
+                <ol class="em-deal-list">
+                  {form.deals.map((d, k) => (
+                    <li class="em-deal">
+                      <input
+                        id={fieldId(`deals.${k}.what`)}
+                        aria-label={`Row ${k + 1}: what’s on sale`}
+                        placeholder={k === 0 ? 'Buy 2 accent chairs' : k === 1 ? 'Any sofa' : 'What’s on sale'}
+                        maxLength={LIMITS.dealWhat + 20}
+                        value={d.what}
+                        onInput={(e) => setDeal(k, { what: (e.target as HTMLInputElement).value })}
+                        onBlur={() => touch(`deals.${k}`)}
+                        {...invalid(`deals.${k}.what`)}
+                      />
+                      <span class="em-arrow" aria-hidden="true">
+                        →
+                      </span>
+                      <input
+                        id={fieldId(`deals.${k}.deal`)}
+                        aria-label={`Row ${k + 1}: savings`}
+                        placeholder={k === 0 ? '$100 OFF' : k === 1 ? '$150 OFF' : '$150 OFF'}
+                        maxLength={LIMITS.dealOff + 20}
+                        value={d.deal}
+                        onInput={(e) => setDeal(k, { deal: (e.target as HTMLInputElement).value })}
+                        onBlur={() => touch(`deals.${k}`)}
+                        {...invalid(`deals.${k}.deal`)}
+                      />
+                      <button
+                        type="button"
+                        class="btn btn-ghost btn-icon em-remove"
+                        aria-label={`Remove row ${k + 1}`}
+                        disabled={form.deals.length <= LIMITS.deals[0]}
+                        onClick={() => set({ deals: form.deals.filter((_, i) => i !== k) })}
+                      >
+                        <X />
+                      </button>
+                      <FieldError id={`${fieldId(`deals.${k}.what`)}-error`} message={shown(`deals.${k}.what`)} />
+                      <FieldError id={`${fieldId(`deals.${k}.deal`)}-error`} message={shown(`deals.${k}.deal`)} />
+                    </li>
+                  ))}
+                </ol>
+                {form.deals.length < LIMITS.deals[1] && (
+                  <button type="button" class="btn btn-small" onClick={addDeal}>
+                    + Add a row
+                  </button>
+                )}
+                <FieldError id={`${fieldId('deals')}-error`} message={shown('deals')} />
+              </fieldset>
+              <div class="field em-sale-note">
+                <label for={fieldId('note')}>
+                  Spotlight or extra note (optional) <Counter value={form.note} limit={LIMITS.note} />
+                </label>
+                <textarea
+                  id={fieldId('note')}
+                  rows={2}
+                  value={form.note}
+                  placeholder="Plus, a special spotlight on…"
+                  maxLength={LIMITS.note + 40}
+                  onInput={(e) => set({ note: (e.target as HTMLTextAreaElement).value })}
+                  onBlur={() => touch('note')}
+                  {...invalid('note')}
+                />
+                <FieldError id={`${fieldId('note')}-error`} message={shown('note')} />
+                {!shown('note') && <p class="em-hint">Shown under the deals, above the button. Leave blank if you don’t need one.</p>}
+              </div>
+            </>
           )}
 
           {kind === 'times' && (

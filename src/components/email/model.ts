@@ -16,6 +16,12 @@ export interface Special {
   name: string;
   /** A sale by the hour's rows: a day, its hours ("HH:MM", both '' for all day) and its percent. */
   windows: { day: string; from: string; to: string; percent: number | null }[];
+  /** A list of deals' small label (optional; defaults to "This week's sale"). */
+  eyebrow: string;
+  /** A list of deals' rows: what's on sale and the savings. */
+  deals: { what: string; deal: string }[];
+  /** An optional spotlight or extra note under the deal rows. */
+  note: string;
 }
 
 /** The sale as typed: numbers stay text until they're read, so "1,0" isn't fought while typing. */
@@ -26,6 +32,9 @@ export interface SaleForm {
   ends: string;
   name: string;
   windows: { day: string; from: string; to: string; percent: string }[];
+  eyebrow: string;
+  deals: { what: string; deal: string }[];
+  note: string;
 }
 
 export interface Pick {
@@ -275,7 +284,7 @@ const twoTiers = () => [
 ];
 
 export function saleFormOf(s: Special | null): SaleForm {
-  if (!s) return { kind: '', tiers: twoTiers(), percent: '', ends: '', name: '', windows: [] };
+  if (!s) return { kind: '', tiers: twoTiers(), percent: '', ends: '', name: '', windows: [], eyebrow: '', deals: [], note: '' };
   return {
     kind: s.kind,
     tiers: s.tiers?.length ? s.tiers.map((t) => ({ spend: money(t.spend), percent: num(t.percent) })) : twoTiers(),
@@ -283,6 +292,9 @@ export function saleFormOf(s: Special | null): SaleForm {
     ends: s.ends ?? '',
     name: s.name ?? '',
     windows: (s.windows ?? []).map((w) => ({ day: w.day, from: w.from, to: w.to, percent: num(w.percent) })),
+    eyebrow: s.eyebrow ?? '',
+    deals: (s.deals ?? []).map((d) => ({ what: d.what, deal: d.deal })),
+    note: s.note ?? '',
   };
 }
 
@@ -297,6 +309,7 @@ export function saleSnapshot(f: SaleForm): string {
   if (s.kind === 'tiers') keep.tiers = s.tiers;
   if (s.kind === 'percent') keep.percent = s.percent;
   if (s.kind === 'times') Object.assign(keep, { name: s.name, windows: s.windows });
+  if (s.kind === 'deals') Object.assign(keep, { eyebrow: s.eyebrow, name: s.name, deals: s.deals, note: s.note });
   return JSON.stringify(keep);
 }
 
