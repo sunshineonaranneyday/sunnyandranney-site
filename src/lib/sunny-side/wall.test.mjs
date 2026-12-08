@@ -12,21 +12,21 @@ const catalogOf = (...items) => new Map(items.map((p) => [p.handle, p]));
 const pickOf = (p, o = {}) => ({ handle: p.handle, photo: p.photos[0].url, name: '', ...o });
 
 test('picks are tidied: unknown fields dropped, at most a few over the limit kept', () => {
-  const w = cleanWall({ picks: Array.from({ length: 20 }, (_, k) => ({ handle: ` Chair-${k} `, photo: 'x', name: '  A  name ', extra: 1 })), arranged: 'hand', label: ' Hi ' });
-  assert.equal(w.picks.length, 12);
+  const w = cleanWall({ picks: Array.from({ length: 30 }, (_, k) => ({ handle: ` Chair-${k} `, photo: 'x', name: '  A  name ', extra: 1 })), arranged: 'hand', label: ' Hi ' });
+  assert.equal(w.picks.length, 23);
   assert.deepEqual(w.picks[0], { handle: 'chair-0', photo: 'x', name: 'A name' });
   assert.equal(w.arranged, 'hand');
   assert.equal(w.label, 'Hi');
   assert.equal(cleanWall(null).arranged, 'auto');
 });
 
-test('the email holds 4 to 9 products', () => {
-  const items = Array.from({ length: 10 }, (_, k) => item(`p${k}`));
+test('the email holds 4 to 20 products', () => {
+  const items = Array.from({ length: 21 }, (_, k) => item(`p${k}`));
   const cat = catalogOf(...items);
   assert.equal(checkWall(cleanWall({ picks: items.slice(0, 3).map((p) => pickOf(p)) }), { catalog: cat }).picks, 'Pick at least 4 products. 1 more to go.');
   assert.deepEqual(checkWall(cleanWall({ picks: items.slice(0, 4).map((p) => pickOf(p)) }), { catalog: cat }), {});
-  assert.deepEqual(checkWall(cleanWall({ picks: items.slice(0, 9).map((p) => pickOf(p)) }), { catalog: cat }), {});
-  assert.match(checkWall(cleanWall({ picks: items.map((p) => pickOf(p)) }), { catalog: cat }).picks, /9 products at most. Take 1 out/);
+  assert.deepEqual(checkWall(cleanWall({ picks: items.slice(0, 20).map((p) => pickOf(p)) }), { catalog: cat }), {});
+  assert.match(checkWall(cleanWall({ picks: items.map((p) => pickOf(p)) }), { catalog: cat }).picks, /20 products at most. Take 1 out/);
 });
 
 test('each product is checked against the store: listed, in stock, its own photo, a name that fits', () => {

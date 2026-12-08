@@ -14,7 +14,7 @@ Every pull request builds the stress tests and runs `verify.mjs` on them, inside
 
 ## Each week
 
-1. Staci sets up the week's email at admin.sunnyandranney.com/admin/email/: the sale, 4 to 9 products from the shop, and the store's events (below).
+1. Staci sets up the week's email at admin.sunnyandranney.com/admin/email/: the sale, 4 to 20 products from the shop, and the store's events (below).
 2. Mike, the photographer, shoots the top photo, and the story photo when there is a story.
 3. Fill a brief in `briefs/` with `"sale": "admin"`, `"wall": "admin"` and `"events": "admin"`, then build, verify, and test-send to Peter's inbox through Cloudflare Email Sending. Staci and Holly approve the test, then it goes into Kit.
 
@@ -31,9 +31,11 @@ Every field below is used. Nothing else is read.
 - `sale`: `"admin"` (above) for a real week, or the offer itself (the stress tests). The offer has `name` (the small label), `cta`, `url` (a site path), optional `details` (fine print, shown under the button), and by `kind`:
   - `tiers`: `headline`, `tiers` as `[[spend, percent], ...]`, 2 to 4 of them. Four tiers, or any tier from $10,000 up, write every amount short, like `$2.5k+`.
   - `percent`: `percent`, `what` (e.g. `"everything."`)
+  - `deals`: `headline`, `deals` as `[[what, deal], ...]`, 1 to 10 stacked rows, plus optional `note` below the rows.
+  - `times`: `headline`, `windows` as `[[percent, day, hours], ...]`, 2 to 4 of them.
   - `headline`: `headline`
 - `hero`: `src`, `alt`.
-- `wall`: `"admin"` (above) for a real week, or the wall itself: `label`, `headline`, optional `more` (the site path "Shop all" goes to; the whole shop by default, so it matches what the products are), and `photos` (4 to 9 products). Say only what's true of the picks: "Just landed" needs products that really are new. Each product is:
+- `wall`: `"admin"` (above) for a real week, or the wall itself: `label`, `headline`, optional `more` (the site path "Shop all" goes to; the whole shop by default, so it matches what the products are), and `photos` (4 to 20 products). Say only what's true of the picks: "Just landed" needs products that really are new. Each product is:
   - `url`: its page on sunnyandranney.com/shop/, where it can be bought;
   - optional `src`: a photo to use instead of the product's first store photo;
   - optional `name`: a short name, needed only when the store's name runs over 28 characters (the build says when).

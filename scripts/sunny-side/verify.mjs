@@ -360,6 +360,11 @@ for (const f of files) {
         }).map(i => `${(i.alt || i.closest('a')?.textContent.trim() || 'a photo').slice(0, 24)} is ${i.naturalWidth}x${i.naturalHeight}, not ${i.getAttribute('width')}x${i.getAttribute('height')}`),
         headingsOk: heads.filter(x => x === 'H1').length === 1 && heads[0] === 'H1',
         offerY: offer ? Math.round(offer.getBoundingClientRect().bottom + scrollY) : null,
+        // A list of deals stacks rows vertically, so the first deal row lands on the first screen even when the button sits below 5+ rows
+        firstDealY: (() => {
+          const row = document.querySelector('[data-part="offer"] table.deals tr');
+          return row ? Math.round(row.getBoundingClientRect().bottom + scrollY) : null;
+        })(),
         // The sale's fine print goes under its button, never beside it (a floated button let it ride up)
         beside: Boolean(offer && document.querySelector('.fine') && document.querySelector('.fine').getBoundingClientRect().top < offer.getBoundingClientRect().bottom - 1),
       };
@@ -379,7 +384,7 @@ for (const f of files) {
       m.longNames.length && 'product names over two lines ' + m.longNames.join(' '),
       m.widows.length && 'a word alone on its last line ' + m.widows.join(' '),
       m.uneven.length && 'uneven space: ' + m.uneven.join('; '),
-      r.w < 600 && m.offerY > FIRST_SCREEN && `sale button below the first screen (${m.offerY}px)`,
+      r.w < 600 && (m.firstDealY !== null ? m.firstDealY > FIRST_SCREEN && `first deal row below the first screen (${m.firstDealY}px)` : m.offerY > FIRST_SCREEN && `sale button below the first screen (${m.offerY}px)`),
       m.offerY === null && 'no sale button',
       m.beside && 'fine print beside the sale button, not under it'].filter(Boolean);
     if (problems.length) failures++;

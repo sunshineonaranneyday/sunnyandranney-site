@@ -182,8 +182,9 @@
   background: var(--ink) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E") center / 0.6875rem no-repeat;
 }
 .em-sale-card-title { font-size: 1.0625rem; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
-.em-sale-card-sub { display: grid; font-size: 0.875rem; color: var(--ink-3); line-height: 1.4; }
-.em-sale-card-line { white-space: nowrap; }
+.em-sale-card-sub { display: grid; min-width: 0; font-size: 0.875rem; color: var(--ink-3); line-height: 1.4; }
+.em-sale-card-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.em-sale-card-full { grid-column: 1 / -1; min-height: 0; }
 
 /* ── Money and percent fields ── */
 .em-affix { position: relative; display: block; }
@@ -202,7 +203,21 @@
 .em-remove:disabled { visibility: hidden; }
 .em-percent .em-affix, .em-ends input { max-width: 13rem; }
 /* A sale by the hour: each row its day, its hours (or all day) and its percent */
-.em-sale-name input { max-width: 26rem; }
+.em-sale-name input, .em-sale-eyebrow input { max-width: 26rem; }
+.em-sale-note textarea { max-width: 34rem; resize: vertical; }
+/* A list of deals: each row what's on sale and the savings */
+.em-deal-head, .em-deal { display: grid; grid-template-columns: minmax(0, 1.6fr) 1.5rem minmax(0, 1fr) 44px; gap: 0 0.5rem; align-items: center; }
+.em-deal-head { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 0.25rem; }
+.em-deal-head span:last-child { grid-column: 3; }
+.em-deal-list { clear: both; list-style: none; display: grid; gap: 0.5rem; margin: 0 0 0.75rem; padding: 0; }
+.em-deal .em-error { grid-column: 1 / -1; }
+@container (max-width: 560px) {
+  .em-deal-head { display: none; }
+  .em-deal { grid-template-columns: minmax(0, 1fr) 44px; gap: 0.375rem 0.5rem; padding-bottom: 0.625rem; border-bottom: 1px solid var(--line); }
+  .em-deal > .em-arrow { display: none; }
+  .em-deal > input { grid-column: 1; }
+  .em-deal > .em-remove { grid-column: 2; grid-row: 1; }
+}
 .em-window-list { list-style: none; display: grid; gap: 0.5rem; margin: 0 0 0.75rem; padding: 0; }
 .em-window { display: grid; grid-template-columns: minmax(7.5rem, 1.2fr) minmax(6rem, 1fr) minmax(6.5rem, 1fr) minmax(6.5rem, 0.9fr) 44px; gap: 0.5rem; align-items: center; }
 .em-window .em-error { grid-column: 1 / -1; margin-top: 0; }

@@ -43,15 +43,17 @@ test('no field takes a section’s id, so an error’s link lands on one place',
 
 test('every error the page can show belongs to a section, so its list runs in the page’s order', () => {
   const tiers = { kind: 'tiers', tiers: [{ spend: null, percent: null }, { spend: 5, percent: 900 }], ends: 'x' };
+  const deals = { kind: 'deals', eyebrow: 'x'.repeat(50), name: '', deals: [{ what: '', deal: '' }], note: 'x'.repeat(200), ends: '' };
   const keys = [
     ...Object.keys(check({ kind: '' }, '2026-11-17')),
     ...Object.keys(check(tiers, '2026-11-17')),
+    ...Object.keys(check(deals, '2026-11-17')),
     ...Object.keys(check({ kind: 'percent', percent: null, ends: '' }, '2026-11-17')),
     ...Object.keys(checkWall({ label: 'x'.repeat(200), headline: 'x'.repeat(200), picks: [{ handle: 'Not A Handle', photo: '', name: '' }] }, {})),
     ...Object.keys(checkParts({ ...blankParts(), subject: '', hero: 'gone', reveal: 'gone', story: { ...blankParts().story, link: 'https://example.com', photos: ['a', 'b', 'c', 'd', 'e', 'f'] } }, { photos: new Map(), kids: [], reveals: [], ready: true })),
     ...Object.keys(checkParts(blankParts(), { kids: [], ready: true })),
   ];
-  for (const k of ['kind', 'tiers.0.spend', 'percent', 'ends', 'label', 'headline', 'picks.Not A Handle', 'subject', 'photos', 'story.photos', 'reveal', 'kid']) {
+  for (const k of ['kind', 'tiers.0.spend', 'eyebrow', 'deals.0.what', 'note', 'percent', 'ends', 'label', 'headline', 'picks.Not A Handle', 'subject', 'photos', 'story.photos', 'reveal', 'kid']) {
     assert.ok(keys.includes(k), `the checks didn’t make ${k}: the stand-ins above need changing`);
   }
   for (const k of keys) assert.ok(sectionOf(k), `${k} isn’t in any section: add it to FIELDS in page-email.mjs`);

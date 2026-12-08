@@ -148,7 +148,7 @@ const fill = (line, sale) => fillLine(line, sale);
  * as written.
  */
 export function linesOf(p, sale) {
-  const discount = sale?.kind === 'tiers' || sale?.kind === 'percent';
+  const discount = sale?.kind === 'tiers' || sale?.kind === 'percent' || sale?.kind === 'times' || sale?.kind === 'deals';
   const preheader = p.preheader || (discount ? '{offer}' : '');
   try {
     return lines({ subject: p.subject, preheader, sale });

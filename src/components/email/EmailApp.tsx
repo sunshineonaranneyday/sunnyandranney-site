@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { FIRST_SCREEN, SITE, plain } from '@/lib/sunny-side/email.mjs';
 import { checkEvent, cleanEvent, sortedDates, toBriefEvent } from '@/lib/sunny-side/events.mjs';
-import { check, draftSale, sendDays, sendLabel } from '@/lib/sunny-side/special.mjs';
+import { check, draftSale, sendDays, sendLabel, summary } from '@/lib/sunny-side/special.mjs';
 import { kitProblems, pageEmail, pagePlace, sectionOf } from '@/lib/sunny-side/page-email.mjs';
 import { NO_SALE, blankParts, checkParts, linesOf } from '@/lib/sunny-side/parts.mjs';
 import { PICKS, checkWall } from '@/lib/sunny-side/wall.mjs';
@@ -185,7 +185,7 @@ export default function EmailApp(props: AppProps) {
   };
   const shownParts = (key: string) => partsErrors[key];
   const touch = (key: string) => setTouched((t) => ({ ...t, [key]: true }));
-  const shownSale = (key: string) => (attempted || touched[key.split('.').slice(0, /^(tiers|windows)\./.test(key) ? 2 : 1).join('.')] ? saleErrors[key] : undefined);
+  const shownSale = (key: string) => (attempted || touched[key.split('.').slice(0, /^(tiers|windows|deals)\./.test(key) ? 2 : 1).join('.')] ? saleErrors[key] : undefined);
   // A product's problem shows as soon as it's picked: it's about the store, not about typing
   const shownWall = (key: string) => (key === 'picks' && !attempted ? undefined : wallErrors[key]);
 
@@ -209,8 +209,9 @@ export default function EmailApp(props: AppProps) {
 
   const frames = (['small', 'phone', 'bare'] as const).map((k) => [k, fit[k]] as const);
   const measured = Boolean(fit.small && fit.phone);
-  // Where the sale button lands on a phone; an email without the sale has no button to land
-  const fold = measured && !saleOff ? Math.max(...frames.map(([, f]) => f?.buttonAt ?? 0)) : null;
+  // Where the sale button lands on a phone (or the first deal row for a list of deals, which stacks rows)
+  const isDealList = form.kind === 'deals';
+  const fold = measured && !saleOff ? Math.max(...frames.map(([, f]) => (isDealList ? (f?.firstDealAt ?? 0) : (f?.buttonAt ?? 0)))) : null;
   // What's too wide for a small phone, named, with where to fix it (the 320 px phone first: it's the
   // tightest). Words in the email's own layout aren't hers to fix: they go to the owner instead.
   const spills = frames.flatMap(([k, f]) => (f?.spills ?? []).map((s) => ({ ...s, width: FRAME_WIDTH[k], frame: k })));
@@ -249,7 +250,9 @@ export default function EmailApp(props: AppProps) {
   }
   const layoutProblem =
     fold !== null && fold > FIRST_SCREEN
-      ? `On a phone the sale button lands ${fold - FIRST_SCREEN} px below the first screen.${form.kind === 'tiers' ? ' Use fewer tiers.' : ''}`
+      ? isDealList
+        ? `On a phone the deals start ${fold - FIRST_SCREEN} px below the first screen. Shorten the headline.`
+        : `On a phone the sale button lands ${fold - FIRST_SCREEN} px below the first screen.${form.kind === 'tiers' ? ' Use fewer tiers.' : ''}`
       : spillWords
         ? spillWords
         : longNames.size
@@ -485,9 +488,13 @@ export default function EmailApp(props: AppProps) {
         ? `${special.percent}% off everything${ends}`
         : form.kind === 'tiers'
           ? `Spend more, save more: ${special.tiers.map((t) => `$${(t.spend ?? 0).toLocaleString('en-US')} → ${t.percent}%`).join(', ')}${ends}`
-          : form.kind === 'headline'
-            ? 'No sale this week'
-            : '',
+          : form.kind === 'deals'
+            ? `${special.name || 'List of deals'} (${special.deals.length} ${special.deals.length === 1 ? 'deal' : 'deals'})${ends}`
+            : form.kind === 'times'
+              ? `${special.name || 'By the hour'}: ${summary(special)}`
+              : form.kind === 'headline'
+                ? 'No sale this week'
+                : '',
     'em-products': n ? `${n} products, ${wall.arranged === 'auto' ? 'arranged for you' : 'in your order'}` : '',
     'em-reveal': reveal ? `${reveal.name}’s reveal, ${reveal.short}` : 'No reveal this week',
     'em-photos': story.photos.length
@@ -503,12 +510,33 @@ export default function EmailApp(props: AppProps) {
   const checks = [
     ...(saleOff
       ? []
-      : [{ ok: fold === null ? null : fold <= FIRST_SCREEN, text: fold === null ? 'Checking the fit…' : fold <= FIRST_SCREEN ? `The sale button is on a phone’s first screen, above the teal marks (${fold} of ${FIRST_SCREEN} px).` : `The sale button lands ${fold - FIRST_SCREEN} px below a phone’s first screen, the teal marks.` }]),
+      : [
+          {
+            ok: fold === null ? null : fold <= FIRST_SCREEN,
+            text:
+              fold === null
+                ? 'Checking the fit…'
+                : isDealList
+                  ? fold <= FIRST_SCREEN
+                    ? `The deals start on a phone’s first screen, above the teal marks (${fold} of ${FIRST_SCREEN} px).`
+                    : `The deals start ${fold - FIRST_SCREEN} px below a phone’s first screen, the teal marks.`
+                  : fold <= FIRST_SCREEN
+                    ? `The sale button is on a phone’s first screen, above the teal marks (${fold} of ${FIRST_SCREEN} px).`
+                    : `The sale button lands ${fold - FIRST_SCREEN} px below a phone’s first screen, the teal marks.`,
+          },
+        ]),
     // Measured as sent and bare (no style block, no web fonts, as the Gmail app shows it to other accounts).
     // A word in the email's own layout isn't hers, so it never makes this untrue for her: it goes to the owner.
     { ok: measured ? !spill : null, text: !measured ? 'Checking the fit…' : (spillWords ?? (layoutSpills.length ? 'Everything set up here fits a small phone (320 px).' : 'Everything fits a small phone (320 px), even in the Gmail app.')) },
     ...(productsOff ? [] : wallReady && measured ? [{ ok: !longNames.size, text: longNames.size ? `${longNames.size} product name${longNames.size === 1 ? '' : 's'} run past two lines.` : 'Every product name fits two lines.' }] : []),
-    ...(productsOff || wallReady ? [] : [{ ok: null, text: n ? `Pick ${Math.max(PICKS[0] - n, 0) || 'no more than 9'} more to see the products here.` : `The products show here once ${PICKS[0]} are picked.` }]),
+    ...(productsOff || wallReady
+      ? []
+      : [
+          {
+            ok: null,
+            text: n ? (n > PICKS[1] ? `Take ${n - PICKS[1]} out to see the products here.` : `Pick ${PICKS[0] - n} more to see the products here.`) : `The products show here once ${PICKS[0]} are picked.`,
+          },
+        ]),
   ];
 
   /**

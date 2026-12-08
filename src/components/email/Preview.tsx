@@ -14,6 +14,8 @@ export interface Spill {
 export interface Fit {
   /** Where the sale button's foot is, or null in an email without the sale. */
   buttonAt: number | null;
+  /** For a list of deals, where the first deal row's foot is, or null for other sale kinds. */
+  firstDealAt: number | null;
   spill: boolean;
   /** What's too wide, so the page can say what and where, never just "something". */
   spills: Spill[];
@@ -122,7 +124,14 @@ async function measure(frame: HTMLIFrameElement): Promise<Fit | null> {
     .filter((t) => t.getBoundingClientRect().height > 2 * 20 + 1)
     .map((t) => t.closest('a')?.getAttribute('href')?.match(/\/shop\/([^/?]+)/)?.[1] ?? '')
     .filter(Boolean);
-  return { buttonAt: button ? Math.round(button.getBoundingClientRect().bottom + win.scrollY) : null, spill, spills, longNames };
+  const firstDeal = doc.querySelector('[data-part="offer"] table.deals tr');
+  return {
+    buttonAt: button ? Math.round(button.getBoundingClientRect().bottom + win.scrollY) : null,
+    firstDealAt: firstDeal ? Math.round(firstDeal.getBoundingClientRect().bottom + win.scrollY) : null,
+    spill,
+    spills,
+    longNames,
+  };
 }
 
 /** The part of the email Staci is working on, which the preview keeps in view. */

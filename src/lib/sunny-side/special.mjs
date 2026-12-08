@@ -20,6 +20,7 @@ export const SEND_WEEKDAY = 2;
 export const KINDS = {
   percent: { title: 'Percent off everything', hint: 'One discount on the whole order' },
   tiers: { title: 'Spend more, save more', hint: 'Bigger discounts for bigger orders' },
+  deals: { title: 'List of deals', hint: 'Add rows for each deal, like $150 off sofas' },
   times: { title: 'By the hour', hint: 'A different percent off by day or hour, like Black Friday' },
   headline: { title: 'No sale this week', hint: 'What’s new instead, with no discount' },
 };
@@ -47,7 +48,7 @@ export const SALE_HEADLINES = { tiers: 'Spend more, save more.', headline: 'New 
 export const usualEnds = (send) => addDays(send, (7 - day(send).getUTCDay()) % 7);
 
 /** The kinds that are a discount, so the email says where it counts and when it ends. */
-export const isDiscount = (kind) => kind === 'tiers' || kind === 'percent' || kind === 'times';
+export const isDiscount = (kind) => kind === 'tiers' || kind === 'percent' || kind === 'times' || kind === 'deals';
 
 /**
  * Every sale counts in the showroom and online, so the fine print always says so and there's
@@ -68,6 +69,12 @@ export const LIMITS = {
   // A sale by the hour: as many as tiers, for the same reason (they sit in one row); four only
   // with whole hours, which is all a quarter of a small phone holds (checkWindows)
   windows: [2, 4],
+  // A list of deals: stacked rows, each what's on sale and its savings, with an optional spotlight note
+  deals: [1, 10],
+  eyebrow: 40,
+  dealWhat: 48,
+  dealOff: 24,
+  note: 180,
   name: 40,
   endsWithinDays: 60,
 };
@@ -86,7 +93,7 @@ export function defaults(kind) {
 
 /** A fresh special of a kind: two empty tiers to start from, everything else blank. */
 export function blank(kind = 'tiers') {
-  return { kind, tiers: [{ spend: null, percent: null }, { spend: null, percent: null }], percent: null, ends: '', name: '', windows: [] };
+  return { kind, tiers: [{ spend: null, percent: null }, { spend: null, percent: null }], percent: null, ends: '', name: '', windows: [], eyebrow: '', deals: [], note: '' };
 }
 
 // ── A sale by the hour (Peter, 2026-11-25: "the sale for black friday is 30% 10am-1pm then 25% off
@@ -137,6 +144,9 @@ export function clean(input) {
   const rows = Array.isArray(i.tiers) ? i.tiers : [];
   const kind = Object.hasOwn(KINDS, i.kind) ? i.kind : '';
   const windows = (Array.isArray(i.windows) ? i.windows : []).slice(0, 8).map((w) => ({ day: dateOf(w?.day), from: clockOf(w?.from), to: clockOf(w?.to), percent: whole(w?.percent) }));
+  const deals = (Array.isArray(i.deals) ? i.deals : [])
+    .slice(0, LIMITS.deals[1] + 2)
+    .map((d) => ({ what: str(d?.what).slice(0, LIMITS.dealWhat + 20), deal: str(d?.deal).slice(0, LIMITS.dealOff + 20) }));
   return {
     kind,
     tiers: rows.slice(0, 8).map((r) => ({ spend: whole(r?.spend), percent: whole(r?.percent) })),
@@ -145,6 +155,9 @@ export function clean(input) {
     ends: kind === 'times' ? lastDayOf(windows) : typeof i.ends === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(i.ends) ? i.ends : '',
     name: str(i.name).slice(0, LIMITS.name + 20),
     windows,
+    eyebrow: str(i.eyebrow).slice(0, LIMITS.eyebrow + 20),
+    deals,
+    note: str(i.note).slice(0, LIMITS.note + 40),
   };
 }
 
@@ -153,6 +166,7 @@ export function forKind(s) {
   if (s.kind === 'tiers') return { kind: s.kind, tiers: s.tiers, ends: s.ends };
   if (s.kind === 'percent') return { kind: s.kind, percent: s.percent, ends: s.ends };
   if (s.kind === 'times') return { kind: s.kind, name: s.name, windows: s.windows, ends: s.ends };
+  if (s.kind === 'deals') return { kind: s.kind, eyebrow: s.eyebrow, name: s.name, deals: s.deals, note: s.note, ends: s.ends };
   return { kind: s.kind };
 }
 
@@ -201,6 +215,7 @@ export function check(s, send) {
     else if (s.percent < pLo || s.percent > pHi) e.percent = `Use a percent from ${pLo} to ${pHi}.`;
   }
   if (s.kind === 'times') Object.assign(e, checkWindows(s, send));
+  if (s.kind === 'deals') Object.assign(e, checkDeals(s));
   if (isDiscount(s.kind) && s.kind !== 'times') {
     if (!s.ends) e.ends = 'Add the last day of the sale. The email tells customers when it ends.';
   }
@@ -253,6 +268,34 @@ function checkWindows(s, send) {
   return e;
 }
 
+/**
+ * A list of deals: optional small label, headline, 1 to 10 rows (each what's on sale and its savings),
+ * and an optional spotlight note below the rows.
+ * @returns {Record<string, string>}
+ */
+function checkDeals(s) {
+  /** @type {Record<string, string>} */
+  const e = {};
+  const eyebrow = s.eyebrow ?? '';
+  const name = s.name ?? '';
+  const deals = s.deals ?? [];
+  const note = s.note ?? '';
+  if (eyebrow.length > LIMITS.eyebrow) e.eyebrow = `The small label is ${eyebrow.length} characters; keep it to ${LIMITS.eyebrow}.`;
+  if (!name) e.name = 'Add a headline for the sale, like “Big pieces. Bigger savings.”';
+  else if (name.length > LIMITS.name) e.name = `The headline is ${name.length} characters; keep it to ${LIMITS.name}.`;
+  const [few, many] = LIMITS.deals;
+  if (deals.length < few) e.deals = 'Add at least one deal row.';
+  else if (deals.length > many) e.deals = `The email shows ${many} deal rows at most.`;
+  deals.forEach((d, k) => {
+    if (!d.what) e[`deals.${k}.what`] = 'Add what’s on sale, like “Any sofa”.';
+    else if (d.what.length > LIMITS.dealWhat) e[`deals.${k}.what`] = `Keep it to ${LIMITS.dealWhat} characters (this is ${d.what.length}).`;
+    if (!d.deal) e[`deals.${k}.deal`] = 'Add the savings, like “$150 OFF”.';
+    else if (d.deal.length > LIMITS.dealOff) e[`deals.${k}.deal`] = `Keep it to ${LIMITS.dealOff} characters (this is ${d.deal.length}).`;
+  });
+  if (note.length > LIMITS.note) e.note = `The note is ${note.length} characters; keep it to ${LIMITS.note}.`;
+  return e;
+}
+
 /** Plain text for the email: HTML-safe, with curly quotes and apostrophes. */
 export function typeset(text) {
   return String(text)
@@ -284,6 +327,14 @@ export function toSale(s) {
   if (s.kind === 'tiers') Object.assign(sale, { headline: typeset(SALE_HEADLINES.tiers), tiers: s.tiers.map((t) => [t.spend, t.percent]) });
   if (s.kind === 'percent') Object.assign(sale, { percent: s.percent, what: 'everything.' });
   if (s.kind === 'times') Object.assign(sale, timesSale(s));
+  if (s.kind === 'deals') {
+    Object.assign(sale, {
+      ...(s.eyebrow ? { name: typeset(s.eyebrow) } : {}),
+      headline: typeset(s.name || 'Big pieces. Bigger savings.'),
+      deals: (s.deals ?? []).map((r) => [typeset(r.what), typeset(r.deal)]),
+      ...(s.note ? { note: typeset(s.note) } : {}),
+    });
+  }
   if (s.kind === 'headline') sale.headline = typeset(SALE_HEADLINES.headline);
   const fine = termsLine(s);
   if (fine) sale.details = fine;
@@ -326,6 +377,11 @@ export function draftSale(s) {
     while (rows.length < LIMITS.windows[0]) rows.push(['?', '?', 'all day']);
     sale.windows = rows;
   }
+  if (kind === 'deals') {
+    const rows = (s.deals ?? []).slice(0, LIMITS.deals[1]).map((r) => [typeset(r.what || 'Item or category'), typeset(r.deal || '$? OFF')]);
+    while (rows.length < LIMITS.deals[0]) rows.push(['Item or category', '$? OFF']);
+    sale.deals = rows;
+  }
   return sale;
 }
 
@@ -334,6 +390,7 @@ export function summary(s) {
   if (s.kind === 'tiers') return s.tiers.map((t) => `${t.percent}% off ${money(t.spend)}+`).join(' · ');
   if (s.kind === 'percent') return `${s.percent}% off everything`;
   if (s.kind === 'times') return windowsInOrder(s.windows).map((w) => `${w.percent ?? '?'}% ${isDate(w.day) ? weekday(day(w.day)).slice(0, 3) : '?'} ${hoursOf(w.from, w.to)}`).join(' · ');
+  if (s.kind === 'deals') return (s.deals ?? []).filter((r) => r.what || r.deal).map((r) => `${r.what || '?'}: ${r.deal || '?'}`).join(' · ') || KINDS.deals.title;
   return KINDS.headline.title;
 }
 
