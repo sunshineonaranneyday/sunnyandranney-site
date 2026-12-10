@@ -3,6 +3,7 @@ export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
+import { nameFor, staffDirectory } from '@/lib/admin/staff-names.mjs';
 import { STATUS, day, money, whenLabel, type PurchaseOrder } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
 
@@ -39,6 +40,7 @@ const outstanding = lines.reduce((sum, l) => sum + l.outstanding, 0);
 const when = po && (po.status === 'ordered' || po.status === 'partially_received') ? whenLabel(po.expected_on) : null;
 const location = locations.find((l) => l.id === po?.location_id)?.name ?? '—';
 const editable = po?.status === 'draft';
+const names = await staffDirectory(env.DB);
 ---
 
 <AdminBase title={po ? `${po.display_number} · ${po.vendor.name}` : 'Purchase order'}>
@@ -218,7 +220,7 @@ const editable = po?.status === 'draft';
                 return (
                   <li>
                     <div>
-                      <b>{day(r.received_at)}</b> <span class="muted">by {r.received_by}</span>
+                      <b>{day(r.received_at)}</b> <span class="muted">by {nameFor(r.received_by, names)}</span>
                       <div class="muted">
                         {accepted} accepted{damaged ? `, ${damaged} damaged` : ''}
                         {refused ? `, ${refused} refused` : ''}
@@ -226,7 +228,7 @@ const editable = po?.status === 'draft';
                       </div>
                     </div>
                     {r.label_run_id && (
-                      <a class="btn btn-small no-print" href={`/admin/receiving/labels/${r.label_run_id}/`}>
+                      <a class="btn btn-small no-print" href={`/admin/receiving/labels/${r.label_run_id}/?po=${po.id}`}>
                         {r.labels_printed_at ? 'Labels printed' : 'Print labels'}
                       </a>
                     )}
@@ -326,8 +328,6 @@ const editable = po?.status === 'draft';
 </script>
 
 <style>
-  .back { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--ink-3); font-weight: 600; font-size: 0.875rem; text-decoration: none; margin-bottom: 0.5rem; }
-  .back:hover { color: var(--ink); }
   .vendor { color: var(--ink-2); font-weight: 600; }
   .status-line { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.5rem; }
   .when { font-weight: 600; color: var(--ink-2); font-size: 0.9375rem; }

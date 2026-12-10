@@ -1,0 +1,236 @@
+---
+export const prerender = false;
+
+import PrinterState from '@/components/admin/PrinterState.astro';
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { PRINTER_TITLE, printerState, printersUnanswered, seenWords, stockWords, type PrintKind, type PrintersAnswer } from '@/lib/printers';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+let answer: PrintersAnswer = { set_up: false, reachable: false, printers: [] };
+let problem = medusaConfigured(env) ? '' : 'The admin isn’t connected to Medusa yet.';
+// Medusa down or not answering: someone may be standing at a printer, so the page tries again and fills in once it does.
+let retry = false;
+if (!problem) {
+  try {
+    answer = await medusaJson<PrintersAnswer>(env, 'printers');
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    const said = err.message.replace(/[.\s]*$/, '.');
+    // A Medusa without printing yet answers 404: that's "not switched on", not a fault.
+    if (err.status === 404) answer = printersUnanswered(404);
+    else if (err.status >= 500) {
+      problem = `${said} This page tries again on its own.`;
+      retry = true;
+    } else {
+      // Medusa refused the admin itself, its key most likely: trying again won't change that, and only the owner can fix it.
+      const owner = Boolean(Astro.locals.admin?.owner);
+      const refused = err.status === 401 || err.status === 403;
+      problem = !owner
+        ? 'The label printers can’t be shown right now.'
+        : refused
+          ? `Medusa didn’t accept the admin’s key (it answered ${err.status}). Set MEDUSA_ADMIN_KEY in the admin’s Cloudflare settings to a Medusa secret API key.`
+          : `${said} (Medusa answered ${err.status}.)`;
+    }
+  }
+}
+
+const PRINTS: Record<PrintKind, string> = { price: 'price tags', tag: 'furniture piece and box labels', bin: 'bin labels' };
+/** "Furniture piece and box labels, and bin labels": what a printer prints, as a sentence start. */
+function printsText(kinds: PrintKind[]) {
+  const words = kinds.map((k) => PRINTS[k]);
+  const text = words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')}, and ${words[words.length - 1]}`;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+---
+
+<AdminBase title="Label printers">
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/receiving/"><Fragment set:html={svg('left', 16)} />Receiving</a>
+      <h1>Label printers</h1>
+      {/* Without Medusa's answer it isn't known whether printing is switched on, so the page says nothing about it. */}
+      {!problem && (
+        <p class="muted">
+          {answer.set_up
+            ? 'Labels print straight from any phone, iPad or computer. Each printer keeps itself connected, so there’s nothing to pair.'
+            : 'Once printing is switched on, labels print straight from any phone, iPad or computer, with nothing to pair.'}
+        </p>
+      )}
+    </div>
+  </div>
+  {problem && <div class="notice" data-retry={retry ? '' : undefined}><span>{problem}</span></div>}
+  {!problem && !answer.set_up && (
+    <div class="notice notice-info"><span>Printing straight to the printers isn’t switched on yet. Until it is, each delivery’s labels download as a file.</span></div>
+  )}
+  {!problem && answer.set_up && (
+    <div role="status"><div class="notice" data-unreachable hidden={answer.reachable}><span>The printers can’t be checked right now. This page tries again on its own.</span></div></div>
+  )}
+
+  <div class="printers" data-drawn={problem ? undefined : ''} data-live={answer.set_up ? '' : undefined} data-answer={JSON.stringify(answer)}>
+    {answer.printers.map((p) => {
+      const state = printerState(p, answer);
+      return (
+        <article class="card printer" data-printer={p.name} aria-labelledby={`title-${p.name}`}>
+          <header class="printer-head">
+            <div>
+              <h2 id={`title-${p.name}`}>{PRINTER_TITLE[p.name]}</h2>
+              <p class="muted">{p.place}</p>
+            </div>
+            <PrinterState tone={state.tone} words={state.words} />
+          </header>
+
+          <dl class="facts">
+            <div><dt>Prints</dt><dd>{printsText(p.prints)}</dd></div>
+            <div><dt>Labels</dt><dd data-stock>{stockWords(p.stock)}</dd></div>
+            {/* Unknown while the printers can't be checked: the notice and the state say so once. */}
+            <div data-seen-row hidden={!answer.reachable}><dt>Last seen</dt><dd data-seen>{seenWords(p)}</dd></div>
+          </dl>
+
+          {/* Whether it's set up isn't known while the printers can't be checked, and its file can't be made then. */}
+          <details class="setup" data-setup hidden={!answer.reachable} open={answer.reachable && !p.set_up}>
+            <summary data-setup-words>{p.set_up ? 'Set it up again' : 'Set it up'}</summary>
+            <ol class="steps">
+              <li>Join the printer to the building’s Wi‑Fi with Zebra’s <b>Printer Setup Utility</b> app.</li>
+              <li>
+                Get this printer’s setup file.
+                <button type="button" class="btn" data-setup-file={p.name}>Get the setup file</button>
+                <p class="form-error" data-setup-error role="alert"></p>
+              </li>
+              <li>In Printer Setup Utility, open <b>Files</b> and send the file to the printer. It restarts on its own.</li>
+              <li>This page says <b>Ready</b> within a minute.</li>
+            </ol>
+            <p class="muted small">The file holds the printer’s own password. Send it only to this printer, and don’t share it.</p>
+          </details>
+        </article>
+      );
+    })}
+  </div>
+</AdminBase>
+
+<script>
+  import { downloadFile, inOrder, printerState, reloadOnceAnswered, seenWords, showState, stockWords, type PrintersAnswer } from '@/lib/printers';
+
+  const list = document.querySelector<HTMLElement>('.printers');
+  const live = list?.hasAttribute('data-live') ? list : null;
+  const notice = document.querySelector<HTMLElement>('[data-unreachable]');
+
+  function show(answer: PrintersAnswer) {
+    if (notice) notice.hidden = answer.reachable;
+    for (const card of document.querySelectorAll<HTMLElement>('[data-printer]')) {
+      const p = answer.printers.find((x) => x.name === card.dataset.printer);
+      const state = printerState(p, answer);
+      showState(card, state);
+      // When it was last seen, "Now" for one that's connected, isn't known while the printers can't be checked.
+      const seenRow = card.querySelector<HTMLElement>('[data-seen-row]');
+      if (seenRow) seenRow.hidden = !answer.reachable || !p;
+      // A look that couldn't check leaves the rest as it was: someone may be part way through setting it up.
+      if (!answer.reachable) continue;
+      const seen = card.querySelector<HTMLElement>('[data-seen]');
+      const setup = card.querySelector<HTMLDetailsElement>('[data-setup]');
+      const setupWords = card.querySelector<HTMLElement>('[data-setup-words]');
+      if (setup) {
+        // The first time the page sees a printer that isn't set up, its steps open, as they would have on load.
+        if (p && !p.set_up && setup.hidden) setup.open = true;
+        setup.hidden = !p;
+      }
+      if (!p) continue;
+      // At the resolution the printer gives once it has connected.
+      const stock = card.querySelector<HTMLElement>('[data-stock]');
+      if (stock) stock.textContent = stockWords(p.stock);
+      if (seen) seen.textContent = seenWords(p);
+      if (setupWords) setupWords.textContent = p.set_up ? 'Set it up again' : 'Set it up';
+    }
+  }
+
+  // What the server last knew, so the first look that fails already says the state is unknown.
+  let known = JSON.parse(list?.dataset.answer ?? 'null') as PrintersAnswer | null;
+  // Medusa can take longer to ask the printers than the 5 seconds between looks, so answers can cross.
+  const look = inOrder();
+  async function refresh() {
+    const isNews = look();
+    let answer: PrintersAnswer | null = null;
+    try {
+      const res = await fetch('/api/admin/medusa/printers/');
+      if (res.ok) answer = (await res.json()) as PrintersAnswer;
+    } catch {
+      // No answer: the cards say the printers can't be checked.
+    }
+    if (!isNews()) return;
+    // Printing was switched on or off since the page was drawn: its words, its steps and its pace all change, so it's drawn again.
+    if (answer && answer.set_up !== Boolean(live)) {
+      window.location.reload();
+      return;
+    }
+    if (answer) known = answer;
+    if (known) show(answer ?? { ...known, reachable: false });
+  }
+
+  // The setup file downloads only when Medusa made it; otherwise its error shows by the button, never saved as the file.
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-setup-file]')) {
+    button.addEventListener('click', async () => {
+      const name = button.dataset.setupFile!;
+      const error = button.parentElement?.querySelector<HTMLElement>('[data-setup-error]');
+      if (error) error.textContent = '';
+      button.disabled = true;
+      try {
+        await downloadFile(`/api/admin/medusa/printers/${name}/setup/`, {
+          name: `sunnyandranney-${name}-printer-setup.txt`,
+          type: 'text/plain',
+          unreachable: 'The setup file didn’t download. Check the connection and try again.',
+          failed: 'The setup file didn’t download. Try again in a minute.',
+        });
+      } catch (err) {
+        if (error) error.textContent = err instanceof Error ? err.message : 'The setup file didn’t download.';
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
+  // While the page is in view, a printer coming on shows within 5 seconds, and printing being switched on
+  // within 15. A page that couldn't be drawn for want of an answer has its own retry, below.
+  let timer = 0;
+  function poll() {
+    window.clearInterval(timer);
+    if (document.visibilityState === 'visible') timer = window.setInterval(refresh, live ? 5_000 : 15_000);
+  }
+  if (list?.hasAttribute('data-drawn')) {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void refresh();
+      poll();
+    });
+    poll();
+  }
+
+  // When Medusa didn't answer at all, the page has no printers to show: it loads them once it can.
+  if (document.querySelector('[data-retry]')) reloadOnceAnswered('/api/admin/medusa/printers/');
+</script>
+
+<style>
+  .printers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 1rem; align-items: start; }
+  /* The grid spaces the cards, not each card's own margin as well. */
+  .printer { display: grid; gap: 1rem; margin-bottom: 0; }
+  /* The state drops below the name when both don't fit on one line. */
+  .printer-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.75rem 1rem; }
+  .printer-head h2 { font-size: 1.125rem; }
+  .facts { display: grid; gap: 0.625rem; }
+  .facts div { display: grid; grid-template-columns: 6.5rem 1fr; gap: 0.75rem; align-items: baseline; }
+  .facts dt { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
+  .facts dd { font-size: 0.9375rem; }
+  .setup { border-top: 1px solid var(--line); padding-top: 0.875rem; }
+  .setup summary { cursor: pointer; font-weight: 600; font-size: 0.9375rem; list-style: none; display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+  .setup summary::-webkit-details-marker { display: none; }
+  .setup summary::before { content: ''; width: 6px; height: 6px; border-right: 1.75px solid currentColor; border-bottom: 1.75px solid currentColor; transform: rotate(-45deg); transition: transform 240ms var(--ease); }
+  .setup[open] summary::before { transform: rotate(45deg); }
+  .steps { display: grid; gap: 0.75rem; padding: 0.5rem 0 0.75rem 1.25rem; font-size: 0.9375rem; line-height: 1.5; }
+  .steps li::marker { font-weight: 700; color: var(--ink-3); }
+  .steps .btn { margin-top: 0.5rem; display: flex; width: fit-content; }
+  .small { font-size: 0.8125rem; }
+  @media (prefers-reduced-motion: reduce) {
+    .setup summary::before { transition: none; }
+  }
+</style>

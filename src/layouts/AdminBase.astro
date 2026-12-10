@@ -748,6 +748,9 @@ const icon = (name: string) =>
   @media (hover: hover) { .btn-danger:hover { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 40%, var(--line)); color: var(--red); } }
   .btn-ghost { background: transparent; border-color: transparent; box-shadow: none; }
   @media (hover: hover) { .btn-ghost:hover { background: var(--sunk); border-color: transparent; } }
+  /* The link above a sub-page's title back to the page it's under. */
+  .back { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--ink-3); font-weight: 600; font-size: 0.875rem; text-decoration: none; margin-bottom: 0.5rem; }
+  @media (hover: hover) { .back:hover { color: var(--ink); } }
   .btn-icon { width: 44px; padding: 0; }
   .btn-small { min-height: 36px; padding: 0.375rem 0.75rem; font-size: 0.75rem; }
   .btn svg { flex: none; }
@@ -829,12 +832,12 @@ const icon = (name: string) =>
   .badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.85; }
   .badge-pending { background: var(--gold-soft); color: var(--ink); }
   .badge-pending::before { background: color-mix(in srgb, var(--gold) 70%, var(--clay)); opacity: 1; }
-  .badge-approved { background: var(--sage-soft); color: var(--sage); }
+  .badge-approved, .badge[data-tone='on'] { background: var(--sage-soft); color: var(--sage); }
   .badge-rejected { background: var(--red-soft); color: var(--red); text-decoration: line-through; }
   .badge-open { background: var(--teal-soft); color: var(--teal); }
   .badge-sent { background: var(--teal-soft); color: var(--teal); }
-  .badge-warn { background: var(--clay-soft); color: var(--clay); }
-  .badge-alert { background: var(--red-soft); color: var(--red); }
+  .badge-warn, .badge[data-tone='connecting'], .badge[data-tone='problem'] { background: var(--clay-soft); color: var(--clay); }
+  .badge-alert, .badge[data-tone='off'] { background: var(--red-soft); color: var(--red); }
 
   /* ── Forms ─────────────────────────────────────────────── */
   label { display: block; font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-2); margin-bottom: 0.375rem; }
