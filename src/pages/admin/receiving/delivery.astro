@@ -43,6 +43,3 @@ if (!problem && !vendor) return new Response('No such vendor', { status: 404 });
   {vendor && <ReceiveDesk poId={null} vendorId={vendor.id} vendorName={vendor.name} lines={[]} locations={locations} locationId={locations[0]?.id ?? null} />}
 </AdminBase>
 
-<style>
-  .back { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--ink-3); font-weight: 600; font-size: 0.875rem; text-decoration: none; margin-bottom: 0.5rem; }
-</style>

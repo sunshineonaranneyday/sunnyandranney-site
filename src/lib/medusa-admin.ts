@@ -12,12 +12,12 @@ export interface MedusaEnv {
 
 /** Medusa answered with an error, or couldn't be reached. `message` is fit to show. */
 export class MedusaProblem extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
     super(message);
     this.name = 'MedusaProblem';
+    this.status = status;
   }
 }
 
@@ -26,7 +26,7 @@ export function medusaConfigured(env: MedusaEnv): boolean {
 }
 
 /** Only these parts of Medusa's admin API are reachable from the combined admin. */
-export const MEDUSA_PATH = /^(purchasing|warehouse|labels|reports)(\/[A-Za-z0-9_\-]+)*\/?$/;
+export const MEDUSA_PATH = /^(purchasing|warehouse|labels|reports|printers)(\/[A-Za-z0-9_\-]+)*\/?$/;
 
 /**
  * Settings only the owner may change, reached through their own owner-checked

@@ -1,0 +1,36 @@
+---
+/**
+ * A printer's state as a pill: a dot and a few words ("Ready", "The lid is open"). The
+ * labels page and Label printers both show it, and their scripts keep it current by
+ * setting it with showState. It's a live region, so a screen reader hears it change.
+ */
+import type { Tone } from '@/lib/printers';
+
+interface Props {
+  tone: Tone;
+  words: string;
+}
+
+const { tone, words } = Astro.props;
+---
+
+<span class="badge printer-state" role="status" data-tone={tone} data-state><span data-words>{words}</span></span>
+
+<style is:global>
+  /* The admin's badge, whose colors follow data-tone (AdminBase), as the page's script sets it. A printer can have
+     several problems at once, so the words wrap inside the pill, its dot beside the first line. */
+  .badge.printer-state {
+    min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; align-items: baseline; border-radius: 0.875rem;
+    transition: background 240ms var(--ease), color 240ms var(--ease);
+  }
+  .badge.printer-state::before { flex: none; translate: 0 -0.125rem; }
+  /* A tint, not a fill: the neutral badge keeps its shape on a white card and on a sunk row alike. */
+  .printer-state[data-tone='new'], .printer-state[data-tone='unknown'] { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+  /* Connecting breathes: it's on its way. A problem holds still: someone needs to go to the printer. */
+  .printer-state[data-tone='connecting']::before { animation: breathe 1.6s var(--ease) infinite; }
+  @keyframes breathe { 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) {
+    .badge.printer-state { transition: none; }
+    .printer-state[data-tone='connecting']::before { animation: none; }
+  }
+</style>

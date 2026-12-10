@@ -1,10 +1,13 @@
 ---
 export const prerender = false;
 
+import PrinterState from '@/components/admin/PrinterState.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
+import { staffDirectory } from '@/lib/admin/staff-names.mjs';
 import { day, money, type PurchaseOrder } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { PRINTER_TITLE, UNKNOWN_PRINTERS, labelsWords, printRows, printedLine, printedWords, printerState, printersUnanswered, stockWords, type KindProgress, type PrintersAnswer, type RunPrint } from '@/lib/printers';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -12,6 +15,8 @@ interface RunLine {
   id: string;
   kind: 'price' | 'tag';
   copies: number;
+  /** What it prints now, without tags retired since. A Medusa from before December 10 doesn't send it. */
+  copies_now?: number;
   barcode: string;
   title: string;
   price_cents: number | null;
@@ -27,6 +32,10 @@ interface Run {
   lines: RunLine[];
   price_labels: number;
   tags: number;
+  /** Each time a kind went to its printer, oldest first. */
+  prints?: RunPrint[];
+  /** How far each kind has printed. */
+  progress?: KindProgress[];
 }
 
 const env = Astro.locals.runtime.env;
@@ -34,8 +43,16 @@ const runId = Astro.params.run ?? '';
 const poId = Astro.url.searchParams.get('po') ?? '';
 let run: Run | null = null;
 let po: PurchaseOrder | null = null;
+let printers: PrintersAnswer = { set_up: false, reachable: false, printers: [] };
 let problem = medusaConfigured(env) ? '' : 'The admin isn’t connected to Medusa yet.';
+let retry = false;
 if (!problem) {
+  // How the printers are is asked alongside the run; if that can't be answered, the page says so and still prints.
+  // Settled here, so it never rejects unseen when the run's read ends the page first.
+  const asked = medusaJson<PrintersAnswer>(env, 'printers').then(
+    (answer) => ({ answer, err: null }),
+    (err: unknown) => ({ answer: null, err }),
+  );
   try {
     run = (await medusaJson<{ label_run: Run }>(env, `labels/runs/${encodeURIComponent(runId)}`)).label_run;
     if (poId) po = (await medusaJson<{ purchase_order: PurchaseOrder }>(env, `purchasing/orders/${encodeURIComponent(poId)}`)).purchase_order;
@@ -43,91 +60,172 @@ if (!problem) {
     if (!(err instanceof MedusaProblem)) throw err;
     if (err.status === 404) return new Response('No such label run', { status: 404 });
     problem = err.message;
+    // Without the run there's nothing to show, so the page asks again on its own when Medusa may come back.
+    if (!run && err.status >= 500) {
+      problem = `${problem.replace(/[.\s]*$/, '.')} This page tries again on its own.`;
+      retry = true;
+    }
   }
+  // The labels don't wait on a slow printer check: after 2 more seconds the page shows, and asks again itself.
+  const said = await Promise.race([asked, new Promise<null>((late) => setTimeout(late, 2_000, null))]);
+  if (!said) printers = UNKNOWN_PRINTERS;
+  else if (said.answer) printers = said.answer;
+  else if (said.err instanceof MedusaProblem) printers = printersUnanswered(said.err.status);
+  else throw said.err;
 }
-const fileName = `labels-${po ? po.display_number : runId.slice(-6)}.zpl`;
+const fileName = (kind: 'price' | 'tag') => `${po ? po.display_number : `labels-${runId.slice(-6)}`}-${kind === 'price' ? 'price-tags' : 'piece-and-box-labels'}.zpl`;
+// One row per kind the run has: price tags print at the store, piece and box labels at the warehouse.
+const rows = run ? printRows(run, printers) : [];
+// Whether a printer that isn't set up yet has its file where its Print button would be.
+const byFile = rows.some((r) => printerState(r.status, printers).tone === 'new');
+// Each line's labels as they are now: one whose tags were all retired prints nothing.
+const printing = run ? run.lines.filter((l) => (l.copies_now ?? l.copies) > 0) : [];
+// Everyone's name, so a print from another device that the page picks up later is named too.
+const names = await staffDirectory(env.DB);
+const NOTE = {
+  price: 'One for each unit that arrived good.',
+  tag: 'A label for each furniture piece, and one for each of its boxes.',
+} as const;
 ---
 
 <AdminBase title="Labels">
   <div class="page-header">
     <div>
       <a class="back" href={po ? `/admin/buying/${po.id}/` : '/admin/receiving/'}><Fragment set:html={svg('left', 16)} />{po ? po.display_number : 'Receiving'}</a>
-      <h1>{run?.printed_at ? 'Labels printed' : 'Labels are ready'}</h1>
+      <h1 data-heading>{!run ? 'Labels' : run.printed_at ? 'Labels printed' : rows.length ? 'Labels are ready' : 'Labels'}</h1>
       {
         run && (
           <p class="muted">
             {po ? `From ${po.vendor.name}'s delivery, ${day(run.created_at)}.` : `Made ${day(run.created_at)}.`}
-            {run.printed_at ? ` Printed ${day(run.printed_at)} by ${run.printed_by}.` : ''}
+            <span data-printed-line>{printedLine(run, names)}</span>
           </p>
         )
       }
     </div>
   </div>
-  {problem && <div class="notice"><span>{problem}</span></div>}
+  {problem && <div class="notice" data-retry={retry ? `/api/admin/medusa/labels/runs/${encodeURIComponent(runId)}/` : undefined}><span>{problem}</span></div>}
   {
     run && (
       <>
-        <div class="stats">
-          <div class="stat">
-            <p class="stat-label">Price labels</p>
-            <p class="stat-value">{run.price_labels}</p>
-            <p class="stat-note">one for each unit that arrived good</p>
+        <section class="card print" aria-labelledby="print-title" data-run={run.id} data-names={JSON.stringify(names)} data-answer={JSON.stringify(printers)} data-now={JSON.stringify({ price_labels: run.price_labels, tags: run.tags, printed_at: run.printed_at, printed_by: run.printed_by, prints: run.prints, progress: run.progress })}>
+          <div class="print-head">
+            <h2 id="print-title">Print</h2>
+            <a class="printers-link" href="/admin/receiving/printers/">Label printers<Fragment set:html={svg('right', 14)} /></a>
           </div>
-          <div class:list={['stat', { 'stat-accent': run.tags > 0 }]}>
-            <p class="stat-label">Furniture tags</p>
-            <p class="stat-value">{run.tags}</p>
-            <p class="stat-note">a piece label for each piece, and a label for each of its boxes</p>
-          </div>
-        </div>
+          {/* Every label of it retired, like a piece unboxed with all its box labels: nothing to print, download or mark. */}
+          <p class="muted" data-none hidden={rows.length > 0}>Nothing left to print on this delivery.</p>
+          {/* Until printing straight to the printers is switched on, each kind's file is its main action. */}
+          <ul class="print-rows" data-set-up={printers.set_up ? '' : undefined} hidden={!rows.length}>
+            {rows.map((r) => {
+              const state = printerState(r.status, printers);
+              return (
+                <li class="print-row" data-kind={r.kind} data-printer={r.printer}>
+                  <div class="print-what">
+                    <p class="print-count" id={`count-${r.kind}`}>{labelsWords(r.kind, r.count)}</p>
+                    <p class="print-note">{NOTE[r.kind]}</p>
+                    <p class="print-where">
+                      <span class="print-printer">{PRINTER_TITLE[r.printer]}</span>
+                      {printers.set_up ? (
+                        <PrinterState tone={state.tone} words={state.words} />
+                      ) : (
+                        r.status && <span class="print-stock">{stockWords(r.status.stock)}</span>
+                      )}
+                    </p>
+                    <p class="print-last" data-last hidden={!r.last}>
+                      {r.last && printedWords(r.last, names)}
+                    </p>
+                    {printers.set_up && (
+                      <p class="print-last" data-instead hidden={state.tone !== 'new'}>
+                        Until it’s set up, send the file to it from Zebra’s Printer Setup Utility app.
+                      </p>
+                    )}
+                  </div>
+                  {/* A printer that isn't set up yet can't be printed to, so its row offers the file in the same place. */}
+                  {printers.set_up ? (
+                    <>
+                      <button
+                        type="button"
+                        class:list={['btn', { 'btn-primary': r.action.primary }, 'print-button']}
+                        data-print={r.kind}
+                        data-again={r.action.again ? '' : undefined}
+                        aria-describedby={`count-${r.kind}`}
+                        hidden={state.tone === 'new'}
+                      >
+                        <span class="print-label">{r.action.label}</span>
+                      </button>
+                      <button
+                        type="button"
+                        class:list={['btn', { 'btn-primary': !run.printed_at }, 'print-button']}
+                        data-download={r.kind}
+                        data-file={fileName(r.kind)}
+                        aria-describedby={`count-${r.kind}`}
+                        data-instead
+                        hidden={state.tone !== 'new'}
+                      >
+                        Download the file
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      class:list={['btn', { 'btn-primary': !run.printed_at }, 'print-button']}
+                      data-download={r.kind}
+                      data-file={fileName(r.kind)}
+                      aria-describedby={`count-${r.kind}`}
+                    >
+                      Download the file
+                    </button>
+                  )}
+                  <div class="print-outcome" data-outcome role="status" aria-live="polite"><p></p></div>
+                </li>
+              );
+            })}
+          </ul>
+          {/* Nothing tells Medusa a file printed, so wherever a row offers its file, someone marks the labels printed. */}
+          {rows.length > 0 && (!printers.set_up || !run.printed_at) && (
+            <div class="file-only" data-by-file hidden={printers.set_up && !byFile}>
+              {!printers.set_up && (
+                <p class="muted small">Printing straight to the printers isn’t switched on yet. Send each file to its printer from Zebra’s Printer Setup Utility app.</p>
+              )}
+              {!run.printed_at && (
+                <div class="actions">
+                  <button type="button" class="btn" data-mark-printed>Mark all as printed</button>
+                </div>
+              )}
+            </div>
+          )}
 
-        <div class="card print">
-          <div class="field-row">
-            <div class="field">
-              <label for="stock">Label size</label>
-              <select id="stock">
-                <option value="2x1">2 × 1 in</option>
-                <option value="4x2">4 × 2 in, twice the size</option>
-                <option value="4x6">4 × 6 in, shipping size</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="kind">Print</label>
-              <select id="kind">
-                <option value="">Everything</option>
-                <option value="price">Price labels only</option>
-                <option value="tag">Furniture tags only</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="dpi">Printer</label>
-              <select id="dpi">
-                <option value="203">ZD421t at 203 dpi</option>
-                <option value="300">300 dpi model</option>
-              </select>
-            </div>
-          </div>
-          <div class="actions">
-            <button type="button" class="btn btn-primary" id="download" data-file={fileName} data-run={run.id}>
-              Download for the Zebra printer
-            </button>
-            {!run.printed_at && (
-              <button type="button" class="btn" id="printed" data-run={run.id}>
-                Mark as printed
-              </button>
-            )}
-          </div>
-          <p class="muted small">
-            The file is ZPL, the Zebra's own language, so it prints exactly as laid out. Printing straight from this page gets set up with the printer
-            at the warehouse.
-          </p>
-          <p class="form-error" id="error"></p>
-        </div>
+          {rows.length > 0 && printers.set_up && (
+            <details class="file">
+              <summary>Download as a file instead</summary>
+              <div class="file-body">
+                <p class="muted small">For a printer that isn’t connected yet: send the file to it from Zebra’s Printer Setup Utility app.</p>
+                <ul class="downloads">
+                  {rows.map((r) => (
+                    <li data-kind={r.kind}>
+                      <button type="button" class="btn" data-download={r.kind} data-file={fileName(r.kind)}>
+                        Download the {r.kind === 'price' ? 'price tags' : 'piece and box labels'}
+                      </button>
+                      <span class="muted small" data-stock={r.printer}>{r.status && stockWords(r.status.stock)}</span>
+                    </li>
+                  ))}
+                </ul>
+                {!run.printed_at && (
+                  <div class="actions" data-by-hand hidden={byFile}>
+                    <button type="button" class="btn btn-ghost" data-mark-printed>Mark all as printed</button>
+                  </div>
+                )}
+              </div>
+            </details>
+          )}
+          <p class="form-error" id="error" role="alert"></p>
+        </section>
 
-        <div class="card">
+        {printing.length > 0 && <div class="card" data-what-prints>
           <h2>What prints</h2>
           <ul class="labels">
-            {run.lines.map((l) => (
-              <li class:list={['label', l.kind]}>
+            {printing.map((l) => (
+              <li class:list={['label', l.kind]} data-line={l.id}>
                 <div class="label-face">
                   <div class="label-title">{l.title}</div>
                   {l.kind === 'price' ? (
@@ -143,68 +241,405 @@ const fileName = `labels-${po ? po.display_number : runId.slice(-6)}.zpl`;
                   )}
                 </div>
                 <div class="copies">
-                  × <b>{l.copies}</b>
+                  × <b>{l.copies_now ?? l.copies}</b>
                 </div>
               </li>
             ))}
           </ul>
-        </div>
+        </div>}
       </>
     )
   }
 </AdminBase>
 
 <script>
-  const error = document.getElementById('error');
-  const download = document.getElementById('download') as HTMLButtonElement | null;
-  download?.addEventListener('click', async () => {
-    if (error) error.textContent = '';
-    const [w, h] = (document.getElementById('stock') as unknown as HTMLSelectElement).value.split('x');
-    const dpi = (document.getElementById('dpi') as unknown as HTMLSelectElement).value;
-    const kind = (document.getElementById('kind') as unknown as HTMLSelectElement).value;
-    download.disabled = true;
+  import { downloadFile, inOrder, labelsWords, lostWords, markAsk, noOutcome, oldNews, outcomeWords, overtaken, printAction, printRows, printedLine, printedWords, printerState, reach, reloadOnceAnswered, rowShowsFile, showState, stockWords, type KindProgress, type PrintOutcome, type PrintersAnswer, type RunPrint, type Said } from '@/lib/printers';
+
+  const card = document.querySelector<HTMLElement>('.print[data-run]');
+  const runId = card?.dataset.run ?? '';
+  const switchedOn = Boolean(document.querySelector('.print-rows[data-set-up]'));
+  // The printers as the page was drawn with them, then as the last good look saw them: a look that fails says only that their state is unknown.
+  let known = JSON.parse(card?.dataset.answer ?? 'null') as PrintersAnswer;
+  const names = JSON.parse(card?.dataset.names ?? '{}') as Record<string, string>;
+
+  type Kind = 'price' | 'tag';
+  type RunNow = { price_labels: number; tags: number; printed_at: string | null; printed_by: string | null; prints?: RunPrint[]; progress?: KindProgress[]; lines?: { id: string; copies: number; copies_now?: number }[] };
+  // The run as this page last saw it, and what each row's message about a print stands on.
+  let now = JSON.parse(card?.dataset.now ?? 'null') as RunNow;
+  const said = new Map<Kind, Said>();
+  const rowNow = (kind: Kind) => printRows(now, known).find((r) => r.kind === kind);
+
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  /**
+   * Say what happened under a row's button, opening to fit however long it is. No words
+   * folds the last ones away first and lets them go once it has closed, so nothing below jumps.
+   */
+  function sayOutcome(el: HTMLElement, words: string, tone: 'ok' | 'off' = 'off') {
+    const p = el.querySelector('p')!;
+    if (words) {
+      p.textContent = words;
+      el.className = `print-outcome is-shown is-${tone}`;
+      return;
+    }
+    el.classList.remove('is-shown', 'is-stale');
+    const letGo = () => {
+      if (!el.classList.contains('is-shown')) p.textContent = '';
+    };
+    if (still.matches) return letGo();
+    // Its row closing is the last of it: the words fade out sooner.
+    const closed = (event: TransitionEvent) => {
+      if (event.target !== el || event.propertyName !== 'grid-template-rows') return;
+      el.removeEventListener('transitionend', closed);
+      letGo();
+    };
+    el.addEventListener('transitionend', closed);
+  }
+
+  /** While a new answer is on its way, the last one stays where it is, dimmed, and is replaced when it comes. */
+  function waitOutcome(el: HTMLElement) {
+    if (el.classList.contains('is-shown')) el.classList.add('is-stale');
+  }
+
+  /** Set a kind's Print button to what it does now. */
+  function showAction(button: HTMLButtonElement, action: ReturnType<typeof printAction>) {
+    button.querySelector<HTMLElement>('.print-label')!.textContent = action.label;
+    button.classList.toggle('btn-primary', action.primary);
+    if (action.again) button.dataset.again = '';
+    else delete button.dataset.again;
+  }
+
+  /**
+   * How many labels there are now. Tags retired while the page is open, like an unboxed
+   * piece's box labels, leave the counts and the list, and a kind with none left loses its row.
+   */
+  function showCounts(run: RunNow, rows: ReturnType<typeof printRows>) {
+    for (const row of document.querySelectorAll<HTMLElement>('.print-row, .downloads li')) {
+      const r = rows.find((x) => x.kind === row.dataset.kind);
+      row.hidden = !r;
+      const count = row.querySelector<HTMLElement>('.print-count');
+      if (r && count) count.textContent = labelsWords(r.kind, r.count);
+    }
+    const none = document.querySelector<HTMLElement>('[data-none]');
+    if (none) none.hidden = rows.length > 0;
+    const heading = document.querySelector('[data-heading]');
+    if (heading && !run.printed_at) heading.textContent = rows.length ? 'Labels are ready' : 'Labels';
+    for (const el of document.querySelectorAll<HTMLElement>('.print-rows, .file')) el.hidden = !rows.length;
+    let left = 0;
+    for (const line of run.lines ?? []) {
+      const el = document.querySelector<HTMLElement>(`[data-line="${line.id}"]`);
+      const copies = line.copies_now ?? line.copies;
+      left += copies;
+      if (!el) continue;
+      el.hidden = copies === 0;
+      el.querySelector('.copies b')!.textContent = String(copies);
+    }
+    const what = document.querySelector<HTMLElement>('[data-what-prints]');
+    if (what && run.lines) what.hidden = left === 0;
+  }
+
+  /**
+   * Show how far the run has printed, from wherever it was printed: each kind's button and
+   * last print, and the heading once every kind has. Someone else may print it from another
+   * device while this page is open, and a row's message that says otherwise folds away.
+   */
+  function showRun(run: RunNow) {
+    if (overtaken(run, now)) return;
+    now = run;
+    const rows = printRows(run, known);
+    showCounts(run, rows);
+    for (const r of rows) {
+      const row = document.querySelector<HTMLElement>(`.print-row[data-kind="${r.kind}"]`);
+      if (!row) continue;
+      const button = row.querySelector<HTMLButtonElement>('[data-print]');
+      const printing = button?.classList.contains('is-printing');
+      if (button && !printing) showAction(button, r.action);
+      const about = said.get(r.kind);
+      if (about && !printing && oldNews(run.prints, r.kind, about)) {
+        said.delete(r.kind);
+        sayOutcome(row.querySelector<HTMLElement>('[data-outcome]')!, '');
+      }
+      const last = row.querySelector<HTMLElement>('[data-last]');
+      if (last && r.last) {
+        last.textContent = printedWords(r.last, names);
+        last.hidden = false;
+      }
+    }
+    if (run.printed_at) {
+      const heading = document.querySelector('[data-heading]');
+      if (heading) heading.textContent = 'Labels printed';
+      const line = document.querySelector('[data-printed-line]');
+      if (line) line.textContent = printedLine(run, names);
+      // A reload wouldn't offer it either: the run is already marked printed.
+      for (const mark of document.querySelectorAll('[data-mark-printed]')) mark.closest('.actions')!.remove();
+      for (const file of document.querySelectorAll('.print-row [data-download]')) file.classList.remove('btn-primary');
+    }
+  }
+
+  // A print's answer counts as a look at the run: a look that comes back after a newer one, or
+  // after a print answered, is stale and changes nothing.
+  const lookAtRun = inOrder();
+  /** True when it could look. */
+  async function refreshRun(): Promise<boolean> {
+    const isNews = lookAtRun();
     try {
-      const res = await fetch(`/api/admin/medusa/labels/runs/${encodeURIComponent(download.dataset.run!)}/zpl/?dpi=${dpi}&width=${w}&height=${h}${kind ? `&kind=${kind}` : ''}`);
-      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? 'The labels didn’t download.');
-      const blob = new Blob([await res.text()], { type: 'application/octet-stream' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = download.dataset.file!;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    } catch (err) {
-      if (error) error.textContent = err instanceof Error ? err.message : 'The labels didn’t download.';
-    } finally {
-      download.disabled = false;
+      const res = await fetch(`/api/admin/medusa/labels/runs/${encodeURIComponent(runId)}/`);
+      if (!res.ok) return false;
+      const run = ((await res.json()) as { label_run: RunNow }).label_run;
+      if (isNews()) showRun(run);
+      return true;
+    } catch {
+      // The next look tries again; the buttons still print.
+      return false;
     }
-  });
-  const printed = document.getElementById('printed') as HTMLButtonElement | null;
-  printed?.addEventListener('click', async () => {
-    printed.disabled = true;
-    const res = await fetch(`/api/admin/medusa/labels/runs/${encodeURIComponent(printed.dataset.run!)}/printed/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    if (res.ok) window.location.reload();
-    else {
-      if (error) error.textContent = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? 'That didn’t save.';
-      printed.disabled = false;
+  }
+
+  /** Show each printer's state on its row. */
+  function showPrinters(answer: PrintersAnswer) {
+    for (const row of document.querySelectorAll<HTMLElement>('.print-row')) {
+      const state = printerState(answer.printers.find((p) => p.name === row.dataset.printer), answer);
+      showState(row, state);
+      // A printer that isn't set up yet gets the file where its Print button would be, and the button once it is.
+      // A look that couldn't check keeps whichever the row has.
+      const button = row.querySelector<HTMLButtonElement>('[data-print]');
+      const file = rowShowsFile(Boolean(row.querySelector('[data-instead]:not([hidden])')), state);
+      if (button && !button.classList.contains('is-printing')) button.hidden = file;
+      for (const el of row.querySelectorAll<HTMLElement>('[data-instead]')) el.hidden = !file;
     }
+    // The labels a printer is loaded with, at the resolution it gives once it has connected.
+    for (const p of answer.printers) {
+      for (const el of document.querySelectorAll<HTMLElement>(`[data-stock="${p.name}"]`)) el.textContent = stockWords(p.stock);
+    }
+    // Marking them printed by hand sits by the rows while one offers its file, and with the other files once none does.
+    const byFile = Boolean(document.querySelector('.print-row:not([hidden]) [data-download]:not([hidden])'));
+    const marks = document.querySelector<HTMLElement>('[data-by-file]');
+    if (marks) marks.hidden = !byFile || !marks.querySelector('[data-mark-printed]');
+    const byHand = document.querySelector<HTMLElement>('[data-by-hand]');
+    if (byHand) byHand.hidden = byFile;
+  }
+
+  // A printer coming on or running out of labels, or the run printed from another device, shows without reloading,
+  // every 10 seconds while the page is in view.
+  let polling = 0;
+  function refresh() {
+    void refreshRun();
+    void refreshPrinters();
+  }
+  const lookAtPrinters = inOrder();
+  async function refreshPrinters() {
+    const isNews = lookAtPrinters();
+    let answer: PrintersAnswer | null = null;
+    try {
+      const res = await fetch('/api/admin/medusa/printers/');
+      if (res.ok) answer = (await res.json()) as PrintersAnswer;
+    } catch {
+      // No answer: the rows say the printers can't be checked.
+    }
+    if (!isNews()) return;
+    if (answer) known = answer;
+    showPrinters(answer ?? { ...known, reachable: false });
+  }
+  function poll() {
+    window.clearInterval(polling);
+    // Nothing to follow until printing is switched on.
+    if (document.visibilityState === 'visible' && card && switchedOn) polling = window.setInterval(refresh, 10_000);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && switchedOn) refresh();
+    poll();
   });
+  poll();
+  // Drawn without knowing how the printers are: ask now, not at the first look 10 seconds on.
+  if (switchedOn && !known.reachable) void refreshPrinters();
+
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-print]')) {
+    button.addEventListener('click', async () => {
+      const kind = button.dataset.print as Kind;
+      const again = 'again' in button.dataset;
+      const outcome = button.closest<HTMLElement>('.print-row')!.querySelector<HTMLElement>('[data-outcome]')!;
+      // What it asks for, as the run stood when it was tapped.
+      const before = rowNow(kind);
+      const asked: Said = { since: before?.last?.created_at ?? null, until: (again ? before?.count : before?.left) ?? 1 };
+      const online = navigator.onLine;
+      button.disabled = true;
+      button.classList.add('is-printing');
+      button.querySelector<HTMLElement>('.print-label')!.textContent = 'Printing…';
+      waitOutcome(outcome);
+
+      let status: number | null = null;
+      let body: { outcomes?: PrintOutcome[]; label_run?: RunNow | null; error?: string } = {};
+      try {
+        const res = await fetch(`/api/admin/medusa/labels/runs/${encodeURIComponent(runId)}/print/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          // Medusa prints only what hasn't printed, unless this is Print again.
+          body: JSON.stringify({ kind, again }),
+        });
+        status = res.status;
+        body = await res.json();
+      } catch {
+        // No answer, or none that can be read: noOutcome says what that means.
+      }
+
+      let say: { ok: boolean; words: string };
+      const o = status === 200 ? body.outcomes?.[0] : undefined;
+      if (o) {
+        // Medusa answers with the run as it is now, newer than any look still on its way, so those are
+        // dropped. Without it, when it couldn't read the run again, the next look says.
+        if (body.label_run) {
+          lookAtRun()();
+          if (!overtaken(body.label_run, now)) now = body.label_run;
+        }
+        say = outcomeWords(o);
+        // Without the run, this print's own stickers aren't in what the page knows yet, so they don't count as someone else's.
+        said.set(kind, { since: rowNow(kind)?.last?.created_at ?? null, until: body.label_run ? 1 : o.sent + 1 });
+      } else {
+        const got = noOutcome(kind, { online, status, error: body.error });
+        // The run says what has printed, by this tap or from another device. If it can't be looked at, the next look says.
+        await refreshRun();
+        say = got.lost ? lostWords(kind, got.words, asked, now.prints) : { ok: false, words: got.words };
+        said.set(kind, got.lost && !say.ok ? asked : { since: rowNow(kind)?.last?.created_at ?? null, until: 1 });
+      }
+      button.classList.remove('is-printing');
+      button.disabled = false;
+      sayOutcome(outcome, say.words, say.ok ? 'ok' : 'off');
+      // Each kind's button, who printed, and the heading.
+      showRun(now);
+      void refreshPrinters();
+    });
+  }
+
+  const again = document.querySelector<HTMLElement>('[data-retry]')?.dataset.retry;
+  if (again) reloadOnceAnswered(again);
+
+  const error = document.getElementById('error');
+  for (const download of document.querySelectorAll<HTMLButtonElement>('[data-download]')) {
+    // A row's file says what went wrong in that row, as a print does; the list under "Download as a file instead" uses the card's line.
+    const outcome = download.closest('.print-row')?.querySelector<HTMLElement>('[data-outcome]') ?? null;
+    const say = (words: string) => {
+      if (outcome) {
+        // The row speaks of the download now, whatever prints since.
+        said.delete(download.dataset.download as Kind);
+        sayOutcome(outcome, words);
+      } else if (error) error.textContent = words;
+    };
+    download.addEventListener('click', async () => {
+      if (outcome) waitOutcome(outcome);
+      else if (error) error.textContent = '';
+      download.disabled = true;
+      try {
+        // Each kind comes on the labels its printer is loaded with.
+        await downloadFile(`/api/admin/medusa/labels/runs/${encodeURIComponent(runId)}/zpl/?kind=${download.dataset.download}`, {
+          name: download.dataset.file!,
+          type: 'application/octet-stream',
+          unreachable: 'The labels didn’t download. Check the connection and try again.',
+          failed: 'The labels didn’t download.',
+        });
+        // It downloaded: an earlier failure folds away.
+        say('');
+      } catch (err) {
+        say(err instanceof Error ? err.message : 'The labels didn’t download.');
+      } finally {
+        download.disabled = false;
+      }
+    });
+  }
+  for (const printed of document.querySelectorAll<HTMLButtonElement>('[data-mark-printed]')) {
+    printed.addEventListener('click', async () => {
+      // It marks every label, so one its printer could still print is named first.
+      const working = [...document.querySelectorAll<HTMLElement>('.print-row:not([hidden]):has([data-print]:not([hidden]))')];
+      const ask = markAsk(working.flatMap((row) => rowNow(row.dataset.kind as Kind) ?? []));
+      if (ask && !window.confirm(ask)) return;
+      printed.disabled = true;
+      if (error) error.textContent = '';
+      try {
+        const res = await reach(
+          `/api/admin/medusa/labels/runs/${encodeURIComponent(runId)}/printed/`,
+          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' },
+          'That didn’t save. Check the connection and try again.',
+        );
+        if (res.ok) {
+          window.location.reload();
+          return;
+        }
+        throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? 'That didn’t save. Try again.');
+      } catch (err) {
+        if (error) error.textContent = err instanceof Error ? err.message : 'That didn’t save. Try again.';
+        printed.disabled = false;
+      }
+    });
+  }
 </script>
 
 <style>
-  .back { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--ink-3); font-weight: 600; font-size: 0.875rem; text-decoration: none; margin-bottom: 0.5rem; }
-  .print { display: grid; gap: 0.75rem; }
-  .print .field { margin: 0; }
+  .print { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .print-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+  /* A 44px tap, without making the title's line any taller than the next card's. */
+  .printers-link { display: inline-flex; align-items: center; gap: 0.125rem; min-height: 44px; margin-block: -0.625rem; font-size: 0.875rem; font-weight: 600; color: var(--ink-3); text-decoration: none; }
+  @media (hover: hover) { .printers-link:hover { color: var(--ink); } }
+  .print-rows { list-style: none; display: grid; gap: 0.75rem; }
+  .print-row {
+    display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0.25rem 1rem;
+    padding: 1rem 1.125rem; border-radius: var(--r-md); background: var(--sunk);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 5%, transparent);
+  }
+  .print-what { min-width: 0; display: grid; gap: 0.25rem; }
+  .print-count { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
+  .print-where { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.625rem; margin-top: 0.375rem; }
+  .print-printer { font-size: 0.875rem; font-weight: 600; color: var(--ink-2); }
+  .print-stock { font-size: 0.875rem; color: var(--ink-3); }
+  .file-only { display: grid; gap: 0.75rem; }
+  .print-note { font-size: 0.875rem; color: var(--ink-3); line-height: 1.4; }
+  .print-last { font-size: 0.8125rem; color: var(--ink-3); }
+  .print-button { min-height: 48px; padding-inline: 1.375rem; }
+  /* At full strength while it works, unlike a button that can't be used: it's what says a print is under way. */
+  .print-button.is-printing:disabled { cursor: progress; opacity: 1; }
+  .print-button.is-printing .print-label { animation: working 1.2s var(--ease) infinite; }
+  /* Never so faint it can't be read: 4.5 to 1 or better on gold and on white. */
+  @keyframes working { 50% { opacity: 0.7; } }
+  /* Opens from 0fr to 1fr, so a message of any length shows whole. */
+  .print-outcome {
+    grid-column: 1 / -1; display: grid; grid-template-rows: 0fr; opacity: 0; transform: translateY(-4px);
+    transition: grid-template-rows 320ms var(--ease), opacity 240ms var(--ease), transform 320ms var(--ease), margin 320ms var(--ease);
+  }
+  .print-outcome > p { min-height: 0; overflow: hidden; font-size: 0.9375rem; font-weight: 600; line-height: 1.4; }
+  .print-outcome.is-shown { grid-template-rows: 1fr; opacity: 1; transform: none; margin-top: 0.5rem; }
+  .print-outcome.is-shown.is-stale { opacity: 0.45; }
+  .print-outcome.is-ok { color: var(--sage); }
+  .print-outcome.is-off { color: var(--clay); }
+  .file { border-top: 1px solid var(--line); padding-top: 0.875rem; }
+  .file summary { cursor: pointer; font-size: 0.875rem; font-weight: 600; color: var(--ink-3); list-style: none; display: inline-flex; align-items: center; gap: 0.375rem; min-height: 44px; }
+  .file summary::-webkit-details-marker { display: none; }
+  .file summary::before { content: ''; width: 6px; height: 6px; border-right: 1.75px solid currentColor; border-bottom: 1.75px solid currentColor; transform: rotate(-45deg); transition: transform 240ms var(--ease); }
+  .file[open] summary::before { transform: rotate(45deg); }
+  .file-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; padding-top: 0.5rem; }
+  @media (max-width: 560px) {
+    .print-row { grid-template-columns: minmax(0, 1fr); }
+    /* Under the text now, not beside it: room between what it is and what to do. */
+    .print-button { width: 100%; margin-top: 0.75rem; white-space: normal; text-wrap: balance; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .print-outcome, .file summary::before { transition: none; }
+    .print-button.is-printing .print-label { animation: none; }
+  }
+  .downloads { list-style: none; display: grid; gap: 0.625rem; }
+  .downloads li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.875rem; }
+  .downloads .btn { white-space: normal; }
   .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .actions .btn { white-space: normal; }
   .small { font-size: 0.875rem; }
-  .labels { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0.75rem; margin-top: 0.75rem; }
+  .labels { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 0.75rem; margin-top: 0.75rem; }
   .label { display: flex; align-items: center; gap: 0.75rem; }
   .label-face {
     flex: 1; min-width: 0; aspect-ratio: 2 / 1; padding: 0.625rem 0.75rem; border-radius: 6px; background: #fff; color: #1d1d1b;
     box-shadow: 0 0 0 1px #d9d3c8, 0 1px 2px rgba(0, 0, 0, 0.06); display: grid; align-content: space-between; gap: 0.25rem;
   }
-  .label.tag .label-face { background: repeating-linear-gradient(-45deg, #fff, #fff 10px, #faf7f2 10px, #faf7f2 20px); }
+  /* The warehouse's 4 by 6, drawn upright beside the store's price tags. */
+  .label.tag .label-face {
+    flex: none; width: 6.75rem; aspect-ratio: 4 / 5.9; align-content: space-between;
+    background: repeating-linear-gradient(-45deg, #fff, #fff 10px, #faf7f2 10px, #faf7f2 20px);
+  }
+  .label.tag .label-title { -webkit-line-clamp: 4; }
   .label-title { font-size: 0.75rem; font-weight: 600; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .label-price { font-size: 1.375rem; font-weight: 700; letter-spacing: -0.02em; }
   .label-carton { font-size: 0.9375rem; font-weight: 700; }

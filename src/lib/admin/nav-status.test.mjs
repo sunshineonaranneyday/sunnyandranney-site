@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { REMIND_DAYS, ensureTable as ensureTaxTable, salesTaxFacts } from '../sales-tax/status.mjs';
 import { emailNeeds, emailToWorkOn } from '../sunny-side/special.mjs';
 import { ensureTable as ensureEmailTable, getWeek, wentOut } from '../sunny-side/week-store.mjs';
+import { database } from './d1-for-tests.mjs';
 import { dueText, loadNavStatus, navStatus } from './nav-status.mjs';
 import { allLinks, navFor } from './nav.mjs';
 import { loadToday } from './today.mjs';
@@ -119,23 +118,6 @@ test('the reads go out together, and one that fails loses only its own mark', as
   const marks = await loading.finally(() => (console.error = original));
   assert.deepEqual(Object.keys(marks).sort(), ['/admin/hours/', '/admin/sales-tax/']);
 });
-
-/** A D1 binding over SQLite, with every migration applied: the database the admin really reads. */
-function database() {
-  const sqlite = new DatabaseSync(':memory:');
-  const dir = new URL('../../../migrations/', import.meta.url);
-  for (const file of readdirSync(dir).filter((name) => name.endsWith('.sql')).sort()) sqlite.exec(readFileSync(new URL(file, dir), 'utf8'));
-  const prepare = (sql) => {
-    const bound = (params) => ({
-      bind: (...next) => bound(next),
-      all: async () => ({ results: sqlite.prepare(sql).all(...params) }),
-      first: async () => sqlite.prepare(sql).get(...params) ?? null,
-      run: async () => ({ meta: { changes: Number(sqlite.prepare(sql).run(...params).changes) } }),
-    });
-    return bound([]);
-  };
-  return { sqlite, db: { prepare, batch: (statements) => Promise.all(statements.map((s) => s.run())) } };
-}
 
 test('on the same database, a mark is exactly what Today, Weekly email and Sales tax show', async () => {
   const { sqlite, db } = database();
