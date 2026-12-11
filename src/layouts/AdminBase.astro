@@ -114,6 +114,7 @@ const icon = (name: string) =>
                             class:list={['side-link', { 'side-parent-current': inChild }]}
                             aria-current={link.href === currentHref ? 'page' : undefined}
                             aria-label={spoken(link.label, mark)}
+                            data-found={link.found && JSON.stringify(link.found)}
                           >
                             {link.icon && <Fragment set:html={icon(link.icon)} />}
                             <span class="side-label">{link.label}</span>

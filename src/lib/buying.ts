@@ -39,7 +39,9 @@ export interface PoLine {
 }
 
 export interface PurchaseOrder extends Omit<PurchaseOrderSummary, 'vendor_name' | 'vendor_code' | 'line_count' | 'units' | 'received' | 'total_cents'> {
-  vendor: { id: string; name: string; code: string | null };
+  vendor: { id: string; name: string; code: string | null; email: string | null };
+  /** Each time it was emailed to the vendor, newest first. */
+  emails: OrderEmail[];
   location_id: string;
   freight_estimate_cents: number;
   terms_days: number | null;
@@ -97,10 +99,12 @@ export function daysUntil(value: string | null | undefined, now = new Date()): n
   return Math.round((Date.parse(`${value.slice(0, 10)}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86_400_000);
 }
 
+const daysLate = (n: number) => `${-n} day${n === -1 ? '' : 's'} late`;
+
 export function whenLabel(expected: string | null): { text: string; late: boolean } {
   const n = daysUntil(expected);
   if (n === null) return { text: 'No date yet', late: false };
-  if (n < 0) return { text: `${-n} day${n === -1 ? '' : 's'} late`, late: true };
+  if (n < 0) return { text: daysLate(n), late: true };
   if (n === 0) return { text: 'Due today', late: false };
   if (n === 1) return { text: 'Due tomorrow', late: false };
   return { text: `Due ${day(expected)}`, late: false };
@@ -130,6 +134,99 @@ export interface AwaitingCost {
   needs_cost: number;
   vendor_id: string | null;
   po_lines: { purchase_order_id: string; number: number; status: string; line_id: string; quantity: number; received: number; unit_cost_cents: number }[];
+}
+
+/** One vendor with something to buy, from `purchasing/to-buy` in Medusa. */
+export interface ToBuyVendor {
+  id: string;
+  name: string;
+  code: string | null;
+  kind: 'wholesale' | 'retail';
+  minimum_order_cents: number | null;
+  items: number;
+  units: number;
+  out_of_stock: number;
+  total_cents: number;
+  unpriced: number;
+  below_minimum: boolean;
+  top: { variant_id: string; title: string | null; suggested: number }[];
+  specials: AwaitingCost[];
+  drafts: { id: string; display_number: string }[];
+}
+
+export interface ToBuy {
+  /** False until both buildings have had their opening count: before it nothing is known to be running low. */
+  stock_counted: boolean;
+  vendors: ToBuyVendor[];
+  /** Special orders no vendor is known for. */
+  unplaced: AwaitingCost[];
+}
+
+/**
+ * "promised Tue, Dec 8, 2 days late": the day a customer was promised, with lateness in
+ * words, not only color. With no day promised, the day it was sold.
+ */
+export function promise(sale: Pick<AwaitingCost, 'promise_date' | 'sold_at'>, now = new Date()): { text: string; late: boolean } {
+  const left = daysUntil(sale.promise_date, now);
+  if (left === null) return { text: `sold ${day(sale.sold_at)}`, late: false };
+  return { text: `promised ${day(sale.promise_date)}${left < 0 ? `, ${daysLate(left)}` : ''}`, late: left < 0 };
+}
+
+/** The numbers over the What to buy list, and what it says when there's nothing on it. */
+export function toBuySummary(data: ToBuy, now = new Date()) {
+  const specials = [...data.vendors.flatMap((v) => v.specials), ...data.unplaced];
+  const soonest = specials.filter((s) => s.promise_date).sort((a, b) => a.promise_date!.localeCompare(b.promise_date!))[0];
+  const ordering = data.vendors.filter((v) => v.items > 0);
+  const add = (pick: (v: ToBuyVendor) => number) => ordering.reduce((sum, v) => sum + pick(v), 0);
+  return {
+    specials: specials.length,
+    soonest: soonest ? promise(soonest, now) : null,
+    ordering: ordering.length,
+    total_cents: add((v) => v.total_cents),
+    out_of_stock: add((v) => v.out_of_stock),
+    unpriced: add((v) => v.unpriced),
+    // Only when nothing at all waits: an order with no vendor yet is still something to buy.
+    empty:
+      data.vendors.length || data.unplaced.length
+        ? null
+        : data.stock_counted
+          ? { title: 'Nothing to buy today', text: 'Everything that sold at least twice is on hand or on its way, and every special order is on a PO.' }
+          : { title: 'No special orders to buy', text: "A special order shows here as soon as it's sold at the register, until it's on a PO." },
+  };
+}
+
+/** How far an order is under the vendor's minimum. */
+export const underMinimum = (v: Pick<ToBuyVendor, 'below_minimum' | 'minimum_order_cents' | 'total_cents'>) =>
+  v.below_minimum && v.minimum_order_cents ? v.minimum_order_cents - v.total_cents : 0;
+
+export interface LineNow {
+  id: string;
+  q: number;
+  c: number;
+}
+
+/** What a draft's boxes say that isn't saved: `typed` is each line's units and dollars as they stand. */
+export function draftChanges(saved: LineNow[], typed: (id: string) => { units: string; cost: string }) {
+  return saved.flatMap((line): ({ id: string; remove: true } | { id: string; quantity_ordered: number; unit_cost_cents: number })[] => {
+    const { units, cost } = typed(line.id);
+    const q = Math.max(0, Math.floor(Number(units) || 0));
+    const dollars = parseFloat(cost.replace(/[^0-9.]/g, ''));
+    const c = Number.isFinite(dollars) ? Math.round(dollars * 100) : line.c;
+    if (q === 0) return [{ id: line.id, remove: true }];
+    return q !== line.q || c !== line.c ? [{ id: line.id, quantity_ordered: q, unit_cost_cents: c }] : [];
+  });
+}
+
+/** One email of a PO to its vendor. `unsure` never got an answer, so it may have gone. */
+export interface OrderEmail {
+  id: string;
+  to: string;
+  subject: string;
+  text: string;
+  status: 'sending' | 'sent' | 'failed' | 'unsure';
+  reason: string | null;
+  sent_by: string;
+  created_at: string;
 }
 
 /** PO-0012, as the admin shows a PO number. */

@@ -35,6 +35,12 @@ export const MEDUSA_PATH = /^(purchasing|warehouse|labels|reports|printers)(\/[A
  */
 export const OWNER_MEDUSA_PATH = /^giving\/zeffy\/?$/;
 
+/**
+ * How long Medusa gets. Emailing an order waits up to 15 seconds for the mail service, so
+ * asking for less than that plus Medusa's own work would give up on emails that went.
+ */
+export const patience = (path: string) => (/^purchasing\/orders\/[^/]+\/email\/?$/.test(path) ? 30_000 : 15_000);
+
 export async function medusaFetch(
   env: MedusaEnv,
   path: string,
@@ -57,7 +63,7 @@ export async function medusaFetch(
         ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(patience(path)),
     });
   } catch (err) {
     const timedOut = err instanceof Error && err.name === 'TimeoutError';

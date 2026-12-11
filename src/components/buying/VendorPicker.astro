@@ -1,0 +1,92 @@
+---
+/**
+ * Choosing the vendor to order from. Any button on the page with data-start-order
+ * opens it. One with data-special too, the sale line a special order is for, starts
+ * the order with that special order on it.
+ */
+import type { Vendor } from '@/lib/buying';
+
+interface Props {
+  vendors: Vendor[];
+}
+
+const choices = Astro.props.vendors
+  .filter((v) => v.active && v.kind !== 'house')
+  .sort((a, b) => a.name.localeCompare(b.name))
+  .map((v) => ({ id: v.id, name: v.name, code: v.code, lead: v.lead_days }));
+---
+
+<dialog id="vendor-picker" aria-labelledby="vendor-picker-title">
+  <h2 id="vendor-picker-title">Order from which vendor?</h2>
+  <input id="vendor-search" type="search" placeholder="Vendor name or code, like JFN" aria-label="Vendor name or code" autocomplete="off" />
+  <ul class="vendor-list" id="vendor-list"></ul>
+  <div class="dialog-actions">
+    <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+  </div>
+</dialog>
+<script type="application/json" id="vendors-data" set:html={JSON.stringify(choices)} />
+
+<script>
+  const dialog = document.getElementById('vendor-picker') as HTMLDialogElement;
+  const search = document.getElementById('vendor-search') as HTMLInputElement;
+  const list = document.getElementById('vendor-list') as HTMLUListElement;
+  const vendors = JSON.parse(document.getElementById('vendors-data')?.textContent || '[]') as { id: string; name: string; code: string | null; lead: number | null }[];
+  let special = '';
+
+  function render(q: string) {
+    const term = q.trim().toLowerCase();
+    const hits = vendors.filter((v) => !term || v.name.toLowerCase().includes(term) || (v.code ?? '').toLowerCase() === term).slice(0, 60);
+    list.replaceChildren(
+      ...hits.map((v) => {
+        const li = document.createElement('li');
+        const a = document.createElement('a');
+        a.href = `/admin/buying/new/?${new URLSearchParams({ vendor: v.id, ...(special ? { special } : {}) })}`;
+        a.className = 'vendor-row';
+        const name = document.createElement('span');
+        name.textContent = v.name;
+        const meta = document.createElement('span');
+        meta.className = 'muted';
+        meta.textContent = [v.code, v.lead ? `${v.lead}-day lead` : null].filter(Boolean).join(' · ');
+        a.appendChild(name);
+        a.appendChild(meta);
+        li.appendChild(a);
+        return li;
+      }),
+    );
+    if (!hits.length) {
+      const li = document.createElement('li');
+      li.className = 'muted';
+      li.textContent = 'No vendor by that name.';
+      list.appendChild(li);
+    }
+  }
+
+  document.querySelectorAll<HTMLElement>('[data-start-order]').forEach((button) =>
+    button.addEventListener('click', () => {
+      special = button.dataset.special ?? '';
+      search.value = '';
+      render('');
+      dialog.showModal();
+      search.focus();
+    }),
+  );
+  search.addEventListener('input', () => render(search.value));
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      const first = list.querySelector('a');
+      if (first) window.location.href = first.getAttribute('href')!;
+    }
+  });
+  dialog.querySelector('[data-close]')?.addEventListener('click', () => dialog.close());
+</script>
+
+<style is:global>
+  #vendor-picker { width: min(520px, calc(100vw - 2rem)); }
+  .vendor-list { list-style: none; max-height: 50vh; overflow-y: auto; margin: 0.75rem 0 0; display: grid; gap: 2px; }
+  .vendor-row {
+    display: flex; justify-content: space-between; gap: 1rem; align-items: center; min-height: 48px; padding: 0 0.75rem;
+    border-radius: 10px; color: var(--ink); text-decoration: none; font-weight: 600;
+  }
+  .vendor-row:hover, .vendor-row:focus-visible { background: var(--sunk); }
+  .vendor-row .muted { font-size: 0.8125rem; font-weight: 500; }
+</style>

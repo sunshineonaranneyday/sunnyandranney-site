@@ -112,6 +112,14 @@ test('a sub-page lives under its parent, so the parent opens on it', () => {
   }
 });
 
+test('a page opened from a button is under its page, so that page lights up, and ⌘K finds it', () => {
+  const links = navFor(PEOPLE.owner).sections.flatMap((section) => section.links);
+  const found = links.flatMap((link) => (link.found ?? []).map((page) => ({ page, link })));
+  assert.deepEqual(found.map(({ page }) => page.label), ['What to buy']);
+  for (const { page, link } of found) assert.equal(currentHref(page.href, allLinks(navFor(PEOPLE.owner))), link.href);
+  assert.match(LAYOUT, /data-found=\{link\.found && JSON\.stringify\(link\.found\)\}/);
+});
+
 test('the sidebar fits with room to spare: one more page still fits on a 13-inch laptop', () => {
   assert.ok(sidebarHeight(navFor(PEOPLE.owner)) + SIDEBAR.row <= SIDEBAR.budget);
 });
