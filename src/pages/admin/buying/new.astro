@@ -3,7 +3,7 @@ export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
-import { day, money, type AwaitingCost, type Vendor } from '@/lib/buying';
+import { day, money, stockNote, type AwaitingCost, type StockRead, type Vendor } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
@@ -28,9 +28,7 @@ interface SuggestionLine {
   suggested: number;
   unit_cost_cents: number | null;
 }
-interface Suggestion {
-  /** False until the store's opening count: before it nothing can be suggested. */
-  stock_counted: boolean;
+interface Suggestion extends StockRead {
   vendor: { id: string; name: string; lead_days: number | null; minimum_order_cents: number | null };
   cover_days: number;
   window: { recent_from: string; last_year_from: string; last_year_to: string; last_year_used: boolean };
@@ -63,6 +61,7 @@ if (!problem) {
     problem = err.message;
   }
 }
+const note = suggestion && stockNote(suggestion);
 const lead = suggestion?.vendor.lead_days ?? 14;
 const expected = new Date(Date.now() + lead * 86_400_000).toISOString().slice(0, 10);
 const perWeek = (rate: number) => Math.round(rate * 7 * 10) / 10;
@@ -103,7 +102,7 @@ const data = suggestion
       <a class="back" href="/admin/buying/"><Fragment set:html={svg('left', 16)} />Purchase orders</a>
       <h1>New order{vendor ? ` from ${vendor.name}` : ''}</h1>
       {
-        suggestion?.stock_counted && (
+        suggestion?.stock.from && (
           <p class="muted">
             {`Suggested from what sold since ${day(suggestion.window.recent_from)}${
               suggestion.window.last_year_used ? `, and from ${day(suggestion.window.last_year_from)} to ${day(suggestion.window.last_year_to)} last year where that was busier` : ''
@@ -119,12 +118,12 @@ const data = suggestion
   {
     suggestion && data && (
       <>
-        {!suggestion.stock_counted && (
-          <div class="notice notice-info">
-            <span>Medusa has no stock counts yet, so it can't suggest what's running low. Add what you want below.</span>
+        {note && (
+          <div class:list={['notice', { 'notice-info': !note.old }]}>
+            <span>{note.text}{suggestion.stock.from ? '' : ' Add what you want below.'}</span>
           </div>
         )}
-        {suggestion.stock_counted && (
+        {suggestion.stock.from && (
           <div class="cover card">
             <div class="cover-math">
               <span class="cover-part"><b>{lead}</b> days for it to arrive</span>
@@ -171,7 +170,7 @@ const data = suggestion
         <div class="card">
           <div class="lines-head">
             <h2>
-              {data.lines.length ? `${data.lines.length} item${data.lines.length === 1 ? '' : 's'} to order` : suggestion.stock_counted ? 'Nothing needs ordering right now' : 'Items to order'}
+              {data.lines.length ? `${data.lines.length} item${data.lines.length === 1 ? '' : 's'} to order` : suggestion.stock.from ? 'Nothing needs ordering right now' : 'Items to order'}
             </h2>
             <div class="add">
               <input id="add-search" type="search" placeholder={`Add something else from ${suggestion.vendor.name}`} autocomplete="off" />

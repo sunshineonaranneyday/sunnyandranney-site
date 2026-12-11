@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { draftChanges, promise, toBuySummary, underMinimum } from './buying.ts';
+import { draftChanges, promise, stockNote, toBuySummary, underMinimum } from './buying.ts';
 
 const NOW = new Date('2026-12-10T17:00:00Z');
 const special = (over = {}) => ({ title: 'Cass Chair', sold_at: '2026-12-01T17:00:00Z', promise_date: null, needs_po: 1, ...over });
 const vendor = (over = {}) => ({
   items: 0, units: 0, out_of_stock: 0, total_cents: 0, unpriced: 0, below_minimum: false, minimum_order_cents: null, specials: [], drafts: [], top: [], ...over,
 });
-const sum = (over) => toBuySummary({ stock_counted: true, vendors: [], unplaced: [], ...over }, NOW);
+const sum = (over) => toBuySummary({ stock: { from: 'ledger', as_of: null }, vendors: [], unplaced: [], ...over }, NOW);
 
 test('a promise says how late it is in words', () => {
   assert.deepEqual(promise(special({ promise_date: '2026-12-08' }), NOW), { text: 'promised Tue, Dec 8, 2 days late', late: true });
@@ -18,11 +18,23 @@ test('a promise says how late it is in words', () => {
 
 test('it says nothing is left to buy only when nothing is', () => {
   assert.match(sum({}).empty.text, /sold at least twice/);
-  assert.equal(sum({ stock_counted: false }).empty.title, 'No special orders to buy');
+  assert.equal(sum({ stock: { from: null, as_of: null } }).empty.title, 'No special orders to buy');
   // A paid order with no vendor yet is still to buy, counted or not.
   assert.equal(sum({ unplaced: [special()] }).empty, null);
-  assert.equal(sum({ stock_counted: false, unplaced: [special()] }).empty, null);
+  assert.equal(sum({ stock: { from: null, as_of: null }, unplaced: [special()] }).empty, null);
   assert.equal(sum({ vendors: [vendor({ items: 1 })] }).empty, null);
+});
+
+test("it says whose stock counts it read, and when they've gone old", () => {
+  const from = (over) => stockNote({ stock: { from: 'shopify', as_of: '2026-12-10T07:04:00Z', ...over } }, NOW);
+  assert.equal(stockNote({ stock: { from: 'ledger', as_of: null } }, NOW), null);
+  assert.deepEqual(from({}), { text: "Stock counts are Shopify's, as of Thu, Dec 10, 2:04 AM.", old: false });
+  // Last night's, read late that evening, and the night before's, read the next morning.
+  const read = (now) => stockNote({ stock: { from: 'shopify', as_of: '2026-12-10T07:04:00Z' } }, new Date(now)).old;
+  assert.equal(read('2026-12-11T04:00:00Z'), false);
+  assert.equal(read('2026-12-11T14:00:00Z'), true);
+  assert.match(from({ as_of: '2026-12-08T07:04:00Z' }).text, /Tue, Dec 8, 2:04 AM.*hasn't finished/);
+  assert.match(from({ from: null, as_of: null }).text, /no stock counts yet/);
 });
 
 test('the numbers add up every vendor, and the soonest promise counts orders with no vendor', () => {
