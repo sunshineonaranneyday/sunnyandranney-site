@@ -71,14 +71,17 @@ let people: Command[] | null = null;
 
 function pageCommands(): Command[] {
   const seen = new Set<string>();
-  return [...document.querySelectorAll<HTMLAnchorElement>(".side-link")]
+  const links = [...document.querySelectorAll<HTMLAnchorElement>(".side-link")]
     .filter((link) => !seen.has(link.href) && seen.add(link.href))
     .map((link) => ({
       // The label alone, not the work waiting beside it.
       label: link.querySelector(".side-label")?.textContent?.trim() ?? "",
       hint: "Page",
       href: link.href,
+      found: JSON.parse(link.dataset.found ?? "[]") as { href: string; label: string }[],
     }));
+  // Each page, then the ones opened from a button on it.
+  return links.flatMap(({ found, ...page }) => [page, ...found.map((each) => ({ ...each, hint: "Page" }))]);
 }
 
 async function loadPeople(): Promise<Command[]> {

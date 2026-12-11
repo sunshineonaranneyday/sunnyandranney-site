@@ -46,6 +46,7 @@ export const CADENCE = /** @type {const} */ (['daily', 'deliveries', 'weekly', '
  * @property {string} [icon] A key of ICONS. Every page has one; a sub-page has none and lines up under its page's label.
  * @property {typeof CADENCE[number]} [cadence] How often it's used; every page in a section has one.
  * @property {NavLink[]} [children] Pages under this one, listed beneath it while you're in it.
+ * @property {NavLink[]} [found] Pages opened from a button on this one. ⌘K finds them; the sidebar has no row for them.
  */
 
 /** @typedef {{ heading: string, links: NavLink[] }} NavSection An empty heading draws none. */
@@ -151,6 +152,7 @@ export function navFor({ role, owner }) {
             icon: 'buying',
             cadence: 'deliveries',
             children: [{ href: '/admin/buying/costs/', label: 'Costs to match' }],
+            found: [{ href: '/admin/buying/to-buy/', label: 'What to buy' }],
           },
           {
             href: '/admin/receiving/',

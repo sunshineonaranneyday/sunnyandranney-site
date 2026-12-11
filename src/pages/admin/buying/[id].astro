@@ -214,7 +214,10 @@ const names = await staffDirectory(env.DB);
           </div>
           {editable && (
             <div class="edit-bar no-print">
-              <p class="muted">Changes to a draft save when you press Save. Set a line to 0 to drop it.</p>
+              <div>
+                <p class="muted">Changes to a draft save when you press Save. Set a line to 0 to drop it.</p>
+                <p class="unsaved" id="unsaved" role="alert"></p>
+              </div>
               <button type="button" class="btn btn-dark" id="save-lines">
                 Save changes
               </button>
@@ -293,12 +296,19 @@ const names = await staffDirectory(env.DB);
             <label for="email-message">Add a note for them, if you like</label>
             <textarea id="email-message" rows="2" maxlength="2000"></textarea>
           </div>
-          <p class="preview-label" id="email-subject" aria-live="polite">Loading the email…</p>
+          <div class="preview-head">
+            <p class="preview-label" id="email-subject" aria-live="polite">Loading the email…</p>
+            <p class="preview-total" id="email-total"></p>
+          </div>
+          <div class="preview-error" id="preview-error" role="alert" hidden>
+            <span id="preview-error-text"></span>
+            <button type="button" class="btn btn-small" id="preview-again">Try again</button>
+          </div>
           <iframe id="email-preview" title="The email as it will read" sandbox=""></iframe>
           <p class="muted preview-foot" id="email-foot"></p>
-          <p class="form-error" id="email-error" role="alert"></p>
           <div class="dialog-actions">
-            <button type="button" class="btn btn-ghost" data-close>
+            <p class="form-error" id="email-error" role="alert"></p>
+            <button type="button" class="btn btn-ghost" id="email-close">
               Cancel
             </button>
             <button type="button" class="btn btn-primary" id="send-email" disabled>
@@ -339,10 +349,12 @@ const names = await staffDirectory(env.DB);
 </AdminBase>
 
 <script>
+  import { draftChanges, money, type LineNow } from '@/lib/buying';
+
   const dataEl = document.getElementById('po-data');
   const error = document.getElementById('error')!;
   if (dataEl) {
-    const data = JSON.parse(dataEl.textContent || '{}') as { id: string; vendor_email: string | null; lines: { id: string; q: number; c: number }[] };
+    const data = JSON.parse(dataEl.textContent || '{}') as { id: string; vendor_email: string | null; lines: LineNow[] };
     const base = `/api/admin/medusa/purchasing/orders/${encodeURIComponent(data.id)}`;
 
     async function post(path: string, body: unknown, button?: HTMLButtonElement | null) {
@@ -359,8 +371,20 @@ const names = await staffDirectory(env.DB);
       }
     }
 
+    // A draft's boxes aren't the order until they're saved, so nothing is ordered over unsaved ones.
+    const saveButton = document.getElementById('save-lines') as HTMLButtonElement | null;
+    const box = (id: string, field: string) => document.querySelector<HTMLInputElement>(`tr[data-line="${id}"] [data-field="${field}"]`)!.value;
+    const changes = () => (saveButton ? draftChanges(data.lines, (id) => ({ units: box(id, 'quantity_ordered'), cost: box(id, 'unit_cost_cents') })) : []);
+    const unsaved = (then: string) => {
+      if (!changes().length) return false;
+      document.getElementById('unsaved')!.textContent = `You changed this order. Save your changes first, then ${then}.`;
+      saveButton!.focus();
+      return true;
+    };
+
     document.querySelectorAll<HTMLButtonElement>('[data-act]').forEach((button) =>
       button.addEventListener('click', () => {
+        if (button.dataset.act === 'send' && unsaved('mark it ordered')) return;
         if (button.dataset.confirm && !window.confirm(button.dataset.confirm)) return;
         post(`${base}/${button.dataset.act}/`, {}, button);
       }),
@@ -382,11 +406,15 @@ const names = await staffDirectory(env.DB);
     const message = $<HTMLTextAreaElement>('email-message');
     const sendButton = $<HTMLButtonElement>('send-email');
     const emailError = $('email-error');
-    let press = '';
+    const closeButton = $<HTMLButtonElement>('email-close');
+    // Names one try at sending. It's kept until that try has a clear answer, so asking again can't send twice.
+    let press = crypto.randomUUID();
     let digest = '';
     let asked = 0;
     let timer = 0;
     let sending = false;
+    // The last try had no answer, so it may have gone.
+    let unknown = false;
 
     const settle = () => {
       const address = to.value.trim();
@@ -403,10 +431,13 @@ const names = await staffDirectory(env.DB);
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ message: message.value.trim() || null }),
         });
-        const json = (await res.json().catch(() => ({}))) as { error?: string; subject: string; html: string; digest: string; reply_to: string; problem: string | null; test_copy: boolean };
+        const json = (await res.json().catch(() => ({}))) as { error?: string; subject: string; html: string; digest: string; units: number; total_cents: number; reply_to: string; problem: string | null; test_copy: boolean };
         if (mine !== asked) return;
         if (!res.ok) throw new Error(json.error ?? 'The email didn’t load.');
+        $('preview-error').hidden = true;
+        $('email-preview').hidden = false;
         $('email-subject').textContent = json.subject;
+        $('email-total').textContent = `${json.units} unit${json.units === 1 ? '' : 's'}, ${money(json.total_cents)}`;
         $<HTMLIFrameElement>('email-preview').srcdoc = json.html;
         $('email-foot').textContent = `Their reply comes to ${json.reply_to}.`;
         const problem = $('email-problem');
@@ -416,18 +447,28 @@ const names = await staffDirectory(env.DB);
       } catch (err) {
         if (mine !== asked) return;
         $('email-subject').textContent = 'The email didn’t load';
-        emailError.textContent = err instanceof Error ? err.message : 'The email didn’t load.';
+        $('email-preview').hidden = true;
+        $('email-foot').textContent = '';
+        $('email-total').textContent = '';
+        $('preview-error-text').textContent = err instanceof TypeError ? 'The connection dropped.' : (err as Error).message;
+        $('preview-error').hidden = false;
       }
       settle();
     }
     document.querySelector('[data-open="email-dialog"]')?.addEventListener('click', () => {
-      press = crypto.randomUUID();
-      emailError.textContent = '';
+      if (unsaved('email it')) return;
+      if (!unknown) emailError.textContent = '';
       emailDialog.showModal();
       (to.value ? message : to).focus();
       preview();
     });
-    emailDialog.querySelector('[data-close]')?.addEventListener('click', () => emailDialog.close());
+    $('preview-again').addEventListener('click', preview);
+    closeButton.addEventListener('click', () => emailDialog.close());
+    // Closing it doesn't stop an email that's on its way, so it stays open until there's an answer.
+    // On the document: the pressed button is off by then, so the keys aren't the dialog's. A browser closes
+    // on a second Escape whatever `cancel` says.
+    document.addEventListener('keydown', (event) => sending && event.key === 'Escape' && event.preventDefault());
+    emailDialog.addEventListener('cancel', (event) => sending && event.preventDefault());
     to.addEventListener('input', settle);
     message.addEventListener('input', () => {
       // Not sendable until the words on screen include it.
@@ -438,6 +479,7 @@ const names = await staffDirectory(env.DB);
     });
     sendButton.addEventListener('click', async () => {
       sending = true;
+      closeButton.disabled = true;
       settle();
       sendButton.textContent = 'Sending…';
       emailError.textContent = '';
@@ -456,33 +498,27 @@ const names = await staffDirectory(env.DB);
         const json = (await res.json().catch(() => ({}))) as { error?: string };
         // However it went, the page says so: ordered, or why it didn't go.
         if (res.ok) return window.location.reload();
+        if (res.status >= 500) throw new TypeError('No answer');
+        unknown = false;
+        press = crypto.randomUUID();
         // It changed since it was read: show it as it is now.
         if (res.status === 409) preview();
         throw new Error(json.error ?? 'The email didn’t go. Try again.');
       } catch (err) {
-        emailError.textContent = err instanceof TypeError ? 'The connection dropped. Press Send again: it won’t go twice.' : (err as Error).message;
+        // A dropped connection, or a server that didn't answer: nobody knows whether it went.
+        unknown = err instanceof TypeError;
+        emailError.textContent = unknown ? 'It may have gone: no answer came back. Press Send again to check. It won’t go twice.' : (err as Error).message;
         sending = false;
+        closeButton.disabled = false;
         sendButton.textContent = 'Send it';
         settle();
       }
     });
 
-    document.getElementById('save-lines')?.addEventListener('click', (event) => {
-      const changes = data.lines
-        .map((line) => {
-          const row = document.querySelector(`tr[data-line="${line.id}"]`)!;
-          const q = Math.max(0, Math.floor(Number((row.querySelector('[data-field="quantity_ordered"]') as HTMLInputElement).value) || 0));
-          const dollars = parseFloat((row.querySelector('[data-field="unit_cost_cents"]') as HTMLInputElement).value.replace(/[^0-9.]/g, ''));
-          const c = Number.isFinite(dollars) ? Math.round(dollars * 100) : line.c;
-          if (q === 0) return { id: line.id, remove: true };
-          return q !== line.q || c !== line.c ? { id: line.id, quantity_ordered: q, unit_cost_cents: c } : null;
-        })
-        .filter(Boolean);
-      if (!changes.length) {
-        error.textContent = 'Nothing changed.';
-        return;
-      }
-      post(`${base}/`, { lines: changes }, event.currentTarget as HTMLButtonElement);
+    saveButton?.addEventListener('click', () => {
+      const lines = changes();
+      document.getElementById('unsaved')!.textContent = lines.length ? '' : 'Nothing changed.';
+      if (lines.length) post(`${base}/`, { lines }, saveButton);
     });
   }
   document.querySelector('[data-print]')?.addEventListener('click', () => window.print());
@@ -504,10 +540,14 @@ const names = await staffDirectory(env.DB);
   .cost { width: 6.5rem; text-align: right; min-height: 36px; }
   .edit-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 1rem; }
   .email-dialog { width: min(680px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; }
-  .email-dialog #email-remember-row[hidden], .email-dialog .notice[hidden] { display: none; }
   .email-dialog .dialog-actions { position: sticky; bottom: -1.5rem; margin: 0 -1.5rem -1.5rem; padding: 0.75rem 1.5rem 1rem; background: var(--panel); border-top: 1px solid var(--line); }
-  .preview-label { font-weight: 600; margin-bottom: 0.5rem; }
-  .email-dialog iframe { display: block; width: 100%; height: min(380px, 36dvh); border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+  .email-dialog .dialog-actions .form-error { flex: 1 0 100%; margin: 0; }
+  .unsaved { color: var(--clay); font-weight: 600; }
+  .preview-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.125rem 1rem; margin-bottom: 0.5rem; }
+  .preview-label { font-weight: 600; }
+  .preview-total { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .preview-error { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; margin-bottom: 0.5rem; color: var(--red); font-weight: 600; }
+  .email-dialog iframe { display: block; width: 100%; height: clamp(220px, 52dvh, 560px); border: 1px solid var(--line); border-radius: 10px; background: #fff; }
   .preview-foot { margin: 0.5rem 0 1rem; font-size: 0.875rem; }
   .sent-email { width: 100%; min-width: 0; }
   .sent-email summary { cursor: pointer; overflow-wrap: anywhere; }

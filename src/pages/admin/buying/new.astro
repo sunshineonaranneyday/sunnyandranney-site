@@ -124,21 +124,23 @@ const data = suggestion
             <span>Medusa has no stock counts yet, so it can't suggest what's running low. Add what you want below.</span>
           </div>
         )}
-        <div class="cover card" hidden={!suggestion.stock_counted}>
-          <div class="cover-math">
-            <span class="cover-part"><b>{lead}</b> days for it to arrive</span>
-            <span class="cover-op">+</span>
-            <span class="cover-part"><b>14</b> days to the next order</span>
-            <span class="cover-op">+</span>
-            <span class="cover-part"><b>7</b> days of safety</span>
-            <span class="cover-op">=</span>
-            <span class="cover-part cover-total"><b>{suggestion.cover_days}</b> days to cover</span>
+        {suggestion.stock_counted && (
+          <div class="cover card">
+            <div class="cover-math">
+              <span class="cover-part"><b>{lead}</b> days for it to arrive</span>
+              <span class="cover-op">+</span>
+              <span class="cover-part"><b>14</b> days to the next order</span>
+              <span class="cover-op">+</span>
+              <span class="cover-part"><b>7</b> days of safety</span>
+              <span class="cover-op">=</span>
+              <span class="cover-part cover-total"><b>{suggestion.cover_days}</b> days to cover</span>
+            </div>
+            <p class="muted">
+              Each item orders what it sells in {suggestion.cover_days} days, less what's on hand and already coming, rounded up to whole cases. Items that sold only once aren't suggested.
+              {suggestion.vendor.lead_days === null ? ' This vendor has no lead time on file, so 14 days is assumed; set it on the vendor.' : ''}
+            </p>
           </div>
-          <p class="muted">
-            Each item orders what it sells in {suggestion.cover_days} days, less what's on hand and already coming, rounded up to whole cases.
-            {suggestion.vendor.lead_days === null ? ' This vendor has no lead time on file, so 14 days is assumed; set it on the vendor.' : ''}
-          </p>
-        </div>
+        )}
 
         {specials.length > 0 && (
           <div class="card specials">
@@ -480,7 +482,6 @@ const data = suggestion
 
 <style>
   .cover { display: grid; gap: 0.5rem; }
-  .cover[hidden] { display: none; }
   .cover-math { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
   .cover-part { padding: 0.375rem 0.75rem; border-radius: 999px; background: var(--sunk); font-size: 0.9375rem; color: var(--ink-2); }
   .cover-part b { color: var(--ink); font-variant-numeric: tabular-nums; }

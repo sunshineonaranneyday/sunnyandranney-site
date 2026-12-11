@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MEDUSA_PATH, OWNER_MEDUSA_PATH } from './medusa-admin.ts';
+import { MEDUSA_PATH, OWNER_MEDUSA_PATH, patience } from './medusa-admin.ts';
 
 test('the admin reaches only the parts of Medusa it works with, the printers and their setup files included', () => {
   for (const path of ['printers', 'printers/', 'printers/warehouse/setup', 'labels/runs/lrun_01ABC/print/', 'labels/runs/lrun_01ABC/zpl', 'purchasing/orders', 'warehouse/pieces/unbox', 'reports/sales']) {
@@ -14,4 +14,9 @@ test('the admin reaches only the parts of Medusa it works with, the printers and
 test('where the register’s gifts go is the owner’s own route, and nothing else is', () => {
   assert.match('giving/zeffy', OWNER_MEDUSA_PATH);
   for (const path of ['giving', 'giving/zeffy/more', 'giving/../users', 'printers']) assert.doesNotMatch(path, OWNER_MEDUSA_PATH, path);
+});
+
+test('emailing an order outlasts the 15 seconds Medusa gives the mail service', () => {
+  for (const path of ['purchasing/orders/po_01ABC/email', 'purchasing/orders/po_01ABC/email/']) assert.equal(patience(path), 30_000);
+  for (const path of ['purchasing/orders/po_01ABC', 'purchasing/orders/po_01ABC/email/preview/']) assert.equal(patience(path), 15_000);
 });
