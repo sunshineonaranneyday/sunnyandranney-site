@@ -39,7 +39,9 @@ export interface PoLine {
 }
 
 export interface PurchaseOrder extends Omit<PurchaseOrderSummary, 'vendor_name' | 'vendor_code' | 'line_count' | 'units' | 'received' | 'total_cents'> {
-  vendor: { id: string; name: string; code: string | null };
+  vendor: { id: string; name: string; code: string | null; email: string | null };
+  /** Each time it was emailed to the vendor, newest first. */
+  emails: OrderEmail[];
   location_id: string;
   freight_estimate_cents: number;
   terms_days: number | null;
@@ -130,6 +132,44 @@ export interface AwaitingCost {
   needs_cost: number;
   vendor_id: string | null;
   po_lines: { purchase_order_id: string; number: number; status: string; line_id: string; quantity: number; received: number; unit_cost_cents: number }[];
+}
+
+/** One vendor with something to buy, from `purchasing/to-buy` in Medusa. */
+export interface ToBuyVendor {
+  id: string;
+  name: string;
+  code: string | null;
+  kind: 'wholesale' | 'retail';
+  minimum_order_cents: number | null;
+  items: number;
+  units: number;
+  out_of_stock: number;
+  total_cents: number;
+  unpriced: number;
+  below_minimum: boolean;
+  top: { variant_id: string; title: string | null; suggested: number }[];
+  specials: AwaitingCost[];
+  drafts: { id: string; display_number: string }[];
+}
+
+export interface ToBuy {
+  /** False until the store's opening count: before it nothing is known to be running low. */
+  stock_counted: boolean;
+  vendors: ToBuyVendor[];
+  /** Special orders no vendor is known for. */
+  unplaced: AwaitingCost[];
+}
+
+/** One email of a PO to its vendor. `unsure` never got an answer, so it may have gone. */
+export interface OrderEmail {
+  id: string;
+  to: string;
+  subject: string;
+  text: string;
+  status: 'sending' | 'sent' | 'failed' | 'unsure';
+  reason: string | null;
+  sent_by: string;
+  created_at: string;
 }
 
 /** PO-0012, as the admin shows a PO number. */

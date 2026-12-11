@@ -40,6 +40,9 @@ const outstanding = lines.reduce((sum, l) => sum + l.outstanding, 0);
 const when = po && (po.status === 'ordered' || po.status === 'partially_received') ? whenLabel(po.expected_on) : null;
 const location = locations.find((l) => l.id === po?.location_id)?.name ?? '—';
 const editable = po?.status === 'draft';
+// The last email, when it didn't go or nobody knows.
+const stuck = po?.emails[0]?.status === 'failed' || po?.emails[0]?.status === 'unsure' ? po.emails[0] : null;
+const EMAIL_STATUS = { sending: 'Sending', sent: 'Sent', failed: "Didn't go", unsure: 'May have gone' } as const;
 const names = await staffDirectory(env.DB);
 ---
 
@@ -72,13 +75,19 @@ const names = await staffDirectory(env.DB);
               <button type="button" class="btn btn-danger" data-act="cancel" data-confirm="Cancel this draft? Nothing has been ordered.">
                 Cancel draft
               </button>
-              <button type="button" class="btn btn-primary" data-act="send">
-                Mark as sent to {po.vendor.name}
+              <button type="button" class="btn" data-act="send" data-confirm={`Mark ${po.display_number} as ordered without emailing ${po.vendor.name}? Use this when you ordered by phone or on their website.`}>
+                Ordered another way
+              </button>
+              <button type="button" class="btn btn-primary" data-open="email-dialog">
+                Email to {po.vendor.name}
               </button>
             </>
           )}
           {(po.status === 'ordered' || po.status === 'partially_received') && (
             <>
+              <button type="button" class="btn btn-ghost" data-open="email-dialog">
+                {po.emails.some((e) => e.status === 'sent') ? 'Email it again' : `Email to ${po.vendor.name}`}
+              </button>
               <button type="button" class="btn" data-open="confirm-dialog">
                 {po.vendor_confirmation ? 'Change confirmation' : 'Record their confirmation'}
               </button>
@@ -96,6 +105,17 @@ const names = await staffDirectory(env.DB);
   </div>
 
   {problem && <div class="notice"><span>{problem}</span></div>}
+  {
+    stuck && (
+      <div class="notice">
+        <span>
+          {stuck.status === 'unsure'
+            ? `The email to ${stuck.to} may or may not have gone: ${stuck.reason} Check with ${po!.vendor.name} before you send it again.`
+            : `The email to ${stuck.to} didn't go: ${stuck.reason}`}
+        </span>
+      </div>
+    )
+  }
   <p class="form-error" id="error"></p>
 
   {
@@ -209,6 +229,25 @@ const names = await staffDirectory(env.DB);
           </div>
         )}
 
+        {po.emails.length > 0 && (
+          <div class="card no-print">
+            <h2>Emails to {po.vendor.name}</h2>
+            <ul class="receipts">
+              {po.emails.map((e) => (
+                <li>
+                  <details class="sent-email">
+                    <summary>
+                      <b>{EMAIL_STATUS[e.status]}</b> {day(e.created_at)} to {e.to} <span class="muted">by {nameFor(e.sent_by, names)}</span>
+                    </summary>
+                    <p class="muted">{e.subject}</p>
+                    <pre>{e.text}</pre>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {po.receipts.length > 0 && (
           <div class="card">
             <h2>Deliveries</h2>
@@ -239,6 +278,35 @@ const names = await staffDirectory(env.DB);
           </div>
         )}
 
+        <dialog id="email-dialog" class="email-dialog" aria-labelledby="email-title">
+          <h2 id="email-title">Email {po.display_number} to {po.vendor.name}</h2>
+          <p class="notice" id="email-problem" hidden></p>
+          <div class="field">
+            <label for="email-to">To</label>
+            <input id="email-to" type="email" value={po.vendor.email ?? ''} placeholder="orders@vendor.com" autocomplete="off" />
+          </div>
+          <label class="check field" id="email-remember-row" hidden>
+            <input id="email-remember" type="checkbox" checked={!po.vendor.email} />
+            <span>Use this address for {po.vendor.name} from now on</span>
+          </label>
+          <div class="field">
+            <label for="email-message">Add a note for them, if you like</label>
+            <textarea id="email-message" rows="2" maxlength="2000"></textarea>
+          </div>
+          <p class="preview-label" id="email-subject" aria-live="polite">Loading the email…</p>
+          <iframe id="email-preview" title="The email as it will read" sandbox=""></iframe>
+          <p class="muted preview-foot" id="email-foot"></p>
+          <p class="form-error" id="email-error" role="alert"></p>
+          <div class="dialog-actions">
+            <button type="button" class="btn btn-ghost" data-close>
+              Cancel
+            </button>
+            <button type="button" class="btn btn-primary" id="send-email" disabled>
+              Send it
+            </button>
+          </div>
+        </dialog>
+
         <dialog id="confirm-dialog" aria-labelledby="confirm-title">
           <h2 id="confirm-title">{po.vendor.name}'s confirmation</h2>
           <div class="field">
@@ -264,7 +332,7 @@ const names = await staffDirectory(env.DB);
             </button>
           </div>
         </dialog>
-        <script type="application/json" id="po-data" set:html={JSON.stringify({ id: po.id, lines: po.lines.map((l) => ({ id: l.id, q: l.quantity_ordered, c: l.unit_cost_cents })) })} />
+        <script type="application/json" id="po-data" set:html={JSON.stringify({ id: po.id, vendor_email: po.vendor.email, lines: po.lines.map((l) => ({ id: l.id, q: l.quantity_ordered, c: l.unit_cost_cents })) })} />
       </>
     )
   }
@@ -274,7 +342,7 @@ const names = await staffDirectory(env.DB);
   const dataEl = document.getElementById('po-data');
   const error = document.getElementById('error')!;
   if (dataEl) {
-    const data = JSON.parse(dataEl.textContent || '{}') as { id: string; lines: { id: string; q: number; c: number }[] };
+    const data = JSON.parse(dataEl.textContent || '{}') as { id: string; vendor_email: string | null; lines: { id: string; q: number; c: number }[] };
     const base = `/api/admin/medusa/purchasing/orders/${encodeURIComponent(data.id)}`;
 
     async function post(path: string, body: unknown, button?: HTMLButtonElement | null) {
@@ -304,6 +372,99 @@ const names = await staffDirectory(env.DB);
     document.getElementById('save-confirmation')?.addEventListener('click', (event) => {
       const value = (id: string) => (document.getElementById(id) as HTMLInputElement).value.trim() || null;
       post(`${base}/`, { vendor_confirmation: value('conf-number'), confirmed_on: value('conf-on'), expected_on: value('conf-expected') }, event.currentTarget as HTMLButtonElement);
+    });
+
+    // Emailing it: the words on screen are the words that go, named by their digest.
+    const emailDialog = document.getElementById('email-dialog') as HTMLDialogElement;
+    const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+    const to = $<HTMLInputElement>('email-to');
+    const remember = $<HTMLInputElement>('email-remember');
+    const message = $<HTMLTextAreaElement>('email-message');
+    const sendButton = $<HTMLButtonElement>('send-email');
+    const emailError = $('email-error');
+    let press = '';
+    let digest = '';
+    let asked = 0;
+    let timer = 0;
+    let sending = false;
+
+    const settle = () => {
+      const address = to.value.trim();
+      $('email-remember-row').hidden = !address || address.toLowerCase() === (data.vendor_email ?? '').toLowerCase();
+      sendButton.disabled = sending || !digest || !address || !to.checkValidity();
+    };
+    async function preview() {
+      const mine = ++asked;
+      digest = '';
+      settle();
+      try {
+        const res = await fetch(`${base}/email/preview/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: message.value.trim() || null }),
+        });
+        const json = (await res.json().catch(() => ({}))) as { error?: string; subject: string; html: string; digest: string; reply_to: string; problem: string | null; test_copy: boolean };
+        if (mine !== asked) return;
+        if (!res.ok) throw new Error(json.error ?? 'The email didn’t load.');
+        $('email-subject').textContent = json.subject;
+        $<HTMLIFrameElement>('email-preview').srcdoc = json.html;
+        $('email-foot').textContent = `Their reply comes to ${json.reply_to}.`;
+        const problem = $('email-problem');
+        problem.hidden = !json.problem && !json.test_copy;
+        problem.textContent = json.problem ?? 'This is a test copy, so it goes to the test address and not to the vendor.';
+        digest = json.problem ? '' : json.digest;
+      } catch (err) {
+        if (mine !== asked) return;
+        $('email-subject').textContent = 'The email didn’t load';
+        emailError.textContent = err instanceof Error ? err.message : 'The email didn’t load.';
+      }
+      settle();
+    }
+    document.querySelector('[data-open="email-dialog"]')?.addEventListener('click', () => {
+      press = crypto.randomUUID();
+      emailError.textContent = '';
+      emailDialog.showModal();
+      (to.value ? message : to).focus();
+      preview();
+    });
+    emailDialog.querySelector('[data-close]')?.addEventListener('click', () => emailDialog.close());
+    to.addEventListener('input', settle);
+    message.addEventListener('input', () => {
+      // Not sendable until the words on screen include it.
+      digest = '';
+      settle();
+      clearTimeout(timer);
+      timer = window.setTimeout(preview, 300);
+    });
+    sendButton.addEventListener('click', async () => {
+      sending = true;
+      settle();
+      sendButton.textContent = 'Sending…';
+      emailError.textContent = '';
+      try {
+        const res = await fetch(`${base}/email/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            client_id: press,
+            to: to.value.trim(),
+            remember: !$('email-remember-row').hidden && remember.checked,
+            message: message.value.trim() || null,
+            digest,
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        // However it went, the page says so: ordered, or why it didn't go.
+        if (res.ok) return window.location.reload();
+        // It changed since it was read: show it as it is now.
+        if (res.status === 409) preview();
+        throw new Error(json.error ?? 'The email didn’t go. Try again.');
+      } catch (err) {
+        emailError.textContent = err instanceof TypeError ? 'The connection dropped. Press Send again: it won’t go twice.' : (err as Error).message;
+        sending = false;
+        sendButton.textContent = 'Send it';
+        settle();
+      }
     });
 
     document.getElementById('save-lines')?.addEventListener('click', (event) => {
@@ -342,6 +503,15 @@ const names = await staffDirectory(env.DB);
   .qty { width: 4.5rem; text-align: center; font-weight: 700; min-height: 36px; }
   .cost { width: 6.5rem; text-align: right; min-height: 36px; }
   .edit-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 1rem; }
+  .email-dialog { width: min(680px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; }
+  .email-dialog #email-remember-row[hidden], .email-dialog .notice[hidden] { display: none; }
+  .email-dialog .dialog-actions { position: sticky; bottom: -1.5rem; margin: 0 -1.5rem -1.5rem; padding: 0.75rem 1.5rem 1rem; background: var(--panel); border-top: 1px solid var(--line); }
+  .preview-label { font-weight: 600; margin-bottom: 0.5rem; }
+  .email-dialog iframe { display: block; width: 100%; height: min(380px, 36dvh); border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+  .preview-foot { margin: 0.5rem 0 1rem; font-size: 0.875rem; }
+  .sent-email { width: 100%; min-width: 0; }
+  .sent-email summary { cursor: pointer; overflow-wrap: anywhere; }
+  .sent-email pre { margin-top: 0.5rem; padding: 0.875rem 1rem; border-radius: 10px; background: var(--sunk); font: inherit; font-size: 0.875rem; white-space: pre-wrap; overflow-wrap: anywhere; }
   .note-text { margin-top: 0.5rem; white-space: pre-wrap; }
   .receipts { list-style: none; display: grid; gap: 0.75rem; margin-top: 0.75rem; }
   .receipts li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.75rem 0; border-top: 1px solid var(--line); }

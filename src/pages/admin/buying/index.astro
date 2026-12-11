@@ -69,10 +69,13 @@ const counts: Record<View, number> = {
             <Fragment set:html={svg('history', 18)} />
             Receive a delivery
           </a>
-          <button type="button" class="btn btn-primary" data-start-order>
+          <button type="button" class="btn" data-start-order>
             <Fragment set:html={svg('plus', 18)} />
             Start an order
           </button>
+          <a class="btn btn-primary" href="/admin/buying/to-buy/">
+            What to buy
+          </a>
         </div>
       )
     }

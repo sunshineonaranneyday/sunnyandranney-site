@@ -29,6 +29,8 @@ interface SuggestionLine {
   unit_cost_cents: number | null;
 }
 interface Suggestion {
+  /** False until the store's opening count: before it nothing can be suggested. */
+  stock_counted: boolean;
   vendor: { id: string; name: string; lead_days: number | null; minimum_order_cents: number | null };
   cover_days: number;
   window: { recent_from: string; last_year_from: string; last_year_to: string; last_year_used: boolean };
@@ -101,7 +103,7 @@ const data = suggestion
       <a class="back" href="/admin/buying/"><Fragment set:html={svg('left', 16)} />Purchase orders</a>
       <h1>New order{vendor ? ` from ${vendor.name}` : ''}</h1>
       {
-        suggestion && (
+        suggestion?.stock_counted && (
           <p class="muted">
             {`Suggested from what sold since ${day(suggestion.window.recent_from)}${
               suggestion.window.last_year_used ? `, and from ${day(suggestion.window.last_year_from)} to ${day(suggestion.window.last_year_to)} last year where that was busier` : ''
@@ -117,7 +119,12 @@ const data = suggestion
   {
     suggestion && data && (
       <>
-        <div class="cover card">
+        {!suggestion.stock_counted && (
+          <div class="notice notice-info">
+            <span>Medusa has no stock counts yet, so it can't suggest what's running low. Add what you want below.</span>
+          </div>
+        )}
+        <div class="cover card" hidden={!suggestion.stock_counted}>
           <div class="cover-math">
             <span class="cover-part"><b>{lead}</b> days for it to arrive</span>
             <span class="cover-op">+</span>
@@ -145,9 +152,9 @@ const data = suggestion
                   <div>
                     <div class="item-title">{x.title}</div>
                     <div class="muted">
-                      {x.needs_po} for {x.receipt_number}, sold {day(x.sold_at)}
-                      {x.promise_date ? `, promised ${day(x.promise_date)}` : ''}
-                      {x.variant_id ? '' : '. Rung with no product, so choose the item it is'}
+                      {`${x.needs_po} for ${x.receipt_number}, sold ${day(x.sold_at)}${x.promise_date ? `, promised ${day(x.promise_date)}` : ''}${
+                        x.variant_id ? '' : '. Rung with no product, so choose the item it is'
+                      }`}
                     </div>
                   </div>
                   <button type="button" class="btn btn-small" data-special={x.for_sale_line}>
@@ -162,7 +169,7 @@ const data = suggestion
         <div class="card">
           <div class="lines-head">
             <h2>
-              {data.lines.length ? `${data.lines.length} item${data.lines.length === 1 ? '' : 's'} to order` : 'Nothing needs ordering right now'}
+              {data.lines.length ? `${data.lines.length} item${data.lines.length === 1 ? '' : 's'} to order` : suggestion.stock_counted ? 'Nothing needs ordering right now' : 'Items to order'}
             </h2>
             <div class="add">
               <input id="add-search" type="search" placeholder={`Add something else from ${suggestion.vendor.name}`} autocomplete="off" />
@@ -473,6 +480,7 @@ const data = suggestion
 
 <style>
   .cover { display: grid; gap: 0.5rem; }
+  .cover[hidden] { display: none; }
   .cover-math { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
   .cover-part { padding: 0.375rem 0.75rem; border-radius: 999px; background: var(--sunk); font-size: 0.9375rem; color: var(--ink-2); }
   .cover-part b { color: var(--ink); font-variant-numeric: tabular-nums; }
