@@ -4,7 +4,7 @@ export const prerender = false;
 import VendorPicker from '@/components/buying/VendorPicker.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
-import { money, promise, toBuySummary, underMinimum, type ToBuy, type Vendor } from '@/lib/buying';
+import { money, promise, stockNote, toBuySummary, underMinimum, type ToBuy, type Vendor } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
@@ -31,6 +31,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const vendors = data?.vendors ?? [];
 const unplaced = data?.unplaced ?? [];
 const sum = data && toBuySummary(data);
+const note = data && stockNote(data);
 ---
 
 <AdminBase title="What to buy">
@@ -45,9 +46,9 @@ const sum = data && toBuySummary(data);
   {problem && <div class="notice"><span>{problem}</span></div>}
 
   {
-    data && !data.stock_counted && (
-      <div class="notice notice-info">
-        <span>Medusa has no stock counts yet, so it can't say what's running low. Special orders still show here.</span>
+    data && note && (
+      <div class:list={['notice', { 'notice-info': !note.old }]}>
+        <span>{note.text}{data.stock.from ? '' : ' Special orders still show here.'}</span>
       </div>
     )
   }
@@ -61,7 +62,7 @@ const sum = data && toBuySummary(data);
             <p class="stat-value">{sum.specials}</p>
             <p class="stat-note">{sum.soonest ? `first ${sum.soonest.text}` : 'paid for, not ordered yet'}</p>
           </div>
-          {data.stock_counted && (
+          {data.stock.from && (
             <>
               <div class="stat">
                 <p class="stat-label">Running low</p>

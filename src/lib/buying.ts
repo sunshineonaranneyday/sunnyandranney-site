@@ -154,9 +154,29 @@ export interface ToBuyVendor {
   drafts: { id: string; display_number: string }[];
 }
 
-export interface ToBuy {
-  /** False until both buildings have had their opening count: before it nothing is known to be running low. */
-  stock_counted: boolean;
+/** Whose stock counts suggestions read: Medusa's own once both buildings are counted, Shopify's until then. */
+export interface StockRead {
+  stock: { from: 'ledger' | 'shopify' | null; as_of: string | null };
+}
+
+/** The import runs every night, so counts older than this mean one didn't. */
+const COUNTS_OLD_MS = 36 * 3_600_000;
+
+/** What to say about the stock counts behind a suggestion. Nothing once they're Medusa's own. */
+export function stockNote({ stock }: StockRead, now = new Date()): { text: string; old: boolean } | null {
+  if (stock.from === 'ledger') return null;
+  if (!stock.from || !stock.as_of) {
+    return { text: "There are no stock counts yet, so nothing can say what's running low.", old: false };
+  }
+  const at = new Date(stock.as_of);
+  const read = at.toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
+  const old = now.getTime() - at.getTime() > COUNTS_OLD_MS;
+  return old
+    ? { text: `These stock counts are from Shopify on ${read}, and what's sold since isn't in them. The nightly import hasn't finished since then.`, old }
+    : { text: `Stock counts are Shopify's, as of ${read}.`, old };
+}
+
+export interface ToBuy extends StockRead {
   vendors: ToBuyVendor[];
   /** Special orders no vendor is known for. */
   unplaced: AwaitingCost[];
@@ -189,7 +209,7 @@ export function toBuySummary(data: ToBuy, now = new Date()) {
     empty:
       data.vendors.length || data.unplaced.length
         ? null
-        : data.stock_counted
+        : data.stock.from
           ? { title: 'Nothing to buy today', text: 'Everything that sold at least twice is on hand or on its way, and every special order is on a PO.' }
           : { title: 'No special orders to buy', text: "A special order shows here as soon as it's sold at the register, until it's on a PO." },
   };
