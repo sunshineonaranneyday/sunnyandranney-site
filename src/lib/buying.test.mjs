@@ -29,7 +29,10 @@ test("it says whose stock counts it read, and when they've gone old", () => {
   const from = (over) => stockNote({ stock: { from: 'shopify', as_of: '2026-12-10T07:04:00Z', ...over } }, NOW);
   assert.equal(stockNote({ stock: { from: 'ledger', as_of: null } }, NOW), null);
   assert.deepEqual(from({}), { text: "Stock counts are Shopify's, as of Thu, Dec 10, 2:04 AM.", old: false });
-  assert.equal(from({ as_of: '2026-12-08T07:04:00Z' }).old, true);
+  // Last night's, read late that evening, and the night before's, read the next morning.
+  const read = (now) => stockNote({ stock: { from: 'shopify', as_of: '2026-12-10T07:04:00Z' } }, new Date(now)).old;
+  assert.equal(read('2026-12-11T04:00:00Z'), false);
+  assert.equal(read('2026-12-11T14:00:00Z'), true);
   assert.match(from({ as_of: '2026-12-08T07:04:00Z' }).text, /Tue, Dec 8, 2:04 AM.*hasn't finished/);
   assert.match(from({ from: null, as_of: null }).text, /no stock counts yet/);
 });
