@@ -189,7 +189,9 @@ export function results(index, raw) {
   const typed = normalize(raw);
   const lastRaw = typed.split(' ').pop() ?? '';
   const last = stem(lastRaw);
-  const known = (w) => index.df.has(w) || LEXICON.has(w) || REAL_TOKENS.has(w);
+  // A word only one piece uses ("Santa's Tab" napkins) doesn't stop "sofa tab" from being
+  // the start of "sofa table": the search the box was finishing still comes first.
+  const known = (w) => (index.df.get(w) ?? 0) > 1 || LEXICON.has(w) || REAL_TOKENS.has(w);
   const halfTyped = /[a-z]$/.test(typed) && !known(last) && !known(lastRaw);
   if (!halfTyped) return { ...full, prefixed: false, completed: null };
   const finish = completions(index, raw, { max: 3 }).find((c) => !c.corrected && normalize(c.text).startsWith(typed));

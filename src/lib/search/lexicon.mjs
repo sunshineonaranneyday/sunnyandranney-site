@@ -42,6 +42,12 @@ export const KINDS = [
   { id: 'mirror', label: 'Mirrors', say: ['mirror', 'wall mirror', 'floor mirror', 'standing mirror', 'vanity mirror'], find: ['mirror', 'mirrors'] },
   { id: 'art', label: 'Wall art', say: ['wall art', 'art', 'artwork', 'painting', 'paintings', 'print', 'prints', 'canvas', 'wall decor', 'picture', 'pictures', 'framed art', 'tapestry', 'wall hanging'], find: ['art', 'wall art', 'paintings', 'prints', 'visual artwork', 'artwork', 'canvas', 'painting', 'print', 'tapestry', 'decorative tapestries', 'wall decor'] },
   { id: 'sculpture', label: 'Sculptures', say: ['sculpture', 'statue', 'figurine', 'object', 'decorative object'], find: ['sculpture', 'sculptures', 'sculptures & statues', 'statue'] },
+  // Lighting, soft goods and holiday joined the website 2026-12-12: lamps, pillows and
+  // Christmas were most of the searches that found nothing.
+  { id: 'lighting', label: 'Lamps and lighting', say: ['lamp', 'lamps', 'lighting', 'table lamp', 'floor lamp', 'desk lamp', 'chandelier', 'pendant', 'pendant light', 'sconce', 'light fixture'], find: ['lamp', 'lamps', 'lighting', 'chandelier', 'pendant', 'sconce', 'light fixture'], collection: 'lighting-collection' },
+  { id: 'pillow', label: 'Pillows', say: ['pillow', 'pillows', 'throw pillow', 'accent pillow', 'cushion', 'cushions', 'decorative pillow'], find: ['pillow', 'pillows', 'throw pillow', 'throw pillows', 'accent pillow', 'decorative pillows'] },
+  { id: 'throw', label: 'Throws and blankets', say: ['throw', 'throws', 'blanket', 'blankets', 'throw blanket', 'quilt'], find: ['throw', 'throws', 'blanket', 'blankets', 'throw blanket', 'quilt'] },
+  { id: 'holiday', label: 'Holiday decor', say: ['holiday', 'christmas', 'xmas', 'christmas decor', 'holiday decor', 'ornament', 'ornaments', 'wreath', 'stocking', 'nativity'], find: ['christmas', 'xmas', 'holiday', 'ornament', 'ornaments', 'wreath', 'nativity'], collection: 'holiday' },
   { id: 'outdoor', label: 'Outdoor furniture', say: ['outdoor', 'outdoor furniture', 'patio', 'patio furniture', 'patio set', 'porch', 'deck', 'garden', 'lawn'], find: ['outdoor', 'outdoor furniture sets', 'patio'], collection: 'outdoor' },
 ];
 
@@ -52,7 +58,10 @@ export const FAMILIES = {
   tables: ['coffee-table', 'end-table', 'console', 'dining-table', 'desk'],
   storage: ['sideboard', 'cabinet', 'tv', 'bookcase', 'nightstand', 'dresser'],
   beds: ['bed'],
-  decor: ['rug', 'mirror', 'art', 'sculpture'],
+  decor: ['rug', 'mirror', 'art', 'sculpture', 'lighting', 'holiday'],
+  // Apart, so the "throw" in "throw pillow" doesn't make a pillow a blanket.
+  pillows: ['pillow'],
+  throws: ['throw'],
 };
 
 /** Rooms: a shopper's room finds its collection on the site. */
@@ -142,8 +151,8 @@ export const PAGES = [
 ];
 
 /**
- * Real words for things a home store might sell that this one doesn't (2026-11-16: no lamps,
- * pillows or vases in the catalog). A typo fix would turn them into a word the catalog has
+ * Real words for things a home store might sell that the website may not carry (2026-11-16: no
+ * lamps, pillows or vases; lighting, soft goods and holiday joined 2026-12-12). A typo fix would turn them into a word the catalog has
  * ("card" into "cart", "vase" into "base") and show pieces nobody asked for; left alone, they
  * find nothing and the shopper is offered what the store does have.
  */
