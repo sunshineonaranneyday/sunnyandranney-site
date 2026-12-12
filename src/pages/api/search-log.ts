@@ -32,8 +32,8 @@ export const POST: APIRoute = async ({ request, clientAddress, url }) => {
 
   try {
     await env.DB.prepare(
-      'INSERT INTO search_events (at, kind, query, results, handle, position, source) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    ).bind(new Date().toISOString(), row.kind, row.query, row.results, row.handle, row.position, row.source).run();
+      'INSERT INTO search_events (at, kind, query, results, pages, handle, position, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).bind(new Date().toISOString(), row.kind, row.query, row.results, row.pages, row.handle, row.position, row.source).run();
     // Now and then, rows past their time go.
     if (Math.random() < 0.01) {
       await env.DB.prepare('DELETE FROM search_events WHERE at < ?')

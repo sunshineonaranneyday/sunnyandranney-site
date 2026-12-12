@@ -33,7 +33,7 @@ const count = (v, max) => (Number.isInteger(v) && v >= 0 && v <= max ? v : null)
 
 /**
  * A row for search_events from what a page sent, or null when it isn't one.
- * @param {unknown} body  { e: 'search', q, n, src: 'page' } or { e: 'click', q, h, p, src: 'page' | 'panel' }
+ * @param {unknown} body  { e: 'search', q, n, pg, src: 'page' } (n pieces, pg help pages) or { e: 'click', q, h, p, src: 'page' | 'panel' }
  */
 export function cleanSearchEvent(body) {
   if (!body || typeof body !== 'object') return null;
@@ -43,13 +43,16 @@ export function cleanSearchEvent(body) {
   if (b.e === 'search') {
     const results = count(b.n, 100000);
     if (results === null || b.src !== 'page') return null;
-    return { kind: 'search', query, results, handle: null, position: null, source: 'page' };
+    // A page from before help pages were counted sends no pg: unknown, not none.
+    const pages = b.pg === undefined ? null : count(b.pg, 100);
+    if (b.pg !== undefined && pages === null) return null;
+    return { kind: 'search', query, results, pages, handle: null, position: null, source: 'page' };
   }
   if (b.e === 'click') {
     const position = count(b.p, 10000);
     const handle = typeof b.h === 'string' && HANDLE.test(b.h) ? b.h : null;
     if (!handle || !position || (b.src !== 'page' && b.src !== 'panel')) return null;
-    return { kind: 'click', query, results: null, handle, position, source: b.src };
+    return { kind: 'click', query, results: null, pages: null, handle, position, source: b.src };
   }
   return null;
 }
@@ -65,7 +68,7 @@ export async function searchReport(db, { days = 30, now = new Date() } = {}) {
   const [totals, top, none] = await db.batch([
     db.prepare(
       `SELECT SUM(kind = 'search' OR (kind = 'click' AND source = 'panel')) AS searches,
-              SUM(kind = 'search' AND results = 0) AS found_nothing,
+              SUM(kind = 'search' AND results = 0 AND COALESCE(pages, 0) = 0) AS found_nothing,
               SUM(kind = 'click') AS opened,
               COUNT(DISTINCT query) AS different
          FROM search_events WHERE at >= ?1`,
@@ -82,7 +85,7 @@ export async function searchReport(db, { days = 30, now = new Date() } = {}) {
     ).bind(since),
     db.prepare(
       `SELECT query, COUNT(*) AS searches, MAX(at) AS last
-         FROM search_events WHERE kind = 'search' AND results = 0 AND at >= ?1
+         FROM search_events WHERE kind = 'search' AND results = 0 AND COALESCE(pages, 0) = 0 AND at >= ?1
         GROUP BY query ORDER BY searches DESC, last DESC LIMIT 40`,
     ).bind(since),
   ]);
