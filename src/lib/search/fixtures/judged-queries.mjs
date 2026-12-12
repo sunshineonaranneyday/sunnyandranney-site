@@ -47,6 +47,17 @@ const color = (re) => anyText(re);
 
 /** [query, type, rule]. A rule of null means "no product answer": the query should lead to a page instead (non-product) or is judged by hand. */
 export const QUERIES = [
+  // Lighting, soft goods and holiday joined the website 2026-12-12: these found nothing before
+  // (the admin's Site search, Nov 12 – Dec 12), from catalog-2026-12-12-decor.json.
+  ['lamp', 'synonym', titleHas(/\blamps?\b/)],
+  ['lamps', 'synonym', titleHas(/\blamps?\b/)],
+  ['floor lamp', 'exact', titleHas('floor lamp')],
+  ['pillows', 'synonym', titleHas(/\bpillows?\b/)],
+  ['throw pillow', 'synonym', titleHas(/\bpillows?\b/)],
+  ['blanket', 'synonym', titleHas(/\b(throw|blanket)s?\b/)],
+  ['candle', 'exact', titleHas(/\bcandle\b/)],
+  ['christmas', 'synonym', or(titleHas('christmas'), (p) => p.collections.includes('holiday'))],
+  ['tea towels', 'exact', titleHas('tea towel')],
   // Exact names (the Maverly rocker started this whole thing)
   ['maverly rocker', 'exact', titleHas('maverly')],
   ['dovely sofa', 'exact', titleHas('dovely')],

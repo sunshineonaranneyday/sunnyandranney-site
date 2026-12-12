@@ -4,19 +4,15 @@ import { getCollectionsStatic } from '@/lib/settings';
 const currentPath = Astro.url.pathname;
 
 const collectionSettings = await getCollectionsStatic();
+// The shop's categories, in the settings' order: every enabled collection with a navLabel.
+// Turning a collection off in collections.json takes its link away (Holiday is seasonal).
+const roomCollections = (collectionSettings ?? [])
+  .filter((c) => c.enabled && c.navLabel)
+  .sort((a, b) => a.order - b.order)
+  .map((c) => ({ handle: c.handle, label: c.navLabel as string }));
 const enabledCollectionHandles = (collectionSettings ?? [])
-  .filter(c => c.enabled)
-  .map(c => c.handle);
-
-// Fetch subcategory taxonomy at build time — zero client-side API calls
-const roomCollections = [
-  { handle: 'living', label: 'Living' },
-  { handle: 'dining', label: 'Dining' },
-  { handle: 'bedroom', label: 'Bedroom' },
-  { handle: 'art-mirrors', label: 'Art & Mirrors' },
-  { handle: 'rugs-collection', label: 'Rugs' },
-  { handle: 'outdoor', label: 'Outdoor' },
-];
+  .filter((c) => c.enabled)
+  .map((c) => c.handle);
 ---
 
 <header class:list={['nav', { 'nav--shop-active': currentPath.startsWith('/shop') }]} id="main-nav" transition:persist="main-nav" transition:animate="none">
@@ -621,7 +617,8 @@ const roomCollections = [
   .nav__categories-inner {
     display: flex;
     align-items: center;
-    justify-content: center;
+    /* safe: when the links outgrow the bar it scrolls from "All", never cutting it off */
+    justify-content: safe center;
     gap: 0;
     white-space: nowrap;
     position: relative;
@@ -701,6 +698,11 @@ const roomCollections = [
       min-height: 48px;
       min-width: 48px;
     }
+  }
+
+  /* Twelve categories fit on one line from 1280 up; below that the bar scrolls. */
+  @media (min-width: 768px) and (max-width: 1439px) {
+    .nav__cat-link { padding-left: 0.8rem; padding-right: 0.8rem; }
   }
 
   .nav__cat-link:hover {
@@ -870,6 +872,7 @@ const roomCollections = [
   .ss-empty { padding: 14px 16px 8px; }
   .ss-empty__head { margin: 0; font-size: 0.95rem; color: var(--color-charcoal); }
   .ss-empty__help { margin: 4px 0 0; font-size: 0.86rem; color: var(--color-slate); }
+  .ss-empty__help a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
   @media (pointer: coarse) {
     .ss-option { min-height: 48px; font-size: 1rem; }

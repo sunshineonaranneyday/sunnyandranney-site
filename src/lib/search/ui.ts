@@ -261,8 +261,11 @@ export function mountSearch(box: SearchBox, signal: AbortSignal): { close: () =>
       const empty = el('div', 'ss-empty');
       empty.setAttribute('role', 'presentation');
       const head = el('p', 'ss-empty__head');
-      add(head, 'Nothing in the showroom matches ', el('strong', undefined, `“${q}”`), '.');
-      const help = el('p', 'ss-empty__help', 'Try another word, or call us at (678) 888-5140.');
+      add(head, 'Nothing on the website matches ', el('strong', undefined, `“${q}”`), '.');
+      const help = el('p', 'ss-empty__help', 'Not everything in the showroom is on the website. Call us at ');
+      const call = el('a', undefined, '(678) 888-5140') as HTMLAnchorElement;
+      call.href = 'tel:+16788885140';
+      add(help, call, ' and we’ll check.');
       add(empty, head, help);
       add(list, empty);
       const g = group('Popular');

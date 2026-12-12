@@ -337,7 +337,7 @@ const itemListSchema = hasShopify ? {
               <button class="btn btn--primary" id="no-results-clear">Browse All Products</button>
             </div>
             <p class="no-results__help" id="no-results-help" hidden>
-              Looking for something special? Call us at <a href="tel:+16788885140">(678)&nbsp;888-5140</a>
+              Looking for something special? Call us at <a href="tel:+16788885140">(678)&nbsp;888-5140</a> and we’ll check,
               or <button type="button" class="no-results__chat" id="no-results-chat">ask Staci</button>.
             </p>
           </div>
@@ -2472,7 +2472,7 @@ const itemListSchema = hasShopify ? {
       const quoted = document.createElement('span');
       quoted.textContent = `“${activeSearch}”`;
       if (filtered) put(heading, 'No ', quoted, ' results match these filters');
-      else put(heading, hasPages ? 'No pieces match ' : 'Nothing in the showroom matches ', quoted);
+      else put(heading, hasPages ? 'No pieces match ' : 'Nothing on the website matches ', quoted);
     }
     if (noResultsClear) {
       noResultsClear.textContent = filtered ? 'Clear filters' : 'Browse all products';
@@ -2483,7 +2483,7 @@ const itemListSchema = hasShopify ? {
         ? `Clear the filters to see all ${searchRank!.size} results.`
         : hasPages
           ? 'The page above should help. Or start from what’s in the showroom now:'
-          : 'Our pieces change every week. Try another word, or start from what’s in the showroom now:';
+          : 'Not everything in the showroom is on the website. Start from what’s here now:';
     }
     const showPills = !filtered && popularSearches.length > 0;
     if (label) label.textContent = 'Popular right now';
@@ -2502,13 +2502,14 @@ const itemListSchema = hasShopify ? {
     }
   }
 
-  function logSearchOnce(q: string, n: number) {
+  /** n: pieces found. pg: help pages shown ("delivery" shows the Visit page). */
+  function logSearchOnce(q: string, n: number, pg: number) {
     try {
       const key = `sr_logged:${q.toLowerCase()}`;
       if (sessionStorage.getItem(key)) return;
       sessionStorage.setItem(key, '1');
     } catch { /* storage off: count it anyway */ }
-    logSearch({ e: 'search', q, n, src: 'page' });
+    logSearch({ e: 'search', q, n, pg, src: 'page' });
   }
 
   async function runSearch(q: string) {
@@ -2522,7 +2523,7 @@ const itemListSchema = hasShopify ? {
       searchKinds = new Map(found.items.map(({ item }) => [item.doc.h, new Set(item.kinds.keys())]));
       popularSearches = popular(index, 6);
       renderSearchContext(found);
-      logSearchOnce(q, found.items.length);
+      logSearchOnce(q, found.items.length, found.query.pages.length);
     } catch {
       if (!page?.isConnected) return;
       searchRank = null; // no index: the words, matched the way the page did before

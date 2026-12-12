@@ -10,9 +10,13 @@ import { completions, countFor, popular, results } from './complete.mjs';
 import { imageUrl, toSearchDocs } from './docs.mjs';
 import { buildIndex, cleanTitle, distance, normalize, parse, search, stem, suggest } from './engine.mjs';
 import { NON_PRODUCT_PAGES, QUERIES } from './fixtures/judged-queries.mjs';
-import { cleanQuery, cleanSearchEvent } from './log.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { cleanQuery, cleanSearchEvent, searchReport } from './log.mjs';
 
-const catalog = JSON.parse(readFileSync(new URL('./fixtures/catalog-2026-11-16.json', import.meta.url), 'utf8'));
+const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
+// The furniture as of 2026-11-16, and the lighting, soft goods and holiday pieces that joined
+// the website on 2026-12-12 (from the Storefront, best sellers first).
+const catalog = [...fixture('catalog-2026-11-16.json'), ...fixture('catalog-2026-12-12-decor.json')];
 const docs = toSearchDocs(catalog, Object.fromEntries(catalog.map((p) => [p.handle, p.collections])));
 // Through JSON, as the browser gets it.
 const index = buildIndex(JSON.parse(JSON.stringify(docs)));
@@ -70,12 +74,13 @@ test('a misspelling is fixed to a word the catalog or the lexicon has', () => {
 });
 
 test('a real word for something the store doesn’t sell is left alone, not “fixed” into something it does', () => {
-  for (const q of ['gift card', 'lamp', 'pillow', 'candle']) {
+  for (const q of ['gift card', 'duvet', 'crib', 'record player']) {
     assert.equal(parse(q, index).corrected, null, q);
     assert.equal(results(index, q).items.length, 0, `${q} shows pieces nobody asked for`);
   }
-  // The store has one vase: it's found, and "vase" is never read as "base".
-  assert.deepEqual(found('vase').map((p) => p.title), ['S/2 Abstract Floral Vase - DON']);
+  // The store's vases are found, and "vase" is never read as "base".
+  const vases = found('vase').map((p) => p.title);
+  assert.ok(vases.includes('S/2 Abstract Floral Vase - DON') && vases.every((t) => /vase/i.test(t)), vases.join(' | '));
 });
 
 test('a room with a kind narrows nothing; alone, it is the room', () => {
@@ -360,10 +365,49 @@ test('the log cleans even a huge query quickly (the endpoint reads 2KB at most, 
 });
 
 test('the log takes only well-formed events', () => {
-  assert.deepEqual(cleanSearchEvent({ e: 'search', q: 'Sofa', n: 135, src: 'page' }), { kind: 'search', query: 'sofa', results: 135, handle: null, position: null, source: 'page' });
-  assert.deepEqual(cleanSearchEvent({ e: 'click', q: 'sofa', h: 'dovely-sofa', p: 2, src: 'panel' }), { kind: 'click', query: 'sofa', results: null, handle: 'dovely-sofa', position: 2, source: 'panel' });
-  for (const bad of [null, 'sofa', {}, { e: 'search', q: '', n: 1, src: 'page' }, { e: 'search', q: 'sofa', n: -1, src: 'page' }, { e: 'search', q: 'sofa', n: 1.5, src: 'page' },
+  assert.deepEqual(cleanSearchEvent({ e: 'search', q: 'Sofa', n: 135, pg: 0, src: 'page' }), { kind: 'search', query: 'sofa', results: 135, pages: 0, handle: null, position: null, source: 'page' });
+  assert.deepEqual(cleanSearchEvent({ e: 'search', q: 'delivery', n: 0, pg: 1, src: 'page' }), { kind: 'search', query: 'delivery', results: 0, pages: 1, handle: null, position: null, source: 'page' });
+  // A page still open from before help pages were counted: pages unknown.
+  assert.deepEqual(cleanSearchEvent({ e: 'search', q: 'Sofa', n: 135, src: 'page' }), { kind: 'search', query: 'sofa', results: 135, pages: null, handle: null, position: null, source: 'page' });
+  assert.deepEqual(cleanSearchEvent({ e: 'click', q: 'sofa', h: 'dovely-sofa', p: 2, src: 'panel' }), { kind: 'click', query: 'sofa', results: null, pages: null, handle: 'dovely-sofa', position: 2, source: 'panel' });
+  for (const bad of [null, 'sofa', {}, { e: 'search', q: '', n: 1, src: 'page' }, { e: 'search', q: 'sofa', n: -1, src: 'page' }, { e: 'search', q: 'sofa', n: 1.5, src: 'page' }, { e: 'search', q: 'sofa', n: 1, pg: -1, src: 'page' },
     { e: 'click', q: 'sofa', h: '../admin', p: 1, src: 'page' }, { e: 'click', q: 'sofa', h: 'a', p: 0, src: 'page' }, { e: 'click', q: 'sofa', h: 'a', p: 1, src: 'email' }, { e: 'drop', q: 'sofa' }]) {
     assert.equal(cleanSearchEvent(bad), null, JSON.stringify(bad));
   }
+});
+
+test('Found nothing counts a search that showed no piece and no help page ("delivery" showed the Visit page)', async () => {
+  const sql = new DatabaseSync(':memory:');
+  for (const f of ['0013_search_events.sql', '0014_search_events_pages.sql']) sql.exec(readFileSync(new URL(`../../../migrations/${f}`, import.meta.url), 'utf8'));
+  // D1's prepare/bind/all and batch, enough for searchReport.
+  const db = {
+    prepare: (q) => ({ bind: (...args) => ({ all: () => ({ results: sql.prepare(q.replace(/\?1/g, '?')).all(...q.match(/\?1/g).map(() => args[0])) }) }) }),
+    batch: async (statements) => statements.map((st) => st.all()),
+  };
+  const add = sql.prepare('INSERT INTO search_events (at, kind, query, results, pages, source) VALUES (?, ?, ?, ?, ?, ?)');
+  const at = '2026-12-12T12:00:00.000Z';
+  add.run(at, 'search', 'delivery', 0, 1, 'page');
+  add.run(at, 'search', 'record player', 0, 0, 'page');
+  add.run(at, 'search', 'crib', 0, null, 'page'); // logged before pages were counted
+  add.run(at, 'search', 'sofa', 135, 0, 'page');
+  const report = await searchReport(/** @type {any} */ (db), { now: new Date('2026-12-12T13:00:00.000Z') });
+  assert.equal(report.totals.searches, 4);
+  assert.equal(report.totals.foundNothing, 2);
+  assert.deepEqual(report.foundNothing.map((r) => r.query).sort(), ['crib', 'record player']);
+});
+
+test('a throw pillow is a pillow, not a blanket; Garland furniture isn’t Christmas', () => {
+  const piece = (handle, title, collection) => ({ handle, title, productType: '', vendor: '', tags: [], description: '', category: null, collections: [collection], availableForSale: true, priceRange: { minVariantPrice: { amount: '40.0' } }, compareAtPriceRange: null });
+  const added = [
+    piece('velvet-throw-pillow', 'Velvet Throw Pillow - Navy - CCO', 'soft-goods'),
+    piece('garland-curio-cabinet-sand-ssf', 'Garland Curio Cabinet - Sand - SSF', 'dining'),
+  ];
+  const all = [...catalog, ...added];
+  const bigger = buildIndex(toSearchDocs(all, Object.fromEntries(all.map((p) => [p.handle, p.collections]))));
+  const titles = (q) => results(bigger, q).items.map(({ item }) => item.doc.t);
+  assert.ok(titles('pillows').includes('Velvet Throw Pillow - Navy - CCO'), 'pillows misses the throw pillow');
+  assert.ok(!titles('blanket').includes('Velvet Throw Pillow - Navy - CCO'), 'blanket shows a throw pillow');
+  assert.ok(!titles('christmas').includes('Garland Curio Cabinet - Sand - SSF'), 'christmas shows the Garland cabinet');
+  // "Light oak" is the wood, not lighting (a wood lamp may show, as any wood piece does).
+  assert.deepEqual(parse('light oak', bigger).kinds, []);
 });

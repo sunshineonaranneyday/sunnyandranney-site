@@ -29,6 +29,7 @@ export async function fetchShopData(): Promise<ShopData> {
       ?.filter(c => c.enabled)
       .sort((a, b) => a.order - b.order)
       .map(c => c.handle) ?? [];
+    const labels = new Map((collectionSettings ?? []).flatMap(c => (c.navLabel ? [[c.handle, c.navLabel] as const] : [])));
 
     if (enabledHandles.length > 0) {
       const results = await Promise.all(
@@ -38,7 +39,9 @@ export async function fetchShopData(): Promise<ShopData> {
       const seen = new Set<string>();
       for (const collection of results) {
         if (!collection) continue;
-        collectionTitles[collection.handle] = collection.title;
+        // The site's own name for it (collections.json navLabel) over Shopify's ("Soft Goods"),
+        // so a link and the page it opens say the same thing.
+        collectionTitles[collection.handle] = labels.get(collection.handle) ?? collection.title;
         for (const product of collection.products) {
           if (!productCollections[product.handle]) {
             productCollections[product.handle] = [];
