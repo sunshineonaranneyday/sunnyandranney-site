@@ -3,31 +3,36 @@
     "handle": "living",
     "enabled": true,
     "order": 0,
-    "showInNav": false
+    "showInNav": false,
+    "navLabel": "Living"
   },
   {
     "handle": "dining",
     "enabled": true,
     "order": 1,
-    "showInNav": false
+    "showInNav": false,
+    "navLabel": "Dining"
   },
   {
     "handle": "bedroom",
     "enabled": true,
     "order": 2,
-    "showInNav": false
+    "showInNav": false,
+    "navLabel": "Bedroom"
   },
   {
     "handle": "art-mirrors",
     "enabled": true,
     "order": 3,
-    "showInNav": false
+    "showInNav": false,
+    "navLabel": "Art & Mirrors"
   },
   {
     "handle": "rugs-collection",
     "enabled": true,
     "order": 4,
-    "showInNav": false
+    "showInNav": false,
+    "navLabel": "Rugs"
   },
   {
     "handle": "new-arrivals",
@@ -39,7 +44,8 @@
     "handle": "outdoor",
     "enabled": true,
     "order": 6,
-    "showInNav": false
+    "showInNav": false,
+    "navLabel": "Outdoor"
   },
   {
     "handle": "bedroom-furniture",
@@ -142,5 +148,26 @@
     "enabled": false,
     "order": 23,
     "showInNav": false
+  },
+  {
+    "handle": "lighting-collection",
+    "enabled": true,
+    "order": 24,
+    "showInNav": false,
+    "navLabel": "Lighting"
+  },
+  {
+    "handle": "soft-goods",
+    "enabled": true,
+    "order": 25,
+    "showInNav": false,
+    "navLabel": "Pillows & Throws"
+  },
+  {
+    "handle": "holiday",
+    "enabled": true,
+    "order": 26,
+    "showInNav": false,
+    "navLabel": "Holiday"
   }
 ]

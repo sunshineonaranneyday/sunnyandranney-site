@@ -25,7 +25,7 @@ export function rememberSearch(q: string): void {
 }
 
 export type SearchEvent =
-  | { e: 'search'; q: string; n: number; src: 'page' }
+  | { e: 'search'; q: string; n: number; pg: number; src: 'page' }
   | { e: 'click'; q: string; h?: string; p: number; src: 'panel' | 'page' };
 
 /** Counts one search or click for the admin's Search page. Never waits, never fails loudly. */
