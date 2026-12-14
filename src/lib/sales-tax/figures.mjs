@@ -293,31 +293,31 @@ export function figuresFrom(month, { total = [], days = [], regions = [], taxes 
     const off = c.lines.filter((x) => x.rate > 0 && Math.abs(Math.round(x.tax / x.rate) - ref) > Math.max(5000, ref * 0.01));
     if (off.length) {
       notes.push(
-        `${off.map((x) => x.name).join(' and ')} ${off.length > 1 ? 'were' : 'was'} charged on a different amount of sales than the rest of ${c.name}’s taxes. Some sales may be exempt from it, and those go on their own line of the return. Check the register report before filing.`,
+        `${off.map((x) => x.name).join(' and ')} ${off.length > 1 ? 'were' : 'was'} charged on a different amount of sales than the rest of ${c.name}’s taxes. Some sales may be exempt from it, and those go on their own line of the return.`,
       );
     }
   }
   const taxable = single ? counties[0].taxable : stateTax > 0 ? Math.round(stateTax / STATE_RATE) : 0;
   const exempt = gaSales - taxable;
-  if (exempt < 0) notes.push(`Taxable sales come out ${money(-exempt)} more than the store’s sales, so some tax may have been charged twice or on a refunded sale. Check the register report before filing.`);
+  if (exempt < 0) notes.push(`Taxable sales come out ${money(-exempt)} more than the store’s sales, so some tax may have been charged twice or on a refunded sale.`);
   // Without the state's line there's no taxable-sales figure, so every line of the return would be wrong
-  if (stateLines.length === 0 && ga.length) problems.push(`The register report’s Georgia taxes this month have no state line the site recognizes (${ga.map((x) => x.name).join(', ')}), so the return’s lines can’t be worked out.`);
-  if (away.length) notes.push(`The registers also collected ${money(sumOf(away, 'tax'))} of tax for ${[...new Set(away.map((x) => x.region || 'another state'))].join(', ')}. That isn’t on the Georgia return.`);
+  if (stateLines.length === 0 && ga.length) problems.push(`The sales report’s Georgia taxes this month have no state line the site recognizes (${ga.map((x) => x.name).join(', ')}), so the return’s lines can’t be worked out.`);
+  if (away.length) notes.push(`The store also collected ${money(sumOf(away, 'tax'))} of tax for ${[...new Set(away.map((x) => x.region || 'another state'))].join(', ')}. That isn’t on the Georgia return.`);
   if (outside) notes.push(`${money(outside)} of sales were shipped outside Georgia and aren’t on the Georgia return.`);
   const otherTax = breakdown.taxes - collected - sumOf(away, 'tax');
   if (Math.abs(otherTax) > SLACK) {
-    notes.push(`The report’s taxes total (${money(breakdown.taxes)}) and its tax lines (${money(collected + sumOf(away, 'tax'))}) differ by ${money(Math.abs(otherTax))}. Check the register report before filing.`);
+    notes.push(`The report’s taxes total (${money(breakdown.taxes)}) and its tax lines (${money(collected + sumOf(away, 'tax'))}) differ by ${money(Math.abs(otherTax))}.`);
   }
   // Shopify's own sums, which hold every month: a report read wrong shows here first
   const b = breakdown;
   if (total.length && Math.abs(b.gross_sales + b.discounts + b.sales_reversals - b.net_sales) > SLACK) {
-    notes.push(`The report’s gross sales, discounts and sales reversals don’t add up to its net sales (${money(b.net_sales)}). Check the register report before filing.`);
+    notes.push(`The report’s gross sales, discounts and sales reversals don’t add up to its net sales (${money(b.net_sales)}).`);
   }
   if (total.length && Math.abs(b.net_sales + b.shipping_charges + b.return_fees + b.taxes - b.total_sales) > SLACK) {
-    notes.push(`The report’s net sales, shipping, return fees and taxes don’t add up to its total sales (${money(b.total_sales)}). Check the register report before filing.`);
+    notes.push(`The report’s net sales, shipping, return fees and taxes don’t add up to its total sales (${money(b.total_sales)}).`);
   }
   if (days.length && Math.abs(sumOf(daily, 'total_sales') - b.total_sales) > SLACK) {
-    notes.push(`The days in the attached report add up to ${money(sumOf(daily, 'total_sales'))}, not the month’s ${money(b.total_sales)}. Use the register report itself for the days.`);
+    notes.push(`The days in the attached report add up to ${money(sumOf(daily, 'total_sales'))}, not the month’s ${money(b.total_sales)}. Use the sales report itself for the days.`);
   }
 
   const ret = {
@@ -329,7 +329,7 @@ export function figuresFrom(month, { total = [], days = [], regions = [], taxes 
   };
   const gtc = gtcReturn(ret);
   if (gtc.excess < -SLACK) {
-    notes.push(`The Georgia Tax Center will work out ${money(gtc.line4)} of tax on these sales, ${money(-gtc.excess)} more than the registers collected. The store owes Georgia’s figure. Check the register report before filing.`);
+    notes.push(`The Georgia Tax Center will work out ${money(gtc.line4)} of tax on these sales, ${money(-gtc.excess)} more than the store collected. The store owes Georgia’s figure.`);
   }
   return {
     month,

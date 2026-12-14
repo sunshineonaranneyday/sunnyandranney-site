@@ -362,7 +362,7 @@ const itemMismatches = summary.item_mismatches ?? 0;
                         ))}
                       </ul>
                       <p class="sub">
-                        Once {newItems.length === 1 ? 'it’s a product' : 'they’re products'} here, add {newItems.length === 1 ? 'it' : 'them'} to <a class="po-link" href={`/admin/buying/${item.matched_po.id}/`}>{item.matched_po.display_number}</a> and mark this email verified.
+                        Once the nightly import brings {newItems.length === 1 ? 'it' : 'them'} in as {newItems.length === 1 ? 'a product' : 'products'}, add {newItems.length === 1 ? 'it' : 'them'} to <a class="po-link" href={`/admin/buying/${item.matched_po.id}/`}>{item.matched_po.display_number}</a> and mark this email verified.
                       </p>
                     </div>
                   )}

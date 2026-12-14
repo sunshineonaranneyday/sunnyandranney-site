@@ -33,7 +33,7 @@ test("it says when the stock counts were read, and when they've gone old", () =>
   const read = (now) => stockNote({ stock: { from: 'shopify', as_of: '2026-12-10T07:04:00Z' } }, new Date(now)).old;
   assert.equal(read('2026-12-11T04:00:00Z'), false);
   assert.equal(read('2026-12-11T14:00:00Z'), true);
-  assert.match(from({ as_of: '2026-12-08T07:04:00Z' }).text, /Tue, Dec 8, 2:04 AM.*hasn't finished/);
+  assert.match(from({ as_of: '2026-12-08T07:04:00Z' }).text, /Tue, Dec 8, 2:04 AM.*hasn't finished.*Run it in Medusa, under Settings\./);
   assert.match(from({ from: null, as_of: null }).text, /no stock counts yet/);
 });
 

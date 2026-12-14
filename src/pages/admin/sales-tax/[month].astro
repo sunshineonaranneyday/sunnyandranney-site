@@ -65,7 +65,7 @@ const fileUrl = (kind: string) => `/api/admin/sales-tax/file/?month=${month}&kin
     </div>
 
     {f.notes.map((n: string) => (
-      <div class="notice" role="note"><div><strong>Check the register report before filing.</strong> {n}</div></div>
+      <div class="notice" role="note"><div><strong>Check the store’s sales report before filing.</strong> {n}</div></div>
     ))}
 
     <ol class="steps">
@@ -177,7 +177,7 @@ const fileUrl = (kind: string) => `/api/admin/sales-tax/file/?month=${month}&kin
       </li>
 
       <li class="card step">
-        <div class="step-head"><span class="step-num" aria-hidden="true">4</span><div><h2>Calculate Total Use Tax</h2><p class="muted">Nothing from the registers. Leave it empty unless the store bought something for its own use without paying sales tax on it.</p></div></div>
+        <div class="step-head"><span class="step-num" aria-hidden="true">4</span><div><h2>Calculate Total Use Tax</h2><p class="muted">Nothing from the sales report. Leave it empty unless the store bought something for its own use without paying sales tax on it.</p></div></div>
       </li>
 
       <li class="card step">
@@ -212,7 +212,7 @@ const fileUrl = (kind: string) => `/api/admin/sales-tax/file/?month=${month}&kin
     </ol>
 
     <details class="card shopify">
-      <summary><h2>The register report for {short}</h2><span class="muted">Taxes collected and the total sales breakdown</span></summary>
+      <summary><h2>The store’s sales report for {short}</h2><span class="muted">Taxes collected and the total sales breakdown</span></summary>
       <div class="shopify-grid">
         <table>
           <thead><tr><th scope="col">Tax</th><th scope="col" class="num">Collected</th></tr></thead>
@@ -233,10 +233,10 @@ const fileUrl = (kind: string) => `/api/admin/sales-tax/file/?month=${month}&kin
         </table>
       </div>
       <p class="muted downloads">
-        The register report, every day of {short}:
+        The sales report, every day of {short}:
         {rec.files.pdf ? <a href={fileUrl('pdf')} download>PDF</a> : 'PDF not kept'} ·
         {rec.files.csv ? <a href={fileUrl('csv')} download>spreadsheet</a> : 'spreadsheet not kept'}.
-        Taxable sales are the tax collected divided by its rate, so they can be a few dollars off the report’s own figures.
+        Taxable sales are the tax the store collected divided by its rate, so they can be a few dollars off the report’s own figures.
       </p>
     </details>
   </div>

@@ -116,12 +116,12 @@ export const SHOWS = {
  */
 export function unpickable(p) {
   if (p.qty <= 0) return 'Sold out';
-  if (!p.photos.length) return 'No photo in Shopify';
+  if (!p.photos.length) return 'No photo yet';
   return '';
 }
 
 /** The longer why, for the card's tooltip. */
-export const NO_PHOTO_WHY = 'It has no photo in Shopify. Add one there and it can go in after the next site update.';
+export const NO_PHOTO_WHY = 'It has no photo yet. Once it has one, it can go in after the next site update.';
 
 /** True when the store's name is too long for a tile, so Staci gives it a short one. */
 export const needsShortName = (p) => p.name.length > NAME_MAX;
