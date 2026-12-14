@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { UNKNOWN_PRINTERS, downloadFile, inOrder, markAsk, labelsWords, lostWords, noOutcome, oldNews, printersUnanswered, outcomeWords, overtaken, printAction, printRows, printedLine, printedWords, printerOf, printerState, reach, rowShowsFile, seenWords, showState, stockWords } from './printers.ts';
+import { REGISTER_STEP, UNKNOWN_PRINTERS, atRegister, labelsHeading, markLabel, waitingAtRegister, downloadFile, inOrder, markAsk, labelsWords, lostWords, noOutcome, oldNews, printersUnanswered, outcomeWords, overtaken, printAction, printRows, printedLine, printedWords, printerOf, printerState, reach, rowShowsFile, seenWords, showState, stockWords } from './printers.ts';
 
 const printer = (over = {}) => ({
   name: 'warehouse',
@@ -53,6 +54,17 @@ test('a printer reads as set up, ready, connecting, off or what is wrong with it
   assert.equal(printerState(printer({ problems: ['Out of ribbon'], warnings: ['Labels running low'] }), ON).words, 'Out\u00a0of\u00a0ribbon');
   assert.deepEqual(printerState(printer({ online: false }), ON), { tone: 'connecting', words: 'Connecting' });
   assert.deepEqual(printerState(printer({ online: false, connected: false }), ON), { tone: 'off', words: 'Off' });
+});
+
+test('the store’s Brother reads as printed from the register, whatever the hub or printing from here says', () => {
+  const brother = printer({ name: 'store', via: 'register', model: 'Brother QL-1110NWB', prints: ['price'], set_up: false, online: false, connected: false });
+  const register = { tone: 'register', words: 'Printed from the register' };
+  for (const answer of [ON, { set_up: true, reachable: false }, { set_up: false, reachable: false }]) assert.deepEqual(printerState(brother, answer), register);
+  assert.equal(atRegister(brother), true);
+  assert.equal(atRegister(printer()), false);
+  assert.equal(atRegister(undefined), false);
+  // Never a file where a Print button would be: there's nothing here to send it.
+  assert.equal(rowShowsFile(false, printerState(brother, ON)), false);
 });
 
 test('a printer that can’t be checked says so, and isn’t called off or not set up', () => {
@@ -425,4 +437,45 @@ test('marking a run printed by hand names what a working printer hasn’t been s
   assert.equal(markAsk([{ kind: 'price', left: 16 }, { kind: 'tag', left: 1 }]), '16 price tags and 1 piece or box label haven’t gone to their printers. Mark them as printed anyway?');
   assert.equal(markAsk([{ kind: 'price', left: 0 }]), null);
   assert.equal(markAsk([]), null, 'both printers take their files by hand');
+});
+
+test('price tags waiting at the register are said, and stop being said once it prints them', () => {
+  const brother = printer({ name: 'store', via: 'register', prints: ['price'], set_up: false, online: false, connected: false });
+  const zebra = printer();
+  const price = (left) => ({ status: brother, left });
+  const tag = (left) => ({ status: zebra, left });
+  assert.equal(waitingAtRegister(price(13)), true);
+  assert.equal(waitingAtRegister(price(0)), false);
+  assert.equal(waitingAtRegister(tag(4)), false);
+  // Before Medusa says which is the register's, nothing is said to wait there.
+  assert.equal(waitingAtRegister({ status: undefined, left: 13 }), false);
+
+  // A transfer's price tags alone: they're what's left, at the register.
+  assert.equal(labelsHeading({ printed_at: null }, [price(13)]), 'Price tags waiting at the register');
+  assert.equal(labelsHeading({ printed_at: null }, [price(13), tag(4)]), 'Labels are ready');
+  assert.equal(labelsHeading({ printed_at: null }, [price(13), tag(0)]), 'Price tags waiting at the register');
+  // Marked printed by hand, the price tags still wait: the heading doesn't say all printed.
+  assert.equal(labelsHeading({ printed_at: '2026-12-14T15:00:00Z' }, [price(13), tag(4)]), 'Price tags waiting at the register');
+  assert.equal(labelsHeading({ printed_at: '2026-12-14T15:00:00Z' }, [price(0), tag(0)]), 'Labels printed');
+  assert.equal(labelsHeading(null, []), 'Labels');
+
+  assert.equal(markLabel([price(13), tag(4)]), 'Mark the piece and box labels as printed');
+  assert.equal(markLabel([price(0), tag(4)]), 'Mark all as printed');
+  assert.equal(markAsk([{ kind: 'tag', left: 4 }], 13), '4 piece and box labels haven’t gone to the warehouse printer. Mark them as printed anyway? The 13 price tags waiting at the register stay there until it prints them.');
+  assert.equal(markAsk([], 13), 'Mark the piece and box labels as printed? The 13 price tags waiting at the register stay there until it prints them.');
+  assert.equal(markAsk([], 0), null);
+  // Medusa naming a kind as the register's is the step to take, not a failure.
+  assert.deepEqual(outcomeWords({ kind: 'price', printer: 'store', copies: 13, sent: 0, left: 13, online: false, connected: false, problems: [], warnings: [], stopped: 'register', error: 'Price tags print from the register at 109 Oak Street', again: false }), { ok: true, words: REGISTER_STEP });
+});
+
+test('the labels page offers nothing to print or download for price tags the register prints', () => {
+  const page = readFileSync(new URL('../pages/admin/receiving/labels/[run].astro', import.meta.url), 'utf8');
+  const row = page.slice(page.indexOf("{register ? ("), page.indexOf(") : printers.set_up ? ("));
+  assert.match(row, /data-waiting hidden=\{!waitingAtRegister\(r\)\}/, 'the register row has its step, hidden once printed');
+  assert.doesNotMatch(row, /data-print|data-download/, 'and no Print or file');
+  assert.match(page, /fromHere\.length > 0 && \(!printers\.set_up \|\| !run\.printed_at\)/, 'the file and mark section is only for what prints from here');
+  assert.match(page, /\{fromHere\.map\(\(r\) => \(/, 'and so are the downloads');
+  // While the page is open, the step goes once the register prints, with printing from here on or not.
+  assert.match(page, /step\.hidden = !waitingAtRegister\(r\)/);
+  assert.match(page, /const follows = switchedOn \|\| Boolean\(document\.querySelector\('\[data-waiting\]'\)\)/);
 });
