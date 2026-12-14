@@ -152,7 +152,10 @@ export function navFor({ role, owner }) {
             icon: 'buying',
             cadence: 'deliveries',
             children: [{ href: '/admin/buying/costs/', label: 'Costs to match' }],
-            found: [{ href: '/admin/buying/to-buy/', label: 'What to buy' }],
+            found: [
+              { href: '/admin/buying/to-buy/', label: 'What to buy' },
+              { href: '/admin/buying/order-emails/', label: 'Order emails' },
+            ],
           },
           {
             href: '/admin/receiving/',

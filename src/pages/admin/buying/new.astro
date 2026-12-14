@@ -5,11 +5,13 @@ import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { day, money, stockNote, type AwaitingCost, type StockRead, type Vendor } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import type { InboundOrderEmail } from '@/lib/order-emails';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
 const env = Astro.locals.runtime.env;
 const vendorId = Astro.url.searchParams.get('vendor') ?? '';
+const fromEmailId = Astro.url.searchParams.get('from_email') ?? '';
 if (!vendorId) return Astro.redirect('/admin/buying/');
 
 interface SuggestionLine {
@@ -42,20 +44,25 @@ let suggestion: Suggestion | null = null;
 let specials: AwaitingCost[] = [];
 let vendor: Vendor | null = null;
 let locations: { id: string; name: string; warehouse: boolean }[] = [];
+let sourceEmail: InboundOrderEmail | null = null;
 let problem = medusaConfigured(env) ? '' : 'The admin isn’t connected to Medusa yet.';
 if (!problem) {
   try {
-    const [s, v, l, w] = await Promise.all([
+    const [s, v, l, w, em] = await Promise.all([
       medusaJson<Suggestion>(env, 'purchasing/suggestions', { search: `?vendor_id=${encodeURIComponent(vendorId)}` }),
       medusaJson<{ vendors: Vendor[] }>(env, 'purchasing/vendors'),
       medusaJson<{ locations: typeof locations }>(env, 'purchasing/locations'),
       medusaJson<{ lines: AwaitingCost[] }>(env, 'purchasing/costs-to-match', { search: `?special=1&vendor_id=${encodeURIComponent(vendorId)}` }),
+      fromEmailId
+        ? medusaJson<{ email: InboundOrderEmail }>(env, `purchasing/order-emails/${encodeURIComponent(fromEmailId)}`).catch(() => null)
+        : Promise.resolve(null),
     ]);
     suggestion = s;
     // Special orders still to buy: this vendor's, and any not yet tied to a vendor.
     specials = w.lines.filter((line) => line.needs_po > 0);
     vendor = v.vendors.find((x) => x.id === vendorId) ?? null;
     locations = l.locations;
+    sourceEmail = em?.email ?? null;
   } catch (err) {
     if (!(err instanceof MedusaProblem)) throw err;
     problem = err.message;
@@ -63,25 +70,48 @@ if (!problem) {
 }
 const note = suggestion && stockNote(suggestion);
 const lead = suggestion?.vendor.lead_days ?? 14;
-const expected = new Date(Date.now() + lead * 86_400_000).toISOString().slice(0, 10);
+const expected = sourceEmail?.expected_on ?? new Date(Date.now() + lead * 86_400_000).toISOString().slice(0, 10);
+const defaultNotes = sourceEmail?.confirmation_number ? `Confirmation #${sourceEmail.confirmation_number}` : '';
 const perWeek = (rate: number) => Math.round(rate * 7 * 10) / 10;
+const uncatalogedFromEmail = (sourceEmail?.items ?? []).filter((item) => !item.in_catalog || !item.variant_id);
+const suggestionByVariant = new Map((suggestion?.lines ?? []).map((l) => [l.variant_id, l]));
+const initialLines = sourceEmail
+  ? (sourceEmail.items ?? [])
+      .filter((item): item is typeof item & { variant_id: string } => Boolean(item.variant_id))
+      .map((item) => {
+        const sug = suggestionByVariant.get(item.variant_id);
+        return {
+          variant_id: item.variant_id,
+          title: sug?.title ?? item.title ?? item.sku ?? 'Unnamed item',
+          sku: item.sku ?? sug?.sku ?? null,
+          thumbnail: sug?.thumbnail ?? null,
+          on_hand: sug?.on_hand ?? null,
+          on_order: sug?.on_order ?? null,
+          per_week: sug ? perWeek(Math.max(sug.recent_rate, sug.last_year_rate ?? 0)) : null,
+          last_year: sug ? sug.driven_by === 'last_year' : false,
+          qty: item.quantity ?? 1,
+          suggested: sug?.suggested,
+          cost: item.unit_cost_cents ?? sug?.unit_cost_cents ?? null,
+        };
+      })
+  : (suggestion?.lines ?? []).map((l) => ({
+      variant_id: l.variant_id,
+      title: l.title ?? 'Unnamed item',
+      sku: l.sku,
+      thumbnail: l.thumbnail,
+      on_hand: l.on_hand,
+      on_order: l.on_order,
+      per_week: perWeek(Math.max(l.recent_rate, l.last_year_rate ?? 0)),
+      last_year: l.driven_by === 'last_year',
+      qty: l.suggested,
+      suggested: l.suggested,
+      cost: l.unit_cost_cents,
+    }));
 const data = suggestion
   ? {
       vendor_id: vendorId,
       minimum: suggestion.vendor.minimum_order_cents,
-      lines: suggestion.lines.map((l) => ({
-        variant_id: l.variant_id,
-        title: l.title ?? 'Unnamed item',
-        sku: l.sku,
-        thumbnail: l.thumbnail,
-        on_hand: l.on_hand,
-        on_order: l.on_order,
-        per_week: perWeek(Math.max(l.recent_rate, l.last_year_rate ?? 0)),
-        last_year: l.driven_by === 'last_year',
-        qty: l.suggested,
-        suggested: l.suggested,
-        cost: l.unit_cost_cents,
-      })),
+      lines: initialLines,
       specials: specials.map((x) => ({
         for_sale_line: x.for_sale_line,
         variant_id: x.variant_id,
@@ -92,6 +122,8 @@ const data = suggestion
       })),
       // From Costs to match: add this one straight away.
       start_with: Astro.url.searchParams.get('special'),
+      from_email_id: sourceEmail?.id ?? null,
+      confirmation_number: sourceEmail?.confirmation_number ?? null,
     }
   : null;
 ---
@@ -118,7 +150,22 @@ const data = suggestion
   {
     suggestion && data && (
       <>
-        {note && (
+        {sourceEmail && (
+          <div class="notice notice-info">
+            <span>
+              Started from order email “{sourceEmail.subject}”
+              {sourceEmail.confirmation_number ? ` (confirmation #${sourceEmail.confirmation_number})` : ''}.
+              Saving this draft links and verifies the email automatically.
+              {uncatalogedFromEmail.length > 0 && (
+                <>
+                  {' '}
+                  {uncatalogedFromEmail.length === 1 ? '1 item' : `${uncatalogedFromEmail.length} items`} from the email {uncatalogedFromEmail.length === 1 ? 'is' : 'are'} not in the catalog yet ({uncatalogedFromEmail.map((i) => i.sku || i.title).filter(Boolean).join(', ')}).
+                </>
+              )}
+            </span>
+          </div>
+        )}
+        {note && !sourceEmail && (
           <div class:list={['notice', { 'notice-info': !note.old }]}>
             <span>{note.text}{suggestion.stock.from ? '' : ' Add what you want below.'}</span>
           </div>
@@ -233,7 +280,7 @@ const data = suggestion
           </div>
           <div class="field notes">
             <label for="notes">Note to keep with the order</label>
-            <input id="notes" type="text" placeholder="Ship with the rest of the fall order" />
+            <input id="notes" type="text" value={defaultNotes} placeholder="Ship with the rest of the fall order" />
           </div>
           <div class="sum">
             <p class="muted" id="sum-label">Order total</p>
@@ -277,6 +324,8 @@ const data = suggestion
       lines: Line[];
       specials: Special[];
       start_with: string | null;
+      from_email_id: string | null;
+      confirmation_number: string | null;
     };
     const lines: Line[] = data.lines;
     const body = document.getElementById('lines')!;
@@ -465,6 +514,21 @@ const data = suggestion
         });
         const json = (await res.json()) as { error?: string; purchase_order?: { id: string } };
         if (!res.ok || !json.purchase_order) throw new Error(json.error ?? 'The order didn’t save.');
+        if (data.from_email_id) {
+          const linkRes = await fetch(`/api/admin/medusa/purchasing/order-emails/${encodeURIComponent(data.from_email_id)}/apply/`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              purchase_order_id: json.purchase_order.id,
+              expected_on: (document.getElementById('expected') as HTMLInputElement).value || null,
+              confirmation_number: data.confirmation_number,
+            }),
+          });
+          if (!linkRes.ok) {
+            const linkErr = (await linkRes.json().catch(() => null)) as { error?: string; message?: string } | null;
+            console.error('Could not auto-link order email to new PO:', linkErr?.error || linkErr?.message || linkRes.status);
+          }
+        }
         window.location.href = `/admin/buying/${json.purchase_order.id}/`;
       } catch (err) {
         error.textContent = err instanceof Error ? err.message : 'The order didn’t save.';
