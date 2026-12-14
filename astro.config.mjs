@@ -74,7 +74,7 @@ export default defineConfig({
     filter: (page) => {
       const url = new URL(page);
       const path = url.pathname.replace(/\/$/, '');
-      if (path.startsWith('/admin')) return false;
+      if (path.startsWith('/admin') || path.startsWith('/receipts')) return false;
       return !redirectPaths.some((r) => path.startsWith(r));
     },
     serialize(item) {
