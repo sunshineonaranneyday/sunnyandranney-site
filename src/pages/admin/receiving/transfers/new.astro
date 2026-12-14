@@ -1,0 +1,346 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { money } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import type { WarehouseStockItem } from '@/lib/transfers';
+import '@/lib/transfers.css';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+interface Building {
+  id: string;
+  name: string;
+  warehouse: boolean;
+}
+const requestedFrom = Astro.url.searchParams.get('from') ?? '';
+let from: Building | null = null;
+let to: Building | null = null;
+let locations: Building[] = [];
+let items: WarehouseStockItem[] = [];
+let problem = medusaConfigured(env) ? '' : 'The admin isn’t connected to Medusa yet.';
+if (!problem) {
+  try {
+    const [stock, locs] = await Promise.all([
+      medusaJson<{ from: Building | null; to: Building | null; items: WarehouseStockItem[] }>(
+        env,
+        'warehouse/stock',
+        requestedFrom ? { search: `?location_id=${encodeURIComponent(requestedFrom)}` } : {},
+      ),
+      medusaJson<{ locations: Building[] }>(env, 'purchasing/locations'),
+    ]);
+    from = stock.from;
+    to = stock.to;
+    items = stock.items;
+    locations = locs.locations;
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+
+const data = from && to ? { from_location_id: from.id, to_location_id: to.id, items } : null;
+---
+
+<AdminBase title="Request transfer">
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/receiving/transfers/"><Fragment set:html={svg('left', 16)} />Transfers</a>
+      <h1>Request transfer</h1>
+      <p class="muted">
+        Choose items from {from?.name ?? 'the warehouse'} to bring to {to?.name ?? 'the store'}. Warehouse staff get this list in the Warehouse app with each item's bin location.
+      </p>
+    </div>
+    {
+      !problem && locations.length > 1 && from && (
+        <div class="page-actions">
+          {locations
+            .filter((l) => l.id !== from!.id)
+            .map((other) => (
+              <a class="btn btn-ghost" href={`/admin/receiving/transfers/new/?from=${encodeURIComponent(other.id)}`}>
+                Send from {other.name} instead
+              </a>
+            ))}
+        </div>
+      )
+    }
+  </div>
+
+  {problem && <div class="notice"><span>{problem}</span></div>}
+
+  {
+    !problem && !data && (
+      <div class="notice">
+        <span>
+          {requestedFrom ? (
+            <>
+              That location isn't available to transfer from. <a href="/admin/receiving/transfers/new/">Start from the warehouse instead</a>.
+            </>
+          ) : (
+            <>
+              Transfers need both a warehouse and a store location in Medusa before stock can move between them.
+            </>
+          )}
+        </span>
+      </div>
+    )
+  }
+
+  {
+    !problem && data && (
+      <>
+        <div class="toolbar">
+          <input id="filter" type="search" placeholder="Search by name, SKU, vendor, or bin (e.g. A-03)" autocomplete="off" aria-label="Search stock" />
+          <label class="check">
+            <input type="checkbox" id="not-at-store" /> Not at {to?.name ?? 'the store'} (0 on floor)
+          </label>
+          <label class="check">
+            <input type="checkbox" id="only-selected" /> Only selected
+          </label>
+        </div>
+
+        {items.length === 0 ? (
+          <div class="card empty">
+            <div class="empty-icon"><Fragment set:html={svg('history', 24)} /></div>
+            <h2>Nothing available in {from?.name}</h2>
+            <p>Receive a delivery at {from?.name} first, then items show up here with their bin locations.</p>
+          </div>
+        ) : (
+          <div class="card">
+            <div class="table-scroll">
+              <table class="pick-table">
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th>{from?.name} bins</th>
+                    <th class="num">In {from?.warehouse ? 'warehouse' : from?.name}</th>
+                    <th class="num">At {to?.warehouse ? 'warehouse' : 'store'}</th>
+                    <th class="num">Price</th>
+                    <th class="num">Bring</th>
+                  </tr>
+                </thead>
+                <tbody id="rows">
+                  {items.map((item) => (
+                    <tr
+                      data-variant={item.variant_id}
+                      data-free={item.free_to_request}
+                      data-store={item.store_available}
+                      data-search={[item.title, item.sku, item.vendor_sku, item.vendor_name, item.vendor_code, ...item.bins.map((b) => b.code)].filter(Boolean).join(' ').toLowerCase()}
+                    >
+                      <td>
+                        <div class="item">
+                          {item.thumbnail ? <img src={item.thumbnail} alt="" width="48" height="48" loading="lazy" /> : <span class="no-photo" />}
+                          <div>
+                            <div class="item-title">{item.title}</div>
+                            <div class="item-sub">
+                              {[item.vendor_name, item.vendor_sku ?? item.sku, item.unit_tracked ? 'Furniture (scan box)' : null].filter(Boolean).join(' · ')}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        {item.bins.length ? (
+                          <div class="bins">
+                            {item.bins.map((b) => (
+                              <span class="bin-pill">{b.code}{b.pieces > 1 ? ` ×${b.pieces}` : ''}</span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span class="muted">-</span>
+                        )}
+                      </td>
+                      <td class="num">
+                        <b>{item.available}</b>
+                        {item.on_transfer > 0 && <div class="sub warn">{item.on_transfer} already requested</div>}
+                      </td>
+                      <td class:list={['num', { zero: item.store_available === 0 }]}>
+                        {item.store_available === 0 ? 'None' : item.store_available}
+                      </td>
+                      <td class="num">{money(item.price_cents)}</td>
+                      <td class="num">
+                        <div class="qty">
+                          <button type="button" class="btn btn-small btn-ghost" data-step="-1" aria-label={`One fewer ${item.title}`} disabled>−</button>
+                          <input
+                            type="number"
+                            min="0"
+                            max={item.free_to_request}
+                            value="0"
+                            inputmode="numeric"
+                            data-qty
+                            aria-label={`How many ${item.title} to transfer`}
+                            disabled={item.free_to_request === 0}
+                          />
+                          <button type="button" class="btn btn-small btn-ghost" data-step="1" aria-label={`One more ${item.title}`} disabled={item.free_to_request === 0}>+</button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p class="muted none" id="none" hidden>No items match that filter.</p>
+          </div>
+        )}
+
+        <div class="checkout card">
+          <div class="field notes">
+            <label for="notes">Note for warehouse</label>
+            <input id="notes" type="text" placeholder="Bring on Tuesday morning truck, stage near front window" autocomplete="off" />
+          </div>
+          <div class="sum">
+            <p class="muted">Transfer list</p>
+            <p class="sum-value" id="sum-value">0 units</p>
+            <p class="muted" id="sum-note">Pick items above to send to the Warehouse app</p>
+          </div>
+          <div class="go">
+            <p class="form-error" id="error" role="alert"></p>
+            <button type="button" class="btn btn-primary" id="submit" disabled>Send to warehouse</button>
+          </div>
+        </div>
+        <script type="application/json" id="transfer-data" set:html={JSON.stringify(data)} />
+      </>
+    )
+  }
+</AdminBase>
+
+<script>
+  import { buildTransferLines, type WarehouseStockItem } from '@/lib/transfers';
+
+  const dataEl = document.getElementById('transfer-data');
+  if (dataEl) {
+    const data = JSON.parse(dataEl.textContent || '{}') as {
+      from_location_id: string;
+      to_location_id: string;
+      items: WarehouseStockItem[];
+    };
+    const chosen: Record<string, number> = {};
+    const rows = [...document.querySelectorAll<HTMLTableRowElement>('#rows > tr')];
+    const filter = document.getElementById('filter') as HTMLInputElement;
+    const notAtStore = document.getElementById('not-at-store') as HTMLInputElement;
+    const onlySelected = document.getElementById('only-selected') as HTMLInputElement;
+    const none = document.getElementById('none')!;
+    const sumValue = document.getElementById('sum-value')!;
+    const sumNote = document.getElementById('sum-note')!;
+    const submit = document.getElementById('submit') as HTMLButtonElement;
+    const error = document.getElementById('error')!;
+
+    function applyFilter() {
+      const q = filter.value.trim().toLowerCase();
+      let shown = 0;
+      for (const row of rows) {
+        const id = row.dataset.variant!;
+        const ok =
+          (!q || row.dataset.search!.includes(q)) &&
+          (!notAtStore.checked || Number(row.dataset.store) === 0) &&
+          (!onlySelected.checked || (chosen[id] ?? 0) > 0);
+        row.hidden = !ok;
+        if (ok) shown++;
+      }
+      none.hidden = shown > 0;
+    }
+
+    function updateTotals() {
+      const lines = buildTransferLines(data.items, chosen);
+      const units = lines.reduce((sum, l) => sum + l.quantity, 0);
+      sumValue.textContent = `${units} unit${units === 1 ? '' : 's'}`;
+      sumNote.textContent = lines.length
+        ? `${lines.length} item${lines.length === 1 ? '' : 's'} ready for the Warehouse app`
+        : 'Pick items above to send to the Warehouse app';
+      submit.disabled = lines.length === 0;
+    }
+
+    function setRowQty(row: HTMLTableRowElement, next: number) {
+      const max = Number(row.dataset.free ?? 0);
+      const clamped = Math.min(Math.max(0, Math.floor(next || 0)), max);
+      const id = row.dataset.variant!;
+      chosen[id] = clamped;
+      (row.querySelector('[data-qty]') as HTMLInputElement).value = String(clamped);
+      const minus = row.querySelector<HTMLButtonElement>('[data-step="-1"]');
+      const plus = row.querySelector<HTMLButtonElement>('[data-step="1"]');
+      if (minus) minus.disabled = clamped <= 0;
+      if (plus) plus.disabled = clamped >= max;
+      row.classList.toggle('picked', clamped > 0);
+      updateTotals();
+      if (onlySelected.checked) applyFilter();
+    }
+
+    document.getElementById('rows')?.addEventListener('click', (event) => {
+      const btn = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-step]');
+      if (!btn || btn.disabled) return;
+      const row = btn.closest('tr')!;
+      const current = chosen[row.dataset.variant!] ?? 0;
+      setRowQty(row, current + Number(btn.dataset.step));
+    });
+
+    document.getElementById('rows')?.addEventListener('input', (event) => {
+      const input = event.target as HTMLInputElement;
+      if (!input.matches('[data-qty]')) return;
+      setRowQty(input.closest('tr')!, Number(input.value));
+    });
+
+    filter.addEventListener('input', applyFilter);
+    notAtStore.addEventListener('change', applyFilter);
+    onlySelected.addEventListener('change', applyFilter);
+
+    const clientId = crypto.randomUUID();
+    submit.addEventListener('click', async () => {
+      const lines = buildTransferLines(data.items, chosen);
+      if (!lines.length) return;
+      error.textContent = '';
+      submit.disabled = true;
+      submit.textContent = 'Sending…';
+      try {
+        const res = await fetch('/api/admin/medusa/warehouse/transfers/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            client_id: clientId,
+            from_location_id: data.from_location_id,
+            to_location_id: data.to_location_id,
+            reason: 'restock',
+            notes: (document.getElementById('notes') as HTMLInputElement).value.trim() || null,
+            lines,
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as { error?: string; transfer?: { id: string } };
+        if (!res.ok || !json.transfer) throw new Error(json.error ?? 'Could not create transfer.');
+        window.location.href = `/admin/receiving/transfers/${encodeURIComponent(json.transfer.id)}/`;
+      } catch (err) {
+        error.textContent = err instanceof Error ? err.message : 'Could not create transfer.';
+        submit.disabled = false;
+        submit.textContent = 'Send to warehouse';
+      }
+    });
+  }
+</script>
+
+<style>
+  .page-header > div:first-child { flex: 1 1 320px; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem; margin-bottom: 1rem; }
+  .toolbar input[type='search'] { flex: 1 1 300px; max-width: 440px; }
+  .no-photo { width: 48px; height: 48px; }
+  .sub { font-size: 0.75rem; color: var(--ink-3); }
+  .warn { color: var(--clay); font-weight: 600; }
+  .zero { color: var(--clay); font-weight: 600; }
+  .pick-table tr.picked { background: color-mix(in srgb, var(--gold-soft) 50%, transparent); }
+  .qty { display: inline-flex; align-items: center; gap: 0.125rem; }
+  .qty input { width: 3.75rem; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; min-height: 36px; padding: 0.25rem; }
+  .none { padding: 1rem 0 0; }
+  .checkout {
+    position: sticky; bottom: 0.75rem; z-index: 4; display: grid; grid-template-columns: minmax(0, 1.5fr) auto auto;
+    gap: 0.75rem 1.25rem; align-items: end; box-shadow: var(--shadow);
+  }
+  .checkout .field { margin: 0; }
+  .sum { text-align: right; }
+  .sum-value { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .go { display: grid; gap: 0.5rem; justify-items: end; }
+  .go .form-error { margin: 0; }
+  @media (max-width: 820px) {
+    .checkout { grid-template-columns: 1fr; }
+    .sum { text-align: left; }
+    .go { justify-items: start; }
+  }
+</style>

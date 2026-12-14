@@ -6,6 +6,7 @@ import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { staffDirectory } from '@/lib/admin/staff-names.mjs';
 import { day, money, type PurchaseOrder } from '@/lib/buying';
+import type { TransferDetail } from '@/lib/transfers';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
 import { PRINTER_TITLE, UNKNOWN_PRINTERS, labelsWords, printRows, printedLine, printedWords, printerState, printersUnanswered, stockWords, type KindProgress, type PrintersAnswer, type RunPrint } from '@/lib/printers';
 
@@ -41,8 +42,10 @@ interface Run {
 const env = Astro.locals.runtime.env;
 const runId = Astro.params.run ?? '';
 const poId = Astro.url.searchParams.get('po') ?? '';
+const transferId = Astro.url.searchParams.get('transfer') ?? '';
 let run: Run | null = null;
 let po: PurchaseOrder | null = null;
+let transfer: TransferDetail | null = null;
 let printers: PrintersAnswer = { set_up: false, reachable: false, printers: [] };
 let problem = medusaConfigured(env) ? '' : 'The admin isn’t connected to Medusa yet.';
 let retry = false;
@@ -66,6 +69,14 @@ if (!problem) {
       retry = true;
     }
   }
+  if (run && transferId) {
+    try {
+      transfer = (await medusaJson<{ transfer: TransferDetail }>(env, `warehouse/transfers/${encodeURIComponent(transferId)}`)).transfer;
+    } catch (err) {
+      if (!(err instanceof MedusaProblem) || err.status !== 404) throw err;
+      transfer = null;
+    }
+  }
   // The labels don't wait on a slow printer check: after 2 more seconds the page shows, and asks again itself.
   const said = await Promise.race([asked, new Promise<null>((late) => setTimeout(late, 2_000, null))]);
   if (!said) printers = UNKNOWN_PRINTERS;
@@ -73,7 +84,7 @@ if (!problem) {
   else if (said.err instanceof MedusaProblem) printers = printersUnanswered(said.err.status);
   else throw said.err;
 }
-const fileName = (kind: 'price' | 'tag') => `${po ? po.display_number : `labels-${runId.slice(-6)}`}-${kind === 'price' ? 'price-tags' : 'piece-and-box-labels'}.zpl`;
+const fileName = (kind: 'price' | 'tag') => `${po ? po.display_number : transfer ? transfer.display_number : `labels-${runId.slice(-6)}`}-${kind === 'price' ? 'price-tags' : 'piece-and-box-labels'}.zpl`;
 // One row per kind the run has: price tags print at the store, piece and box labels at the warehouse.
 const rows = run ? printRows(run, printers) : [];
 // Whether a printer that isn't set up yet has its file where its Print button would be.
@@ -91,12 +102,12 @@ const NOTE = {
 <AdminBase title="Labels">
   <div class="page-header">
     <div>
-      <a class="back" href={po ? `/admin/buying/${po.id}/` : '/admin/receiving/'}><Fragment set:html={svg('left', 16)} />{po ? po.display_number : 'Receiving'}</a>
+      <a class="back" href={po ? `/admin/buying/${po.id}/` : transfer ? `/admin/receiving/transfers/${transfer.id}/` : '/admin/receiving/'}><Fragment set:html={svg('left', 16)} />{po ? po.display_number : transfer ? transfer.display_number : 'Receiving'}</a>
       <h1 data-heading>{!run ? 'Labels' : run.printed_at ? 'Labels printed' : rows.length ? 'Labels are ready' : 'Labels'}</h1>
       {
         run && (
           <p class="muted">
-            {po ? `From ${po.vendor.name}'s delivery, ${day(run.created_at)}.` : `Made ${day(run.created_at)}.`}
+            {po ? `From ${po.vendor.name}'s delivery, ${day(run.created_at)}.` : transfer ? `Store merch tags from ${transfer.display_number}, ${day(run.created_at)}.` : `Made ${day(run.created_at)}.`}
             <span data-printed-line>{printedLine(run, names)}</span>
           </p>
         )
