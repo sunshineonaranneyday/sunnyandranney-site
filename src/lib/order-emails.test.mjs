@@ -4,6 +4,7 @@ import {
   emailBadgeInfo,
   emailCanMakePo,
   emailMadePo,
+  emailNewItems,
   emailHasDateChange,
   emailMissingCatalogCount,
   emailNeedsPo,
@@ -342,6 +343,7 @@ test('orderEmailStats, emailHasDateChange, and emailBadgeInfo reflect missing PO
     date_updates: 1,
     missing_items: 1,
     item_mismatches: 1,
+    new_items_to_add: 0,
     matched: 1,
     ignored: 0,
     other_mail: 1,
@@ -350,38 +352,35 @@ test('orderEmailStats, emailHasDateChange, and emailBadgeInfo reflect missing PO
   assert.equal(orderEmailAttentionCount({ ...stats, needs_review: 0 }), 0);
 });
 
-test('Make the PO is offered for an order confirmation with something the store carries', () => {
-  const confirmation = {
-    kind: 'order_confirmation',
-    status: 'needs_review',
-    vendor_id: 'vnd_1',
-    applied_at: null,
-    items: [{ sku: 'KIM-3PC', title: 'Kimpton Sofa', quantity: 2, unit_cost_cents: 95000, variant_id: 'var_1', in_catalog: true }],
-  };
-  assert.equal(emailCanMakePo(confirmation), true);
-  assert.equal(emailCanMakePo({ ...confirmation, kind: 'shipping_notice' }), false);
-  assert.equal(emailCanMakePo({ ...confirmation, vendor_id: null }), false);
-  assert.equal(emailCanMakePo({ ...confirmation, applied_at: '2026-12-14T16:00:00Z' }), false);
-  assert.equal(emailCanMakePo({ ...confirmation, status: 'matched' }), false);
-  assert.equal(emailCanMakePo({ ...confirmation, items: [{ ...confirmation.items[0], quantity: null }] }), false);
-  assert.equal(emailCanMakePo({ ...confirmation, items: [{ ...confirmation.items[0], in_catalog: false, variant_id: null }] }), false);
+const plan = (over = {}) => ({ made_po: false, waits_because: null, can_make: false, blocked: null, asks_new_po: false, asks_ships_to: false, ...over });
+
+test('Make the PO is offered when Medusa says a person can make it', () => {
+  assert.equal(emailCanMakePo({ po_plan: plan({ can_make: true }) }), true);
+  assert.equal(emailCanMakePo({ po_plan: plan() }), false);
+  // An older Medusa that sends no plan offers nothing.
+  assert.equal(emailCanMakePo({}), false);
 });
 
-test('an email that made its PO by itself says so, and what is left to add', () => {
+test('an email that made its PO says so, and lists what is left to add', () => {
   const po = { id: 'po_1', display_number: 'PO-0031', status: 'ordered', expected_on: '2027-01-09', vendor_confirmation: 'SO-55120', vendor_name: 'Elements' };
   const email = {
     id: 'inmail_1', message_id: 'm', from_email: 'orders@elements.example', from_name: null, subject: 'Order Confirmation SO-55120',
     received_at: '2026-12-14T16:00:00Z', kind: 'order_confirmation', status: 'needs_review', vendor_id: 'vnd_1', vendor_name: 'Elements',
     purchase_order_id: 'po_1', parsed_po_numbers: [], confirmation_number: 'SO-55120', expected_on: '2027-01-09', expected_raw: 'Jan 9, 2027',
-    carrier: null, tracking_number: null, applied_at: '2026-12-14T16:00:01Z', applied_by: 'order-email', reviewed_at: null, reviewed_by: null, notes: null,
+    carrier: null, tracking_number: null, applied_at: '2026-12-14T16:00:01Z', applied_by: 'buyer@sunnyandranney.com', reviewed_at: null, reviewed_by: null, notes: null,
     items: [
       { sku: 'KIM-3PC', title: 'Kimpton Sofa', quantity: 2, unit_cost_cents: 95000, variant_id: 'var_1', in_catalog: true, po_match: 'matched', po_quantity: 2 },
       { sku: 'NEW-7731', title: 'Rattan Floor Basket', quantity: 4, unit_cost_cents: 2200, variant_id: null, in_catalog: false, po_match: 'unmatched_sku', po_quantity: null },
     ],
-    po_mismatch_count: 1, matched_po: po, candidate_pos: [],
+    po_mismatch_count: 1, matched_po: po, candidate_pos: [], po_plan: plan({ made_po: true }),
   };
+  // Made by a person pressing Make the PO, it reads the same as one made by itself.
   assert.equal(emailMadePo(email), true);
-  assert.equal(emailMadePo({ ...email, applied_by: 'buyer@sunnyandranney.com' }), false);
+  assert.deepEqual(emailNewItems(email).map((i) => i.sku), ['NEW-7731']);
   assert.deepEqual(emailBadgeInfo(email), { label: 'New items to add', cls: 'badge-pending' });
+  assert.deepEqual(emailBadgeInfo({ ...email, po_plan: plan() }), { label: 'Items differ', cls: 'badge-alert' });
   assert.deepEqual(emailBadgeInfo({ ...email, status: 'matched' }), { label: 'Verified', cls: 'badge-approved' });
+  const stats = orderEmailStats([email]);
+  assert.equal(stats.new_items_to_add, 1);
+  assert.equal(stats.item_mismatches, 0);
 });

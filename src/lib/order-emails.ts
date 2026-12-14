@@ -65,6 +65,15 @@ export interface InboundOrderEmail {
       expected_on: string | null;
     }[];
   } | null;
+  /** Medusa's word on making a PO from it. */
+  po_plan?: {
+    made_po: boolean;
+    waits_because: string | null;
+    can_make: boolean;
+    blocked: string | null;
+    asks_new_po: boolean;
+    asks_ships_to: boolean;
+  };
   candidate_pos: {
     id: string;
     display_number: string;
@@ -81,6 +90,7 @@ export interface OrderEmailSummary {
   date_updates: number;
   missing_items: number;
   item_mismatches?: number;
+  new_items_to_add?: number;
   matched: number;
   ignored: number;
   other_mail?: number;
@@ -94,29 +104,19 @@ export const KIND_LABEL: Record<OrderEmailKind, string> = {
   unknown: 'Vendor email',
 };
 
-/** Who Medusa records as making a PO from an order email by itself. */
-export const ORDER_EMAIL_STAFF = 'order-email';
-
-/** The email made its PO by itself, when it came. */
-export function emailMadePo(email: Pick<InboundOrderEmail, 'applied_by' | 'matched_po'>): boolean {
-  return Boolean(email.matched_po) && email.applied_by === ORDER_EMAIL_STAFF;
+/** The email made its PO, by itself or from Make the PO. */
+export function emailMadePo(email: Pick<InboundOrderEmail, 'po_plan'>): boolean {
+  return Boolean(email.po_plan?.made_po);
 }
 
-/**
- * Whether Make the PO is offered: an order confirmation from a known vendor, not yet on
- * a PO a person confirmed, with at least one item the store carries and its quantity.
- * Medusa says what else stops it when it's pressed.
- */
-export function emailCanMakePo(
-  email: Pick<InboundOrderEmail, 'kind' | 'status' | 'vendor_id' | 'applied_at' | 'items'>
-): boolean {
-  return (
-    email.kind === 'order_confirmation' &&
-    email.status === 'needs_review' &&
-    Boolean(email.vendor_id) &&
-    !email.applied_at &&
-    (email.items ?? []).some((item) => item.in_catalog && (item.quantity ?? 0) > 0)
-  );
+/** Make the PO is offered: Medusa says a person can make it, once they say what it asks. */
+export function emailCanMakePo(email: Pick<InboundOrderEmail, 'po_plan'>): boolean {
+  return Boolean(email.po_plan?.can_make);
+}
+
+/** Items on the email that aren't in the catalog, so can't be on its PO yet. */
+export function emailNewItems(email: Pick<InboundOrderEmail, 'items'>): ParsedOrderEmailItem[] {
+  return (email.items ?? []).filter((item) => !item.in_catalog);
 }
 
 export function emailNeedsPo(email: Pick<InboundOrderEmail, 'status' | 'purchase_order_id' | 'matched_po'>): boolean {
@@ -165,7 +165,8 @@ export function orderEmailStats(emails: InboundOrderEmail[]): OrderEmailSummary 
   const missingPo = needsReview.filter((e) => emailNeedsPo(e));
   const dateUpdates = needsReview.filter((e) => emailHasDateChange(e));
   const missingItems = needsReview.filter((e) => emailMissingCatalogCount(e) > 0);
-  const itemMismatches = needsReview.filter((e) => emailPoMismatchCount(e) > 0);
+  const newItemsToAdd = needsReview.filter((e) => emailMadePo(e) && emailMissingCatalogCount(e) > 0);
+  const itemMismatches = needsReview.filter((e) => !newItemsToAdd.includes(e) && emailPoMismatchCount(e) > 0);
   return {
     total: emails.length,
     needs_review: needsReview.length,
@@ -173,6 +174,7 @@ export function orderEmailStats(emails: InboundOrderEmail[]): OrderEmailSummary 
     date_updates: dateUpdates.length,
     missing_items: missingItems.length,
     item_mismatches: itemMismatches.length,
+    new_items_to_add: newItemsToAdd.length,
     matched: emails.filter((e) => e.status === 'matched').length,
     ignored: emails.filter((e) => e.status === 'ignored' && Boolean(e.reviewed_by)).length,
     other_mail: emails.filter((e) => e.status === 'ignored' && !e.reviewed_by).length,
