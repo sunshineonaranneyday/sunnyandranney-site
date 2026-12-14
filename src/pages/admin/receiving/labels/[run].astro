@@ -8,7 +8,7 @@ import { staffDirectory } from '@/lib/admin/staff-names.mjs';
 import { day, money, type PurchaseOrder } from '@/lib/buying';
 import type { TransferDetail } from '@/lib/transfers';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
-import { PRINTER_TITLE, UNKNOWN_PRINTERS, labelsWords, printRows, printedLine, printedWords, printerState, printersUnanswered, stockWords, type KindProgress, type PrintersAnswer, type RunPrint } from '@/lib/printers';
+import { PRINTER_TITLE, UNKNOWN_PRINTERS, atRegister, labelsWords, printRows, printedLine, printedWords, printerState, printersUnanswered, stockWords, type KindProgress, type PrintersAnswer, type RunPrint } from '@/lib/printers';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -87,6 +87,8 @@ if (!problem) {
 const fileName = (kind: 'price' | 'tag') => `${po ? po.display_number : transfer ? transfer.display_number : `labels-${runId.slice(-6)}`}-${kind === 'price' ? 'price-tags' : 'piece-and-box-labels'}.zpl`;
 // One row per kind the run has: price tags print at the store, piece and box labels at the warehouse.
 const rows = run ? printRows(run, printers) : [];
+// What the admin can send a printer, or download for one: not the price tags, which the store's register prints.
+const fromHere = rows.filter((r) => !atRegister(r.status));
 // Whether a printer that isn't set up yet has its file where its Print button would be.
 const byFile = rows.some((r) => printerState(r.status, printers).tone === 'new');
 // Each line's labels as they are now: one whose tags were all retired prints nothing.
@@ -129,6 +131,7 @@ const NOTE = {
           <ul class="print-rows" data-set-up={printers.set_up ? '' : undefined} hidden={!rows.length}>
             {rows.map((r) => {
               const state = printerState(r.status, printers);
+              const register = atRegister(r.status);
               return (
                 <li class="print-row" data-kind={r.kind} data-printer={r.printer}>
                   <div class="print-what">
@@ -136,7 +139,7 @@ const NOTE = {
                     <p class="print-note">{NOTE[r.kind]}</p>
                     <p class="print-where">
                       <span class="print-printer">{PRINTER_TITLE[r.printer]}</span>
-                      {printers.set_up ? (
+                      {printers.set_up || register ? (
                         <PrinterState tone={state.tone} words={state.words} />
                       ) : (
                         r.status && <span class="print-stock">{stockWords(r.status.stock)}</span>
@@ -145,14 +148,17 @@ const NOTE = {
                     <p class="print-last" data-last hidden={!r.last}>
                       {r.last && printedWords(r.last, names)}
                     </p>
-                    {printers.set_up && (
+                    {register && r.left > 0 && (
+                      <p class="print-last">They’re waiting on the registers at the store: Price tags, in the register’s menu.</p>
+                    )}
+                    {printers.set_up && !register && (
                       <p class="print-last" data-instead hidden={state.tone !== 'new'}>
                         Until it’s set up, send the file to it from Zebra’s Printer Setup Utility app.
                       </p>
                     )}
                   </div>
                   {/* A printer that isn't set up yet can't be printed to, so its row offers the file in the same place. */}
-                  {printers.set_up ? (
+                  {register ? null : printers.set_up ? (
                     <>
                       <button
                         type="button"
@@ -193,7 +199,7 @@ const NOTE = {
             })}
           </ul>
           {/* Nothing tells Medusa a file printed, so wherever a row offers its file, someone marks the labels printed. */}
-          {rows.length > 0 && (!printers.set_up || !run.printed_at) && (
+          {fromHere.length > 0 && (!printers.set_up || !run.printed_at) && (
             <div class="file-only" data-by-file hidden={printers.set_up && !byFile}>
               {!printers.set_up && (
                 <p class="muted small">Printing straight to the printers isn’t switched on yet. Send each file to its printer from Zebra’s Printer Setup Utility app.</p>
@@ -206,13 +212,13 @@ const NOTE = {
             </div>
           )}
 
-          {rows.length > 0 && printers.set_up && (
+          {fromHere.length > 0 && printers.set_up && (
             <details class="file">
               <summary>Download as a file instead</summary>
               <div class="file-body">
                 <p class="muted small">For a printer that isn’t connected yet: send the file to it from Zebra’s Printer Setup Utility app.</p>
                 <ul class="downloads">
-                  {rows.map((r) => (
+                  {fromHere.map((r) => (
                     <li data-kind={r.kind}>
                       <button type="button" class="btn" data-download={r.kind} data-file={fileName(r.kind)}>
                         Download the {r.kind === 'price' ? 'price tags' : 'piece and box labels'}

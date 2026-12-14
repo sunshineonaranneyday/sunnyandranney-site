@@ -1,7 +1,8 @@
 /**
- * The store's label printers, as the admin shows them. Medusa sends labels to them
- * through the print hub (sunnyandranney-medusa workers/print-hub); the admin only asks
- * how they are and tells Medusa to print. See sunnyandranney-medusa spec/labels, "Printing".
+ * The store's label printers, as the admin shows them. Medusa sends the warehouse's labels
+ * through the print hub (sunnyandranney-medusa workers/print-hub); the admin only asks how
+ * it is and tells Medusa to print. The store's is a Brother the register prints the price
+ * tags on, so the admin only shows it. See sunnyandranney-medusa spec/labels, "Printing".
  */
 
 import { nameFor } from './admin/staff-names.mjs';
@@ -21,6 +22,10 @@ export interface LabelStock {
 export interface PrinterStatus {
   name: PrinterName;
   place: string;
+  /** `register`: the register beside it prints on it, and the hub knows nothing of it. */
+  via?: 'hub' | 'register';
+  /** "Brother QL-1110NWB". */
+  model?: string;
   prints: PrintKind[];
   stock: LabelStock;
   set_up: boolean;
@@ -130,13 +135,18 @@ const sentenceOf = (problems: string[]) => problems.map((w, i) => (i === 0 ? w :
 const pillOf = (problems: string[]) => sentenceOf(problems.map((w) => w.replaceAll(' ', '\u00a0')));
 
 /** `connecting` clears up on its own; `problem` needs someone at the printer. */
-export type Tone = 'on' | 'connecting' | 'problem' | 'off' | 'new' | 'unknown';
+export type Tone = 'on' | 'connecting' | 'problem' | 'off' | 'new' | 'unknown' | 'register';
+
+/** Whether the register prints this printer's labels, so nothing here sends it any. */
+export const atRegister = (p: PrinterStatus | undefined): boolean => p?.via === 'register';
 
 /**
  * A printer's state in a few plain words, and its tone. A printer can be printed to
  * unless it's `new`: one that can't be checked may still print, and the print says how it went.
  */
 export function printerState(p: PrinterStatus | undefined, answer: Pick<PrintersAnswer, 'set_up' | 'reachable'>): { tone: Tone; words: string } {
+  // The register prints on it, whether printing from here is on or not.
+  if (atRegister(p)) return { tone: 'register', words: 'Printed from the register' };
   if (!answer.set_up) return { tone: 'new', words: 'Not set up yet' };
   if (!answer.reachable) return { tone: 'unknown', words: 'Can’t check right now' };
   if (!p || !p.set_up) return { tone: 'new', words: 'Not set up yet' };

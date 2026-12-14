@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { UNKNOWN_PRINTERS, downloadFile, inOrder, markAsk, labelsWords, lostWords, noOutcome, oldNews, printersUnanswered, outcomeWords, overtaken, printAction, printRows, printedLine, printedWords, printerOf, printerState, reach, rowShowsFile, seenWords, showState, stockWords } from './printers.ts';
+import { UNKNOWN_PRINTERS, atRegister, downloadFile, inOrder, markAsk, labelsWords, lostWords, noOutcome, oldNews, printersUnanswered, outcomeWords, overtaken, printAction, printRows, printedLine, printedWords, printerOf, printerState, reach, rowShowsFile, seenWords, showState, stockWords } from './printers.ts';
 
 const printer = (over = {}) => ({
   name: 'warehouse',
@@ -53,6 +53,17 @@ test('a printer reads as set up, ready, connecting, off or what is wrong with it
   assert.equal(printerState(printer({ problems: ['Out of ribbon'], warnings: ['Labels running low'] }), ON).words, 'Out\u00a0of\u00a0ribbon');
   assert.deepEqual(printerState(printer({ online: false }), ON), { tone: 'connecting', words: 'Connecting' });
   assert.deepEqual(printerState(printer({ online: false, connected: false }), ON), { tone: 'off', words: 'Off' });
+});
+
+test('the store’s Brother reads as printed from the register, whatever the hub or printing from here says', () => {
+  const brother = printer({ name: 'store', via: 'register', model: 'Brother QL-1110NWB', prints: ['price'], set_up: false, online: false, connected: false });
+  const register = { tone: 'register', words: 'Printed from the register' };
+  for (const answer of [ON, { set_up: true, reachable: false }, { set_up: false, reachable: false }]) assert.deepEqual(printerState(brother, answer), register);
+  assert.equal(atRegister(brother), true);
+  assert.equal(atRegister(printer()), false);
+  assert.equal(atRegister(undefined), false);
+  // Never a file where a Print button would be: there's nothing here to send it.
+  assert.equal(rowShowsFile(false, printerState(brother, ON)), false);
 });
 
 test('a printer that can’t be checked says so, and isn’t called off or not set up', () => {
