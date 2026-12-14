@@ -56,15 +56,15 @@ function printsText(kinds: PrintKind[]) {
       {!problem && (
         <p class="muted">
           {answer.set_up
-            ? 'Labels print straight from any phone, iPad or computer. Each printer keeps itself connected, so there’s nothing to pair.'
-            : 'Once printing is switched on, labels print straight from any phone, iPad or computer, with nothing to pair.'}
+            ? 'The warehouse’s labels print straight from any phone, iPad or computer: its printer keeps itself connected, so there’s nothing to pair. The store’s price tags print from the registers.'
+            : 'Once printing is switched on, the warehouse’s labels print straight from any phone, iPad or computer, with nothing to pair. The store’s price tags print from the registers.'}
         </p>
       )}
     </div>
   </div>
   {problem && <div class="notice" data-retry={retry ? '' : undefined}><span>{problem}</span></div>}
   {!problem && !answer.set_up && (
-    <div class="notice notice-info"><span>Printing straight to the printers isn’t switched on yet. Until it is, each delivery’s labels download as a file.</span></div>
+    <div class="notice notice-info"><span>Printing straight to the warehouse printer isn’t switched on yet. Until it is, its labels download as a file.</span></div>
   )}
   {!problem && answer.set_up && (
     <div role="status"><div class="notice" data-unreachable hidden={answer.reachable}><span>The printers can’t be checked right now. This page tries again on its own.</span></div></div>
@@ -93,8 +93,8 @@ function printsText(kinds: PrintKind[]) {
 
           {atRegister(p) ? (
             <p class="register muted">
-              The registers print the price tags on it over the store’s Wi‑Fi: Price tags, in the register’s menu. Give it a fixed address in the
-              store’s router, and type that address in on each register the first time.
+              The registers print the price tags on it over the store’s Wi‑Fi: open the menu, then Print price tags. Give it a fixed address in
+              the store’s router, and type that address in on each register the first time.
             </p>
           ) : (
           /* Whether it's set up isn't known while the printers can't be checked, and its file can't be made then. */

@@ -61,10 +61,10 @@ export function printersUnanswered(status: number): PrintersAnswer {
 /**
  * Why a print sent nothing more, when the printer itself isn't what stopped it: its printer
  * was `busy` with another print, or still `printing` the labels before; the print `hub`
- * couldn't be asked; Medusa's own printing `setup` is refused, so waiting won't fix it; or
- * the answer was lost and it's `unsure` whether some printed.
+ * couldn't be asked; Medusa's own printing `setup` is refused, so waiting won't fix it; the
+ * answer was lost and it's `unsure` whether some printed; or they're the `register`'s to print.
  */
-export type Stopped = 'busy' | 'printing' | 'hub' | 'setup' | 'unsure';
+export type Stopped = 'busy' | 'printing' | 'hub' | 'setup' | 'unsure' | 'register';
 
 /** What a print sent: `outcomes` in the answer to POST labels/runs/:id/print, one per kind. Counts are stickers, copies and all. */
 export interface PrintOutcome {
@@ -139,6 +139,29 @@ export type Tone = 'on' | 'connecting' | 'problem' | 'off' | 'new' | 'unknown' |
 
 /** Whether the register prints this printer's labels, so nothing here sends it any. */
 export const atRegister = (p: PrinterStatus | undefined): boolean => p?.via === 'register';
+
+/** What to do about price tags waiting at the store. */
+export const REGISTER_STEP = 'Print them from either register at the store: open the menu, then Print price tags.';
+
+/** Whether a row's labels are waiting for the store's register to print them. */
+export const waitingAtRegister = (row: { status: PrinterStatus | undefined; left: number }): boolean => atRegister(row.status) && row.left > 0;
+
+/**
+ * The labels page's heading. Price tags still waiting at the register say so, once nothing
+ * else is left to print here or the run has been marked printed: it isn't all printed yet.
+ */
+export function labelsHeading(run: { printed_at?: string | null } | null, rows: { status: PrinterStatus | undefined; left: number }[]): string {
+  if (!run) return 'Labels';
+  const register = rows.some(waitingAtRegister);
+  const here = rows.some((r) => !atRegister(r.status) && r.left > 0);
+  if (register && (run.printed_at || !here)) return 'Price tags waiting at the register';
+  if (run.printed_at) return 'Labels printed';
+  return rows.length ? 'Labels are ready' : 'Labels';
+}
+
+/** The button that marks a run printed, saying what it marks: not price tags the register has yet to print. */
+export const markLabel = (rows: { status: PrinterStatus | undefined; left: number }[]): string =>
+  rows.some(waitingAtRegister) ? 'Mark the piece and box labels as printed' : 'Mark all as printed';
 
 /**
  * A printer's state in a few plain words, and its tone. A printer can be printed to
@@ -252,13 +275,15 @@ export const seenWords = (p: Pick<PrinterStatus, 'online' | 'connected' | 'seen_
  * working: "8 piece and box labels haven't gone to the warehouse printer. Mark them as
  * printed anyway?" Null when there's nothing to ask.
  */
-export function markAsk(rows: { kind: 'price' | 'tag'; left: number }[]): string | null {
+export function markAsk(rows: { kind: 'price' | 'tag'; left: number }[], atRegisterLeft = 0): string | null {
   const waiting = rows.filter((r) => r.left > 0);
-  if (!waiting.length) return null;
+  // Marking doesn't print them: they stay on the registers' list.
+  const there = atRegisterLeft > 0 ? ` The ${labelsWords('price', atRegisterLeft)} waiting at the register stay there until it prints them.` : '';
+  if (!waiting.length) return there ? `Mark the piece and box labels as printed?${there}` : null;
   const one = waiting.length === 1 && waiting[0].left === 1;
   const what = waiting.map((r) => labelsWords(r.kind, r.left)).join(' and ');
   const where = waiting.length === 1 ? `the ${printerOf(waiting[0].kind)} printer` : 'their printers';
-  return `${what} ${one ? 'hasn’t' : 'haven’t'} gone to ${where}. Mark ${one ? 'it' : 'them'} as printed anyway?`;
+  return `${what} ${one ? 'hasn’t' : 'haven’t'} gone to ${where}. Mark ${one ? 'it' : 'them'} as printed anyway?${there}`;
 }
 
 /** "Printed Dec 9, 3:04 PM by Ana Ruiz": a kind's last print. */
@@ -331,6 +356,8 @@ export function outcomeWords(o: PrintOutcome): { ok: boolean; words: string } {
   const at = AT[o.printer];
   // Mid-sentence, so its first word is lower case too: "then the printer stopped: out of labels".
   const problems = lowerFirst(sentenceOf(o.problems));
+  // Not a failure: they're the register's to print.
+  if (o.stopped === 'register') return { ok: true, words: REGISTER_STEP };
   if (o.sent === 0) {
     if (o.stopped === 'busy') return { ok: false, words: `Nothing printed ${at}: the printer is busy with another print. Try again when it’s done.` };
     if (o.stopped === 'unsure') return { ok: false, words: `It isn’t certain what printed ${at}, so some of these may have. Check the printer before printing again.` };

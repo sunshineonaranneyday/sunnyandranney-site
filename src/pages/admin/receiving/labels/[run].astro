@@ -8,7 +8,7 @@ import { staffDirectory } from '@/lib/admin/staff-names.mjs';
 import { day, money, type PurchaseOrder } from '@/lib/buying';
 import type { TransferDetail } from '@/lib/transfers';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
-import { PRINTER_TITLE, UNKNOWN_PRINTERS, atRegister, labelsWords, printRows, printedLine, printedWords, printerState, printersUnanswered, stockWords, type KindProgress, type PrintersAnswer, type RunPrint } from '@/lib/printers';
+import { PRINTER_TITLE, REGISTER_STEP, UNKNOWN_PRINTERS, atRegister, labelsHeading, labelsWords, markLabel, waitingAtRegister, printRows, printedLine, printedWords, printerState, printersUnanswered, stockWords, type KindProgress, type PrintersAnswer, type RunPrint } from '@/lib/printers';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -105,7 +105,7 @@ const NOTE = {
   <div class="page-header">
     <div>
       <a class="back" href={po ? `/admin/buying/${po.id}/` : transfer ? `/admin/receiving/transfers/${transfer.id}/` : '/admin/receiving/'}><Fragment set:html={svg('left', 16)} />{po ? po.display_number : transfer ? transfer.display_number : 'Receiving'}</a>
-      <h1 data-heading>{!run ? 'Labels' : run.printed_at ? 'Labels printed' : rows.length ? 'Labels are ready' : 'Labels'}</h1>
+      <h1 data-heading>{labelsHeading(run, rows)}</h1>
       {
         run && (
           <p class="muted">
@@ -148,9 +148,6 @@ const NOTE = {
                     <p class="print-last" data-last hidden={!r.last}>
                       {r.last && printedWords(r.last, names)}
                     </p>
-                    {register && r.left > 0 && (
-                      <p class="print-last">They’re waiting on the registers at the store: Price tags, in the register’s menu.</p>
-                    )}
                     {printers.set_up && !register && (
                       <p class="print-last" data-instead hidden={state.tone !== 'new'}>
                         Until it’s set up, send the file to it from Zebra’s Printer Setup Utility app.
@@ -158,7 +155,12 @@ const NOTE = {
                     )}
                   </div>
                   {/* A printer that isn't set up yet can't be printed to, so its row offers the file in the same place. */}
-                  {register ? null : printers.set_up ? (
+                  {register ? (
+                    <p class="register-step" data-waiting hidden={!waitingAtRegister(r)}>
+                      <Fragment set:html={svg('tag', 18)} />
+                      <span>{REGISTER_STEP}</span>
+                    </p>
+                  ) : printers.set_up ? (
                     <>
                       <button
                         type="button"
@@ -202,11 +204,11 @@ const NOTE = {
           {fromHere.length > 0 && (!printers.set_up || !run.printed_at) && (
             <div class="file-only" data-by-file hidden={printers.set_up && !byFile}>
               {!printers.set_up && (
-                <p class="muted small">Printing straight to the printers isn’t switched on yet. Send each file to its printer from Zebra’s Printer Setup Utility app.</p>
+                <p class="muted small">Printing straight to the warehouse printer isn’t switched on yet. Send its file to it from Zebra’s Printer Setup Utility app.</p>
               )}
               {!run.printed_at && (
                 <div class="actions">
-                  <button type="button" class="btn" data-mark-printed>Mark all as printed</button>
+                  <button type="button" class="btn" data-mark-printed>{markLabel(rows)}</button>
                 </div>
               )}
             </div>
@@ -229,7 +231,7 @@ const NOTE = {
                 </ul>
                 {!run.printed_at && (
                   <div class="actions" data-by-hand hidden={byFile}>
-                    <button type="button" class="btn btn-ghost" data-mark-printed>Mark all as printed</button>
+                    <button type="button" class="btn btn-ghost" data-mark-printed>{markLabel(rows)}</button>
                   </div>
                 )}
               </div>
@@ -270,7 +272,7 @@ const NOTE = {
 </AdminBase>
 
 <script>
-  import { downloadFile, inOrder, labelsWords, lostWords, markAsk, noOutcome, oldNews, outcomeWords, overtaken, printAction, printRows, printedLine, printedWords, printerState, reach, reloadOnceAnswered, rowShowsFile, showState, stockWords, type KindProgress, type PrintOutcome, type PrintersAnswer, type RunPrint, type Said } from '@/lib/printers';
+  import { downloadFile, inOrder, labelsHeading, labelsWords, lostWords, markAsk, markLabel, waitingAtRegister, noOutcome, oldNews, outcomeWords, overtaken, printAction, printRows, printedLine, printedWords, printerState, reach, reloadOnceAnswered, rowShowsFile, showState, stockWords, type KindProgress, type PrintOutcome, type PrintersAnswer, type RunPrint, type Said } from '@/lib/printers';
 
   const card = document.querySelector<HTMLElement>('.print[data-run]');
   const runId = card?.dataset.run ?? '';
@@ -381,10 +383,14 @@ const NOTE = {
         last.textContent = printedWords(r.last, names);
         last.hidden = false;
       }
+      // The register printed them while the page was open: the step to print them goes.
+      const step = row.querySelector<HTMLElement>('[data-waiting]');
+      if (step) step.hidden = !waitingAtRegister(r);
     }
+    const heading = document.querySelector('[data-heading]');
+    if (heading) heading.textContent = labelsHeading(run, rows);
+    for (const mark of document.querySelectorAll('[data-mark-printed]')) mark.textContent = markLabel(rows);
     if (run.printed_at) {
-      const heading = document.querySelector('[data-heading]');
-      if (heading) heading.textContent = 'Labels printed';
       const line = document.querySelector('[data-printed-line]');
       if (line) line.textContent = printedLine(run, names);
       // A reload wouldn't offer it either: the run is already marked printed.
@@ -438,9 +444,11 @@ const NOTE = {
   // A printer coming on or running out of labels, or the run printed from another device, shows without reloading,
   // every 10 seconds while the page is in view.
   let polling = 0;
+  // Price tags waiting at the register are followed too, whether or not printing from here is on.
+  const follows = switchedOn || Boolean(document.querySelector('[data-waiting]'));
   function refresh() {
     void refreshRun();
-    void refreshPrinters();
+    if (switchedOn) void refreshPrinters();
   }
   const lookAtPrinters = inOrder();
   async function refreshPrinters() {
@@ -458,11 +466,11 @@ const NOTE = {
   }
   function poll() {
     window.clearInterval(polling);
-    // Nothing to follow until printing is switched on.
-    if (document.visibilityState === 'visible' && card && switchedOn) polling = window.setInterval(refresh, 10_000);
+    // Nothing to follow until printing is switched on, or price tags wait at the register.
+    if (document.visibilityState === 'visible' && card && follows) polling = window.setInterval(refresh, 10_000);
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && switchedOn) refresh();
+    if (document.visibilityState === 'visible' && follows) refresh();
     poll();
   });
   poll();
@@ -565,7 +573,8 @@ const NOTE = {
     printed.addEventListener('click', async () => {
       // It marks every label, so one its printer could still print is named first.
       const working = [...document.querySelectorAll<HTMLElement>('.print-row:not([hidden]):has([data-print]:not([hidden]))')];
-      const ask = markAsk(working.flatMap((row) => rowNow(row.dataset.kind as Kind) ?? []));
+      const atRegisterLeft = printRows(now, known).filter(waitingAtRegister).reduce((n, r) => n + r.left, 0);
+      const ask = markAsk(working.flatMap((row) => rowNow(row.dataset.kind as Kind) ?? []), atRegisterLeft);
       if (ask && !window.confirm(ask)) return;
       printed.disabled = true;
       if (error) error.textContent = '';
@@ -663,4 +672,8 @@ const NOTE = {
   .label-code { font-family: ui-monospace, Menlo, monospace; font-size: 0.75rem; letter-spacing: 0.08em; color: #55534f; }
   .copies { font-size: 0.9375rem; color: var(--ink-3); white-space: nowrap; }
   .copies b { font-size: 1.125rem; color: var(--ink); }
+  /* The register's step takes the place of a Print button: as plain to see, with the tag it's about. */
+  .register-step { display: flex; align-items: flex-start; gap: 0.5rem; max-width: 18rem; font-size: 0.9375rem; font-weight: 600; line-height: 1.45; color: var(--ink); }
+  .register-step :global(svg) { flex: none; margin-top: 0.125rem; color: var(--teal); }
+  .register-step[hidden] { display: none; }
 </style>
