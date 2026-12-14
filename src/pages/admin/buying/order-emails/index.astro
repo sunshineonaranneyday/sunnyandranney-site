@@ -1,0 +1,517 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { day, money } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import {
+  KIND_LABEL,
+  emailHasDateChange,
+  emailMissingCatalogCount,
+  emailNeedsPo,
+  orderEmailStats,
+  type InboundOrderEmail,
+} from '@/lib/order-emails';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const VIEWS = {
+  needs_review: {
+    label: 'Needs review',
+    emptyTitle: 'All order emails verified',
+    emptyBody: 'Forwarded vendor and Faire confirmations appear here whenever a PO is missing or a delivery date needs confirming.',
+  },
+  missing_po: {
+    label: 'Not in system',
+    emptyTitle: 'Every tracked order has a PO',
+    emptyBody: 'Order emails that do not match an open purchase order in Medusa show up here.',
+  },
+  matched: {
+    label: 'Verified',
+    emptyTitle: 'No verified order emails yet',
+    emptyBody: 'Once you confirm an order email against its purchase order, it moves here.',
+  },
+  ignored: {
+    label: 'Ignored',
+    emptyTitle: 'No ignored emails',
+    emptyBody: 'Non-order emails you dismiss appear here.',
+  },
+  all: {
+    label: 'All',
+    emptyTitle: 'No order emails tracked yet',
+    emptyBody: 'Forward vendor or Faire order emails to orders@sunnyandranney.com, or paste one using Log an order email above.',
+  },
+} as const;
+type View = keyof typeof VIEWS;
+const rawView = Astro.url.searchParams.get('view') ?? 'needs_review';
+const activeView: View = Object.hasOwn(VIEWS, rawView) ? (rawView as View) : 'needs_review';
+
+let emails: InboundOrderEmail[] = [];
+let problem = '';
+if (!medusaConfigured(env)) {
+  problem = 'not-connected';
+} else {
+  try {
+    const res = await medusaJson<{ emails: InboundOrderEmail[] }>(env, 'purchasing/order-emails');
+    emails = res.emails ?? [];
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+
+const stats = orderEmailStats(emails);
+const filtered = emails.filter((e) => {
+  if (activeView === 'needs_review') return e.status === 'needs_review';
+  if (activeView === 'missing_po') return emailNeedsPo(e);
+  if (activeView === 'matched') return e.status === 'matched';
+  if (activeView === 'ignored') return e.status === 'ignored';
+  return true;
+});
+const counts: Record<View, number> = {
+  needs_review: stats.needs_review,
+  missing_po: stats.missing_po,
+  matched: stats.matched,
+  ignored: stats.ignored,
+  all: stats.total,
+};
+---
+
+<AdminBase title="Order emails">
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/buying/"><Fragment set:html={svg('left', 16)} />Purchase orders</a>
+      <h1>Order emails</h1>
+      <p class="muted">Track vendor and Faire order confirmations and shipping notices to confirm POs and approximate delivery dates.</p>
+    </div>
+    <div class="page-actions">
+      <button type="button" class="btn btn-primary" data-toggle-ingest>
+        <Fragment set:html={svg('plus', 18)} />
+        Log an order email
+      </button>
+    </div>
+  </div>
+
+  {
+    problem === 'not-connected' && (
+      <div class="notice">
+        <span>
+          Order email tracking runs on the Medusa backend, which this admin isn't connected to yet. Set <code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>.
+        </span>
+      </div>
+    )
+  }
+  {problem && problem !== 'not-connected' && <div class="notice"><span>Couldn't load order emails: {problem}</span></div>}
+
+  {
+    !problem && (
+      <>
+        <section class="card ingest-card" id="ingest-panel" hidden>
+          <h2>Log an order confirmation or shipping email</h2>
+          <p class="muted">
+            Paste a vendor or Faire email below to parse the vendor, confirmation number, SKUs, and approximate delivery date.
+            For automatic tracking, forward or CC confirmation emails to <code>orders@sunnyandranney.com</code>.
+          </p>
+          <form id="ingest-form" class="ingest-form">
+            <div class="ingest-grid">
+              <label class="field">
+                <span>From email</span>
+                <input type="email" name="from_email" required placeholder="orders@faire.com" />
+              </label>
+              <label class="field">
+                <span>Subject</span>
+                <input type="text" name="subject" required placeholder="Your Faire order from Four Hands #B1234567" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Email text</span>
+              <textarea name="text_body" rows="6" required placeholder="Paste the email body here (PO #, confirmation #, items, estimated delivery date)..."></textarea>
+            </label>
+            <div class="ingest-actions">
+              <button type="submit" class="btn btn-primary" id="ingest-submit">Parse & verify email</button>
+              <button type="button" class="btn btn-ghost" data-toggle-ingest>Cancel</button>
+            </div>
+          </form>
+        </section>
+
+        <div class="stats">
+          <div class:list={['stat', { 'stat-accent': stats.needs_review > 0 }]}>
+            <p class="stat-label">Needs review</p>
+            <p class="stat-value">{stats.needs_review}</p>
+            <p class="stat-note">waiting for verification</p>
+          </div>
+          <div class:list={['stat', { 'stat-accent': stats.missing_po > 0 }]}>
+            <p class="stat-label">Not in system yet</p>
+            <p class="stat-value">{stats.missing_po}</p>
+            <p class="stat-note">ordered by email, no PO found</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Delivery date updates</p>
+            <p class="stat-value">{stats.date_updates}</p>
+            <p class="stat-note">ready to apply to open POs</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Verified in system</p>
+            <p class="stat-value">{stats.matched}</p>
+            <p class="stat-note">matched and confirmed</p>
+          </div>
+        </div>
+
+        <nav class="views" aria-label="Filter order emails">
+          {(Object.keys(VIEWS) as View[]).map((key) => (
+            <a
+              href={key === 'needs_review' ? '/admin/buying/order-emails/' : `/admin/buying/order-emails/?view=${key}`}
+              class="view-chip"
+              aria-current={key === activeView ? 'page' : undefined}
+            >
+              {VIEWS[key].label}
+              <span class="view-count">{counts[key]}</span>
+            </a>
+          ))}
+        </nav>
+
+        <p class="form-error" id="email-error" role="alert"></p>
+
+        {filtered.length === 0 ? (
+          <div class="card empty">
+            <div class="empty-icon"><Fragment set:html={svg('box', 24)} /></div>
+            <h2>{VIEWS[activeView].emptyTitle}</h2>
+            <p>{VIEWS[activeView].emptyBody}</p>
+          </div>
+        ) : (
+          <div class="email-list">
+            {filtered.map((item) => {
+              const missingPo = emailNeedsPo(item);
+              const dateChanged = emailHasDateChange(item);
+              const missingCatalog = emailMissingCatalogCount(item);
+              const statusBadge =
+                item.status === 'matched'
+                  ? 'badge badge-approved'
+                  : missingPo
+                    ? 'badge badge-damaged'
+                    : item.status === 'ignored'
+                      ? 'badge'
+                      : 'badge badge-pending';
+              const statusLabel =
+                item.status === 'matched'
+                  ? 'Verified in system'
+                  : missingPo
+                    ? 'Not in system yet'
+                    : item.status === 'ignored'
+                      ? 'Ignored'
+                      : 'Date or confirmation update';
+
+              return (
+                <article class="card email-card" data-email-id={item.id}>
+                  <div class="email-top">
+                    <div>
+                      <div class="email-badges">
+                        <span class={statusBadge}>{statusLabel}</span>
+                        <span class="badge badge-sent">{KIND_LABEL[item.kind]}</span>
+                        {item.vendor_name && <span class="vendor-pill">{item.vendor_name}</span>}
+                      </div>
+                      <h2 class="email-subject">{item.subject}</h2>
+                      <p class="sub">
+                        From {item.from_name ? `${item.from_name} (${item.from_email})` : item.from_email} · {day(item.received_at)}
+                      </p>
+                    </div>
+                    {item.status !== 'ignored' && (
+                      <div class="email-top-actions">
+                        {item.matched_po && (
+                          <a class="btn btn-small" href={`/admin/buying/${item.matched_po.id}/`}>
+                            Open {item.matched_po.display_number}
+                          </a>
+                        )}
+                        {item.status === 'needs_review' && (
+                          <button type="button" class="btn btn-ghost btn-small" data-ignore-email={item.id}>
+                            Ignore
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <dl class="facts">
+                    <div>
+                      <dt>Confirmation #</dt>
+                      <dd>{item.confirmation_number ?? '—'}</dd>
+                    </div>
+                    <div>
+                      <dt>Approx delivery date</dt>
+                      <dd>
+                        {item.expected_on ? (
+                          <strong>{day(item.expected_on)}</strong>
+                        ) : (
+                          <span>Not stated</span>
+                        )}
+                        {item.expected_raw && <span class="sub block">{item.expected_raw}</span>}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Matched PO</dt>
+                      <dd>
+                        {item.matched_po ? (
+                          <>
+                            <a class="po-link" href={`/admin/buying/${item.matched_po.id}/`}>{item.matched_po.display_number}</a>
+                            <span class="sub block">
+                              Current ETA: {item.matched_po.expected_on ? day(item.matched_po.expected_on) : 'None set'}
+                            </span>
+                          </>
+                        ) : (
+                          <span class="warn-text">No matching PO in Medusa</span>
+                        )}
+                      </dd>
+                    </div>
+                    {(item.carrier || item.tracking_number) && (
+                      <div>
+                        <dt>Shipping</dt>
+                        <dd>
+                          {[item.carrier, item.tracking_number].filter(Boolean).join(' · ')}
+                        </dd>
+                      </div>
+                    )}
+                  </dl>
+
+                  {item.items.length > 0 && (
+                    <div class="items-box">
+                      <p class="items-heading">
+                        Parsed items ({item.items.length})
+                        {missingCatalog > 0 && (
+                          <span class="badge badge-damaged">{missingCatalog} not in catalog</span>
+                        )}
+                      </p>
+                      <ul class="items-list">
+                        {item.items.map((line) => (
+                          <li>
+                            <span>
+                              {line.sku && <code>{line.sku}</code>}
+                              {line.title ? ` ${line.title}` : ''}
+                              {line.quantity ? ` × ${line.quantity}` : ''}
+                              {line.unit_cost_cents != null ? ` (${money(line.unit_cost_cents)})` : ''}
+                            </span>
+                            {line.in_catalog ? (
+                              <span class="sub ok-text">In catalog</span>
+                            ) : (
+                              <span class="sub warn-text">Not in catalog yet</span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {item.status === 'needs_review' && (
+                    <div class="review-bar">
+                      {item.matched_po ? (
+                        <button
+                          type="button"
+                          class="btn btn-primary btn-small"
+                          data-apply-email={item.id}
+                          data-po-id={item.matched_po.id}
+                        >
+                          {dateChanged ? `Apply delivery date to ${item.matched_po.display_number}` : `Confirm match to ${item.matched_po.display_number}`}
+                        </button>
+                      ) : (
+                        <>
+                          {item.vendor_id ? (
+                            <a class="btn btn-primary btn-small" href={`/admin/buying/new/?vendor=${encodeURIComponent(item.vendor_id)}`}>
+                              Start PO for {item.vendor_name ?? 'vendor'}
+                            </a>
+                          ) : (
+                            <a class="btn btn-primary btn-small" href="/admin/buying/">
+                              Start purchase order
+                            </a>
+                          )}
+                          {item.candidate_pos.length > 0 && (
+                            <div class="link-existing">
+                              <select aria-label="Link to an existing PO" data-po-select={item.id}>
+                                <option value="">Link to an existing open PO...</option>
+                                {item.candidate_pos.map((po) => (
+                                  <option value={po.id}>
+                                    {po.display_number} ({po.expected_on ? `ETA ${day(po.expected_on)}` : 'No ETA'})
+                                  </option>
+                                ))}
+                              </select>
+                              <button type="button" class="btn btn-small" data-link-email={item.id}>
+                                Link & apply
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </>
+    )
+  }
+</AdminBase>
+
+<script>
+  const errEl = document.getElementById('email-error');
+  const ingestPanel = document.getElementById('ingest-panel');
+  const ingestForm = document.getElementById('ingest-form') as HTMLFormElement | null;
+  const ingestSubmit = document.getElementById('ingest-submit') as HTMLButtonElement | null;
+
+  const setError = (msg: string) => {
+    if (errEl) errEl.textContent = msg;
+  };
+
+  document.addEventListener('click', async (event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target) return;
+
+    if (target.closest('[data-toggle-ingest]')) {
+      if (ingestPanel) ingestPanel.hidden = !ingestPanel.hidden;
+      return;
+    }
+
+    const applyBtn = target.closest<HTMLButtonElement>('[data-apply-email]');
+    if (applyBtn && !applyBtn.disabled) {
+      const emailId = applyBtn.dataset.applyEmail;
+      const poId = applyBtn.dataset.poId;
+      if (!emailId || !poId) return;
+      await applyToPo(emailId, poId, applyBtn);
+      return;
+    }
+
+    const linkBtn = target.closest<HTMLButtonElement>('[data-link-email]');
+    if (linkBtn && !linkBtn.disabled) {
+      const emailId = linkBtn.dataset.linkEmail;
+      const select = document.querySelector(`[data-po-select="${emailId}"]`) as HTMLSelectElement | null;
+      const poId = select?.value;
+      if (!emailId || !poId) {
+        setError('Choose an open purchase order first.');
+        return;
+      }
+      await applyToPo(emailId, poId, linkBtn);
+      return;
+    }
+
+    const ignoreBtn = target.closest<HTMLButtonElement>('[data-ignore-email]');
+    if (ignoreBtn && !ignoreBtn.disabled) {
+      const emailId = ignoreBtn.dataset.ignoreEmail;
+      if (!emailId) return;
+      setError('');
+      ignoreBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/admin/medusa/purchasing/order-emails/${encodeURIComponent(emailId)}/ignore/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+          throw new Error(body?.error || body?.message || `Could not ignore (${res.status})`);
+        }
+        window.location.reload();
+      } catch (err) {
+        ignoreBtn.disabled = false;
+        setError(err instanceof Error ? err.message : 'Could not ignore email.');
+      }
+    }
+  });
+
+  async function applyToPo(emailId: string, purchaseOrderId: string, btn: HTMLButtonElement) {
+    setError('');
+    btn.disabled = true;
+    const prev = btn.textContent;
+    btn.textContent = 'Saving...';
+    try {
+      const res = await fetch(`/api/admin/medusa/purchasing/order-emails/${encodeURIComponent(emailId)}/apply/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ purchase_order_id: purchaseOrderId }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+        throw new Error(body?.error || body?.message || `Could not apply (${res.status})`);
+      }
+      window.location.reload();
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = prev;
+      setError(err instanceof Error ? err.message : 'Could not update purchase order.');
+    }
+  }
+
+  ingestForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    setError('');
+    if (ingestSubmit) ingestSubmit.disabled = true;
+    try {
+      const fd = new FormData(ingestForm);
+      const res = await fetch('/api/admin/medusa/purchasing/order-emails/ingest/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          from_email: String(fd.get('from_email') ?? '').trim(),
+          subject: String(fd.get('subject') ?? '').trim(),
+          text_body: String(fd.get('text_body') ?? '').trim(),
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+        throw new Error(body?.error || body?.message || `Could not parse email (${res.status})`);
+      }
+      window.location.reload();
+    } catch (err) {
+      if (ingestSubmit) ingestSubmit.disabled = false;
+      setError(err instanceof Error ? err.message : 'Could not log order email.');
+    }
+  });
+</script>
+
+<style>
+  .page-header > div:first-child { flex: 1 1 320px; }
+  .ingest-card { margin-bottom: 1rem; }
+  .ingest-form { display: grid; gap: 0.75rem; margin-top: 0.75rem; }
+  .ingest-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem; }
+  .field { display: grid; gap: 0.35rem; font-size: 0.875rem; font-weight: 600; color: var(--ink-2); }
+  .field input, .field textarea, .link-existing select {
+    width: 100%; padding: 0.55rem 0.75rem; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); font: inherit; font-weight: 400;
+  }
+  .ingest-actions { display: flex; gap: 0.5rem; }
+  .views { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
+  .view-chip {
+    display: inline-flex; align-items: center; gap: 0.5rem; min-height: 40px; padding: 0 0.875rem;
+    border-radius: 999px; background: var(--sunk); color: var(--ink-2); font-weight: 600; font-size: 0.9375rem;
+    text-decoration: none; box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .view-chip[aria-current='page'] { background: var(--ink); color: var(--bg); box-shadow: none; }
+  .view-count { font-size: 0.8125rem; opacity: 0.7; font-variant-numeric: tabular-nums; }
+  .email-list { display: grid; gap: 0.875rem; }
+  .email-card { display: grid; gap: 0.875rem; }
+  .email-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 0.75rem; }
+  .email-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 0.35rem; }
+  .vendor-pill { font-size: 0.8125rem; font-weight: 600; color: var(--ink-2); }
+  .email-subject { font-size: 1.0625rem; line-height: 1.3; margin: 0; }
+  .email-top-actions { display: flex; gap: 0.5rem; align-items: center; }
+  .badge-damaged { background: var(--red-soft); color: var(--red); text-decoration: none; }
+  .facts {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.75rem;
+    padding: 0.75rem 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 0;
+  }
+  .facts dt { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-3); font-weight: 600; }
+  .facts dd { margin: 0.2rem 0 0; font-size: 0.9375rem; color: var(--ink); }
+  .po-link { color: var(--sky); font-weight: 600; text-decoration: none; }
+  .po-link:hover { text-decoration: underline; }
+  .items-box { background: var(--sunk); border-radius: 10px; padding: 0.75rem; }
+  .items-heading { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; font-weight: 600; color: var(--ink-2); margin: 0 0 0.5rem; }
+  .items-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+  .items-list li { display: flex; justify-content: space-between; gap: 0.75rem; font-size: 0.875rem; }
+  .review-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+  .link-existing { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; flex: 1 1 260px; }
+  .link-existing select { width: auto; flex: 1 1 200px; min-height: 36px; padding: 0.35rem 0.6rem; }
+  .sub { font-size: 0.8125rem; color: var(--ink-3); }
+  .block { display: block; margin-top: 0.125rem; }
+  .warn-text { color: var(--red); font-weight: 600; }
+  .ok-text { color: var(--sage); font-weight: 600; }
+</style>
