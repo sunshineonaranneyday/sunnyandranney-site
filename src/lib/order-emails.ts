@@ -94,6 +94,31 @@ export const KIND_LABEL: Record<OrderEmailKind, string> = {
   unknown: 'Vendor email',
 };
 
+/** Who Medusa records as making a PO from an order email by itself. */
+export const ORDER_EMAIL_STAFF = 'order-email';
+
+/** The email made its PO by itself, when it came. */
+export function emailMadePo(email: Pick<InboundOrderEmail, 'applied_by' | 'matched_po'>): boolean {
+  return Boolean(email.matched_po) && email.applied_by === ORDER_EMAIL_STAFF;
+}
+
+/**
+ * Whether Make the PO is offered: an order confirmation from a known vendor, not yet on
+ * a PO a person confirmed, with at least one item the store carries and its quantity.
+ * Medusa says what else stops it when it's pressed.
+ */
+export function emailCanMakePo(
+  email: Pick<InboundOrderEmail, 'kind' | 'status' | 'vendor_id' | 'applied_at' | 'items'>
+): boolean {
+  return (
+    email.kind === 'order_confirmation' &&
+    email.status === 'needs_review' &&
+    Boolean(email.vendor_id) &&
+    !email.applied_at &&
+    (email.items ?? []).some((item) => item.in_catalog && (item.quantity ?? 0) > 0)
+  );
+}
+
 export function emailNeedsPo(email: Pick<InboundOrderEmail, 'status' | 'purchase_order_id' | 'matched_po'>): boolean {
   return email.status === 'needs_review' && !email.purchase_order_id && !email.matched_po;
 }
@@ -128,6 +153,7 @@ export function emailBadgeInfo(email: InboundOrderEmail): { label: string; cls: 
     return email.reviewed_by ? { label: 'Ignored', cls: 'badge-muted' } : { label: 'Other mail', cls: 'badge-muted' };
   }
   if (emailNeedsPo(email)) return { label: 'Not in system yet', cls: 'badge-alert' };
+  if (emailMadePo(email) && emailMissingCatalogCount(email) > 0) return { label: 'New items to add', cls: 'badge-pending' };
   if (emailPoMismatchCount(email) > 0) return { label: 'Items differ', cls: 'badge-alert' };
   if (emailHasDateChange(email)) return { label: 'New delivery date', cls: 'badge-pending' };
   if (emailHasConfChange(email)) return { label: 'New confirmation #', cls: 'badge-pending' };

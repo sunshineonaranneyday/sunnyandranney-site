@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   emailBadgeInfo,
+  emailCanMakePo,
+  emailMadePo,
   emailHasDateChange,
   emailMissingCatalogCount,
   emailNeedsPo,
@@ -346,4 +348,40 @@ test('orderEmailStats, emailHasDateChange, and emailBadgeInfo reflect missing PO
   });
   assert.equal(orderEmailAttentionCount(stats), 1);
   assert.equal(orderEmailAttentionCount({ ...stats, needs_review: 0 }), 0);
+});
+
+test('Make the PO is offered for an order confirmation with something the store carries', () => {
+  const confirmation = {
+    kind: 'order_confirmation',
+    status: 'needs_review',
+    vendor_id: 'vnd_1',
+    applied_at: null,
+    items: [{ sku: 'KIM-3PC', title: 'Kimpton Sofa', quantity: 2, unit_cost_cents: 95000, variant_id: 'var_1', in_catalog: true }],
+  };
+  assert.equal(emailCanMakePo(confirmation), true);
+  assert.equal(emailCanMakePo({ ...confirmation, kind: 'shipping_notice' }), false);
+  assert.equal(emailCanMakePo({ ...confirmation, vendor_id: null }), false);
+  assert.equal(emailCanMakePo({ ...confirmation, applied_at: '2026-12-14T16:00:00Z' }), false);
+  assert.equal(emailCanMakePo({ ...confirmation, status: 'matched' }), false);
+  assert.equal(emailCanMakePo({ ...confirmation, items: [{ ...confirmation.items[0], quantity: null }] }), false);
+  assert.equal(emailCanMakePo({ ...confirmation, items: [{ ...confirmation.items[0], in_catalog: false, variant_id: null }] }), false);
+});
+
+test('an email that made its PO by itself says so, and what is left to add', () => {
+  const po = { id: 'po_1', display_number: 'PO-0031', status: 'ordered', expected_on: '2027-01-09', vendor_confirmation: 'SO-55120', vendor_name: 'Elements' };
+  const email = {
+    id: 'inmail_1', message_id: 'm', from_email: 'orders@elements.example', from_name: null, subject: 'Order Confirmation SO-55120',
+    received_at: '2026-12-14T16:00:00Z', kind: 'order_confirmation', status: 'needs_review', vendor_id: 'vnd_1', vendor_name: 'Elements',
+    purchase_order_id: 'po_1', parsed_po_numbers: [], confirmation_number: 'SO-55120', expected_on: '2027-01-09', expected_raw: 'Jan 9, 2027',
+    carrier: null, tracking_number: null, applied_at: '2026-12-14T16:00:01Z', applied_by: 'order-email', reviewed_at: null, reviewed_by: null, notes: null,
+    items: [
+      { sku: 'KIM-3PC', title: 'Kimpton Sofa', quantity: 2, unit_cost_cents: 95000, variant_id: 'var_1', in_catalog: true, po_match: 'matched', po_quantity: 2 },
+      { sku: 'NEW-7731', title: 'Rattan Floor Basket', quantity: 4, unit_cost_cents: 2200, variant_id: null, in_catalog: false, po_match: 'unmatched_sku', po_quantity: null },
+    ],
+    po_mismatch_count: 1, matched_po: po, candidate_pos: [],
+  };
+  assert.equal(emailMadePo(email), true);
+  assert.equal(emailMadePo({ ...email, applied_by: 'buyer@sunnyandranney.com' }), false);
+  assert.deepEqual(emailBadgeInfo(email), { label: 'New items to add', cls: 'badge-pending' });
+  assert.deepEqual(emailBadgeInfo({ ...email, status: 'matched' }), { label: 'Verified', cls: 'badge-approved' });
 });

@@ -8,6 +8,8 @@ import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin'
 import {
   KIND_LABEL,
   emailBadgeInfo,
+  emailCanMakePo,
+  emailMadePo,
   emailHasDateChange,
   emailMissingCatalogCount,
   emailPoMismatchCount,
@@ -184,6 +186,8 @@ const itemMismatches = summary.item_mismatches ?? 0;
               const poMismatches = emailPoMismatchCount(item);
               const badge = emailBadgeInfo(item);
               const missingPoLines = item.missing_po_lines ?? [];
+              const canMakePo = emailCanMakePo(item);
+              const madePo = emailMadePo(item);
 
               return (
                 <article class="card email-card" id={`email-${item.id}`}>
@@ -232,13 +236,13 @@ const itemMismatches = summary.item_mismatches ?? 0;
                       </dd>
                     </div>
                     <div>
-                      <dt>Matched PO</dt>
+                      <dt>{madePo ? 'Made PO' : 'Matched PO'}</dt>
                       <dd>
                         {item.matched_po ? (
                           <>
                             <a class="po-link" href={`/admin/buying/${item.matched_po.id}/`}>{item.matched_po.display_number}</a>
                             <span class="sub block">
-                              Current ETA: {item.matched_po.expected_on ? day(item.matched_po.expected_on) : 'None set'}
+                              {madePo ? 'Made from this email when it came. ' : ''}Current ETA: {item.matched_po.expected_on ? day(item.matched_po.expected_on) : 'None set'}
                             </span>
                           </>
                         ) : (
@@ -327,10 +331,27 @@ const itemMismatches = summary.item_mismatches ?? 0;
                           >
                             {dateChanged ? `Apply delivery date to ${item.matched_po.display_number}` : `Confirm match to ${item.matched_po.display_number}`}
                           </button>
+                          {canMakePo && !madePo && (
+                            <button type="button" class="btn btn-ghost btn-small" data-make-po={item.id}>
+                              It’s a new order: make its PO
+                            </button>
+                          )}
                         </div>
                       ) : (
                         <>
-                          {item.vendor_id ? (
+                          {item.vendor_id && canMakePo ? (
+                            <div class="make-po">
+                              <button type="button" class="btn btn-primary btn-small" data-make-po={item.id}>
+                                Make the PO from this email
+                              </button>
+                              <a
+                                class="btn btn-ghost btn-small"
+                                href={`/admin/buying/new/?vendor=${encodeURIComponent(item.vendor_id)}&from_email=${encodeURIComponent(item.id)}`}
+                              >
+                                Start one by hand
+                              </a>
+                            </div>
+                          ) : item.vendor_id ? (
                             <a
                               class="btn btn-primary btn-small"
                               href={`/admin/buying/new/?vendor=${encodeURIComponent(item.vendor_id)}&from_email=${encodeURIComponent(item.id)}`}
@@ -508,6 +529,33 @@ const itemMismatches = summary.item_mismatches ?? 0;
       return;
     }
 
+    const makeBtn = target.closest<HTMLButtonElement>('[data-make-po]');
+    if (makeBtn && !makeBtn.disabled) {
+      const emailId = makeBtn.dataset.makePo;
+      if (!emailId) return;
+      setError('');
+      makeBtn.disabled = true;
+      const prev = makeBtn.textContent;
+      makeBtn.textContent = 'Making the PO...';
+      try {
+        const res = await fetch(`/api/admin/medusa/purchasing/order-emails/${encodeURIComponent(emailId)}/make-po/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        const body = (await res.json().catch(() => null)) as { error?: string; purchase_order_id?: string } | null;
+        if (!res.ok || !body?.purchase_order_id) {
+          throw new Error(body?.error || `Could not make the PO (${res.status})`);
+        }
+        window.location.href = `/admin/buying/${encodeURIComponent(body.purchase_order_id)}/`;
+      } catch (err) {
+        makeBtn.disabled = false;
+        makeBtn.textContent = prev;
+        setError(err instanceof Error ? err.message : 'Could not make the PO.');
+      }
+      return;
+    }
+
     const ignoreBtn = target.closest<HTMLButtonElement>('[data-ignore-email]');
     if (ignoreBtn && !ignoreBtn.disabled) {
       const emailId = ignoreBtn.dataset.ignoreEmail;
@@ -631,6 +679,7 @@ const itemMismatches = summary.item_mismatches ?? 0;
     cursor: pointer; min-height: 44px; text-transform: none; letter-spacing: normal; font-weight: 500;
   }
   .diff-check input { width: 18px; height: 18px; flex: none; }
+  .make-po { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
   .link-existing, .assign-vendor { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; flex: 1 1 260px; min-width: 0; }
   .link-existing select, .assign-vendor select { flex: 1 1 200px; min-width: 0; }
   .load-more { display: flex; justify-content: center; padding-top: 0.5rem; }
