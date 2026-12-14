@@ -328,7 +328,7 @@ interface Missed {
             {websiteLate.length > 0 ? (
               <>
                 <h3>{websiteLate.length === 1 ? 'A piece in stock isn’t on the website' : `${websiteLate.length} pieces in stock aren’t on the website`}</h3>
-                <p>{websiteLate.slice(0, 3).map((m, i) => <>{i > 0 && ', '}<a href={`https://admin.shopify.com/store/sunnyandranney/products?query=${encodeURIComponent(m.handle)}`} target="_blank" rel="noopener">{m.title}</a></>)}{websiteLate.length > 3 ? ` and ${websiteLate.length - 3} more. ` : '. '}The website puts Active pieces on by itself; one that stays off needs a look in Shopify.</p>
+                <p>{websiteLate.slice(0, 3).map((m, i) => <>{i > 0 && ', '}{m.title}</>)}{websiteLate.length > 3 ? ` and ${websiteLate.length - 3} more. ` : '. '}The website puts Active pieces on by itself, so one that stays off needs its status set to Active.</p>
               </>
             ) : (
               <>

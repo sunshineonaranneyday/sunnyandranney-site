@@ -229,7 +229,7 @@ const short = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', m
             <p class="stat-value">{pct(g.gave_rate)}</p>
             <p class="stat-note">
               {g.sales ? <>{g.sales_with_gift.toLocaleString('en-US')} of {plural(g.sales, 'sale')}</> : 'No sales yet'}
-              {shop && <> · Shopify {pct(shop.overall.rate)}</>}
+              {shop && <> · old register {pct(shop.overall.rate)}</>}
             </p>
           </div>
           <div class="stat">
@@ -251,7 +251,7 @@ const short = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', m
         {
           shop && (
             <p class="baseline">
-              <strong>Against Shopify:</strong> {shop.overall.with_gift.toLocaleString('en-US')} of {plural(shop.overall.sales, 'sale')} that bought something
+              <strong>On the old register:</strong> {shop.overall.with_gift.toLocaleString('en-US')} of {plural(shop.overall.sales, 'sale')} that bought something
               ({pct(shop.overall.rate)}) included a gift, plus {plural(shop.overall.gift_only, 'gift')} on {shop.overall.gift_only === 1 ? 'its' : 'their'} own:
               {' '}{money(shop.overall.gift_cents)} from {shop.overall.since && short.format(new Date(shop.overall.since))} to {shop.overall.until && short.format(new Date(shop.overall.until))}.
               {shop.same_month_last_year && (
