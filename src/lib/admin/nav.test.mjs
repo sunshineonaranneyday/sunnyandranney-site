@@ -115,7 +115,7 @@ test('a sub-page lives under its parent, so the parent opens on it', () => {
 test('a page opened from a button is under its page, so that page lights up, and ⌘K finds it', () => {
   const links = navFor(PEOPLE.owner).sections.flatMap((section) => section.links);
   const found = links.flatMap((link) => (link.found ?? []).map((page) => ({ page, link })));
-  assert.deepEqual(found.map(({ page }) => page.label), ['What to buy', 'Transfers']);
+  assert.deepEqual(found.map(({ page }) => page.label), ['What to buy', 'Transfers', 'Customer pickups']);
   for (const { page, link } of found) assert.equal(currentHref(page.href, allLinks(navFor(PEOPLE.owner))), link.href);
   assert.match(LAYOUT, /data-found=\{link\.found && JSON\.stringify\(link\.found\)\}/);
 });
