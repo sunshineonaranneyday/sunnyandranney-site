@@ -9,6 +9,7 @@ import { emailNeeds, emailToWorkOn, sendLabel, thisWeeksSend } from '@/lib/sunny
 import { getWeek, wentOut } from '@/lib/sunny-side/week-store.mjs';
 import { medusaConfigured, medusaJson } from '@/lib/medusa-admin';
 import { pickupAttentionCount, type PickupSummary } from '@/lib/pickups';
+import { orderEmailAttentionCount, type OrderEmailSummary } from '@/lib/order-emails';
 
 const admin = Astro.locals.admin;
 if (!admin) return new Response('Not authorized', { status: 403 });
@@ -37,27 +38,49 @@ const websiteCheck: Coverage | null = (() => { try { return coverageRow?.value ?
 const websiteLate = websiteCheck?.late ?? [];
 const websiteStale = websiteCheck?.checkedAt ? Date.parse(now) - Date.parse(websiteCheck.checkedAt) > 36 * 3_600_000 : false;
 const websiteProblem = websiteLate.length > 0 || Boolean(websiteCheck?.error) || websiteStale;
-// Customer pickups ready for collection and any damaged special orders, from Medusa.
-// Bounded to 1.5s with AbortSignal.timeout so Today never waits on Medusa, and reports failure cleanly.
-const pickupCheck = await (async (): Promise<{ summary: PickupSummary | null; failed: boolean }> => {
-  const env = Astro.locals.runtime.env;
-  if (!medusaConfigured(env)) return { summary: null, failed: false };
-  try {
-    const res = await medusaJson<{ summary: PickupSummary }>(env, 'warehouse/pickups', {
-      search: '?summary=1',
-      signal: AbortSignal.timeout(1_500),
-    });
-    return { summary: res.summary ?? null, failed: false };
-  } catch (err) {
-    console.error('Today pickup summary:', err);
-    return { summary: null, failed: true };
-  }
-})();
+// Customer pickups and tracked order emails from Medusa, fetched together so worst-case wait stays at 1.5s.
+const [pickupCheck, orderEmailCheck] = await Promise.all([
+  (async (): Promise<{ summary: PickupSummary | null; failed: boolean }> => {
+    const env = Astro.locals.runtime.env;
+    if (!medusaConfigured(env)) return { summary: null, failed: false };
+    try {
+      const res = await medusaJson<{ summary: PickupSummary }>(env, 'warehouse/pickups', {
+        search: '?summary=1',
+        signal: AbortSignal.timeout(1_500),
+      });
+      return { summary: res.summary ?? null, failed: false };
+    } catch (err) {
+      console.error('Today pickup summary:', err);
+      return { summary: null, failed: true };
+    }
+  })(),
+  (async (): Promise<{ summary: OrderEmailSummary | null; failed: boolean }> => {
+    const env = Astro.locals.runtime.env;
+    if (!medusaConfigured(env)) return { summary: null, failed: false };
+    try {
+      const res = await medusaJson<{ summary: OrderEmailSummary }>(env, 'purchasing/order-emails', {
+        search: '?summary=1',
+        signal: AbortSignal.timeout(1_500),
+      });
+      return { summary: res.summary ?? null, failed: false };
+    } catch (err) {
+      console.error('Today order emails summary:', err);
+      return { summary: null, failed: true };
+    }
+  })(),
+]);
 const pickupSummary = pickupCheck.summary;
 const pickupsFailed = pickupCheck.failed;
 const pickupsDamaged = pickupSummary?.damaged ?? 0;
 const pickupsReady = pickupSummary?.ready ?? 0;
 const pickupsNeedCall = pickupSummary?.needs_call ?? 0;
+
+const orderEmailSummary = orderEmailCheck.summary;
+const orderEmailsFailed = orderEmailCheck.failed;
+const orderEmailsReview = orderEmailSummary?.needs_review ?? 0;
+const orderEmailsMissingPo = orderEmailSummary?.missing_po ?? 0;
+const orderEmailsDateUpdates = orderEmailSummary?.date_updates ?? 0;
+const orderEmailsMismatches = orderEmailSummary?.item_mismatches ?? 0;
 const emailDays = Math.round((Date.parse(emailSend) - Date.parse(todayDate)) / 86400000);
 const emailWhen =
   emailDays < 0 ? 'Its Tuesday has passed, but it can still go out by Saturday' : emailDays === 0 ? 'It usually goes out today' : emailDays === 1 ? 'It usually goes out tomorrow' : `It usually goes out in ${emailDays} days`;
@@ -80,7 +103,7 @@ const hoursLink = (item: { id: string; clockInAt: string }) => `/admin/hours/?we
 const readyMinutes = t.ready.reduce((sum: number, item: { minutes: number }) => sum + item.minutes, 0);
 const readyPeople = [...new Set(t.ready.map((item: { name: string }) => item.name))] as string[];
 const overtime = t.week.filter((p: { overtimeRisk: boolean }) => p.overtimeRisk);
-const attention = t.missedClockOuts.length + t.ready.length + t.needsLook.length + t.lateOrMissing.length + overtime.length + (specialMissing ? 1 : 0) + (websiteProblem ? 1 : 0) + pickupAttentionCount(pickupSummary);
+const attention = t.missedClockOuts.length + t.ready.length + t.needsLook.length + t.lateOrMissing.length + overtime.length + (specialMissing ? 1 : 0) + (websiteProblem ? 1 : 0) + pickupAttentionCount(pickupSummary) + orderEmailAttentionCount(orderEmailSummary);
 const weekScale = Math.max(40 * 60, ...t.week.map((p: { projectedMinutes: number }) => p.projectedMinutes));
 const pct = (minutes: number) => `${Math.min(100, (minutes / weekScale) * 100).toFixed(2)}%`;
 const fortyAt = pct(40 * 60);
@@ -252,6 +275,44 @@ interface Missed {
           </div>
           <div class="task-actions">
             <a class="btn btn-small" href="/admin/receiving/pickups/">See pickups</a>
+          </div>
+        </article>
+      )}
+
+      {orderEmailsFailed && (
+        <article class="task task-quiet" id="order-emails-failed-task">
+          <span class="task-icon" aria-hidden="true"><Fragment set:html={svg('mail', 20)} /></span>
+          <div class="task-body">
+            <h3>Couldn't check order emails</h3>
+            <p>Medusa didn't answer in time, so unverified order confirmations aren't shown here.</p>
+          </div>
+          <div class="task-actions">
+            <a class="btn btn-small" href="/admin/buying/order-emails/">Open order emails</a>
+          </div>
+        </article>
+      )}
+
+      {orderEmailsReview > 0 && (
+        <article class:list={['task', orderEmailsMissingPo > 0 || orderEmailsMismatches > 0 ? 'task-urgent' : 'task-warn']} id="order-emails-task">
+          <span class="task-icon" aria-hidden="true"><Fragment set:html={svg('mail', 20)} /></span>
+          <div class="task-body">
+            <h3>{orderEmailsReview === 1 ? '1 order email to verify' : `${orderEmailsReview} order emails to verify`}</h3>
+            <p>
+              {[
+                orderEmailsMissingPo > 0 ? `${orderEmailsMissingPo} not in system yet` : null,
+                orderEmailsMismatches > 0
+                  ? (orderEmailsMismatches === 1 ? '1 with item differences' : `${orderEmailsMismatches} with item differences`)
+                  : null,
+                orderEmailsDateUpdates > 0
+                  ? (orderEmailsDateUpdates === 1 ? '1 with a delivery date update' : `${orderEmailsDateUpdates} with delivery date updates`)
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ') || 'Confirm vendor orders and approximate delivery dates.'}
+            </p>
+          </div>
+          <div class="task-actions">
+            <a class="btn btn-small" href="/admin/buying/order-emails/">Review order emails</a>
           </div>
         </article>
       )}

@@ -1,0 +1,15 @@
+name = "order-emails"
+main = "src/index.ts"
+compatibility_date = "2026-01-14"
+workers_dev = false
+preview_urls = false
+
+[observability]
+enabled = true
+
+[vars]
+# Configure Cloudflare Email Routing to forward orders@sunnyandranney.com to this worker.
+# Set secrets in Cloudflare (never in local files):
+#   npx wrangler secret put MEDUSA_BACKEND_URL --config workers/order-emails/wrangler.toml
+#   npx wrangler secret put MEDUSA_ADMIN_KEY --config workers/order-emails/wrangler.toml
+#   npx wrangler secret put FORWARD_TO_EMAIL --config workers/order-emails/wrangler.toml  (optional)
