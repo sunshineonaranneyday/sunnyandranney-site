@@ -65,6 +65,15 @@ export interface InboundOrderEmail {
       expected_on: string | null;
     }[];
   } | null;
+  /** Medusa's word on making a PO from it. */
+  po_plan?: {
+    made_po: boolean;
+    waits_because: string | null;
+    can_make: boolean;
+    blocked: string | null;
+    asks_new_po: boolean;
+    asks_ships_to: boolean;
+  };
   candidate_pos: {
     id: string;
     display_number: string;
@@ -81,6 +90,7 @@ export interface OrderEmailSummary {
   date_updates: number;
   missing_items: number;
   item_mismatches?: number;
+  new_items_to_add?: number;
   matched: number;
   ignored: number;
   other_mail?: number;
@@ -93,6 +103,21 @@ export const KIND_LABEL: Record<OrderEmailKind, string> = {
   invoice: 'Invoice',
   unknown: 'Vendor email',
 };
+
+/** The email made its PO, by itself or from Make the PO. */
+export function emailMadePo(email: Pick<InboundOrderEmail, 'po_plan'>): boolean {
+  return Boolean(email.po_plan?.made_po);
+}
+
+/** Make the PO is offered: Medusa says a person can make it, once they say what it asks. */
+export function emailCanMakePo(email: Pick<InboundOrderEmail, 'po_plan'>): boolean {
+  return Boolean(email.po_plan?.can_make);
+}
+
+/** Items on the email that aren't in the catalog, so can't be on its PO yet. */
+export function emailNewItems(email: Pick<InboundOrderEmail, 'items'>): ParsedOrderEmailItem[] {
+  return (email.items ?? []).filter((item) => !item.in_catalog);
+}
 
 export function emailNeedsPo(email: Pick<InboundOrderEmail, 'status' | 'purchase_order_id' | 'matched_po'>): boolean {
   return email.status === 'needs_review' && !email.purchase_order_id && !email.matched_po;
@@ -128,6 +153,7 @@ export function emailBadgeInfo(email: InboundOrderEmail): { label: string; cls: 
     return email.reviewed_by ? { label: 'Ignored', cls: 'badge-muted' } : { label: 'Other mail', cls: 'badge-muted' };
   }
   if (emailNeedsPo(email)) return { label: 'Not in system yet', cls: 'badge-alert' };
+  if (emailMadePo(email) && emailMissingCatalogCount(email) > 0) return { label: 'New items to add', cls: 'badge-pending' };
   if (emailPoMismatchCount(email) > 0) return { label: 'Items differ', cls: 'badge-alert' };
   if (emailHasDateChange(email)) return { label: 'New delivery date', cls: 'badge-pending' };
   if (emailHasConfChange(email)) return { label: 'New confirmation #', cls: 'badge-pending' };
@@ -139,7 +165,8 @@ export function orderEmailStats(emails: InboundOrderEmail[]): OrderEmailSummary 
   const missingPo = needsReview.filter((e) => emailNeedsPo(e));
   const dateUpdates = needsReview.filter((e) => emailHasDateChange(e));
   const missingItems = needsReview.filter((e) => emailMissingCatalogCount(e) > 0);
-  const itemMismatches = needsReview.filter((e) => emailPoMismatchCount(e) > 0);
+  const newItemsToAdd = needsReview.filter((e) => emailMadePo(e) && emailMissingCatalogCount(e) > 0);
+  const itemMismatches = needsReview.filter((e) => !newItemsToAdd.includes(e) && emailPoMismatchCount(e) > 0);
   return {
     total: emails.length,
     needs_review: needsReview.length,
@@ -147,6 +174,7 @@ export function orderEmailStats(emails: InboundOrderEmail[]): OrderEmailSummary 
     date_updates: dateUpdates.length,
     missing_items: missingItems.length,
     item_mismatches: itemMismatches.length,
+    new_items_to_add: newItemsToAdd.length,
     matched: emails.filter((e) => e.status === 'matched').length,
     ignored: emails.filter((e) => e.status === 'ignored' && Boolean(e.reviewed_by)).length,
     other_mail: emails.filter((e) => e.status === 'ignored' && !e.reviewed_by).length,

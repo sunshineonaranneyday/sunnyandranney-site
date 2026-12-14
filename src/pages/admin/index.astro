@@ -81,6 +81,7 @@ const orderEmailsReview = orderEmailSummary?.needs_review ?? 0;
 const orderEmailsMissingPo = orderEmailSummary?.missing_po ?? 0;
 const orderEmailsDateUpdates = orderEmailSummary?.date_updates ?? 0;
 const orderEmailsMismatches = orderEmailSummary?.item_mismatches ?? 0;
+const orderEmailsNewItems = orderEmailSummary?.new_items_to_add ?? 0;
 const emailDays = Math.round((Date.parse(emailSend) - Date.parse(todayDate)) / 86400000);
 const emailWhen =
   emailDays < 0 ? 'Its Tuesday has passed, but it can still go out by Saturday' : emailDays === 0 ? 'It usually goes out today' : emailDays === 1 ? 'It usually goes out tomorrow' : `It usually goes out in ${emailDays} days`;
@@ -302,6 +303,9 @@ interface Missed {
                 orderEmailsMissingPo > 0 ? `${orderEmailsMissingPo} not in system yet` : null,
                 orderEmailsMismatches > 0
                   ? (orderEmailsMismatches === 1 ? '1 with item differences' : `${orderEmailsMismatches} with item differences`)
+                  : null,
+                orderEmailsNewItems > 0
+                  ? (orderEmailsNewItems === 1 ? '1 with new items to add' : `${orderEmailsNewItems} with new items to add`)
                   : null,
                 orderEmailsDateUpdates > 0
                   ? (orderEmailsDateUpdates === 1 ? '1 with a delivery date update' : `${orderEmailsDateUpdates} with delivery date updates`)
