@@ -5,7 +5,7 @@ import PrinterState from '@/components/admin/PrinterState.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
-import { PRINTER_TITLE, printerState, printersUnanswered, seenWords, stockWords, type PrintKind, type PrintersAnswer } from '@/lib/printers';
+import { PRINTER_TITLE, atRegister, printerState, printersUnanswered, seenWords, stockWords, type PrintKind, type PrintersAnswer } from '@/lib/printers';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -56,15 +56,15 @@ function printsText(kinds: PrintKind[]) {
       {!problem && (
         <p class="muted">
           {answer.set_up
-            ? 'Labels print straight from any phone, iPad or computer. Each printer keeps itself connected, so there’s nothing to pair.'
-            : 'Once printing is switched on, labels print straight from any phone, iPad or computer, with nothing to pair.'}
+            ? 'The warehouse’s labels print straight from any phone, iPad or computer: its printer keeps itself connected, so there’s nothing to pair. The store’s price tags print from the registers.'
+            : 'Once printing is switched on, the warehouse’s labels print straight from any phone, iPad or computer, with nothing to pair. The store’s price tags print from the registers.'}
         </p>
       )}
     </div>
   </div>
   {problem && <div class="notice" data-retry={retry ? '' : undefined}><span>{problem}</span></div>}
   {!problem && !answer.set_up && (
-    <div class="notice notice-info"><span>Printing straight to the printers isn’t switched on yet. Until it is, each delivery’s labels download as a file.</span></div>
+    <div class="notice notice-info"><span>Printing straight to the warehouse printer isn’t switched on yet. Until it is, its labels download as a file.</span></div>
   )}
   {!problem && answer.set_up && (
     <div role="status"><div class="notice" data-unreachable hidden={answer.reachable}><span>The printers can’t be checked right now. This page tries again on its own.</span></div></div>
@@ -84,13 +84,20 @@ function printsText(kinds: PrintKind[]) {
           </header>
 
           <dl class="facts">
+            {p.model && <div><dt>Printer</dt><dd>{p.model}</dd></div>}
             <div><dt>Prints</dt><dd>{printsText(p.prints)}</dd></div>
             <div><dt>Labels</dt><dd data-stock>{stockWords(p.stock)}</dd></div>
             {/* Unknown while the printers can't be checked: the notice and the state say so once. */}
-            <div data-seen-row hidden={!answer.reachable}><dt>Last seen</dt><dd data-seen>{seenWords(p)}</dd></div>
+            {!atRegister(p) && <div data-seen-row hidden={!answer.reachable}><dt>Last seen</dt><dd data-seen>{seenWords(p)}</dd></div>}
           </dl>
 
-          {/* Whether it's set up isn't known while the printers can't be checked, and its file can't be made then. */}
+          {atRegister(p) ? (
+            <p class="register muted">
+              The registers print the price tags on it over the store’s Wi‑Fi: open the menu, then Print price tags. Give it a fixed address in
+              the store’s router, and type that address in on each register the first time.
+            </p>
+          ) : (
+          /* Whether it's set up isn't known while the printers can't be checked, and its file can't be made then. */
           <details class="setup" data-setup hidden={!answer.reachable} open={answer.reachable && !p.set_up}>
             <summary data-setup-words>{p.set_up ? 'Set it up again' : 'Set it up'}</summary>
             <ol class="steps">
@@ -105,6 +112,7 @@ function printsText(kinds: PrintKind[]) {
             </ol>
             <p class="muted small">The file holds the printer’s own password. Send it only to this printer, and don’t share it.</p>
           </details>
+          )}
         </article>
       );
     })}
@@ -112,7 +120,7 @@ function printsText(kinds: PrintKind[]) {
 </AdminBase>
 
 <script>
-  import { downloadFile, inOrder, printerState, reloadOnceAnswered, seenWords, showState, stockWords, type PrintersAnswer } from '@/lib/printers';
+  import { atRegister, downloadFile, inOrder, printerState, reloadOnceAnswered, seenWords, showState, stockWords, type PrintersAnswer } from '@/lib/printers';
 
   const list = document.querySelector<HTMLElement>('.printers');
   const live = list?.hasAttribute('data-live') ? list : null;
@@ -124,6 +132,8 @@ function printsText(kinds: PrintKind[]) {
       const p = answer.printers.find((x) => x.name === card.dataset.printer);
       const state = printerState(p, answer);
       showState(card, state);
+      // The register prints on it: the hub has nothing more to say about it.
+      if (atRegister(p)) continue;
       // When it was last seen, "Now" for one that's connected, isn't known while the printers can't be checked.
       const seenRow = card.querySelector<HTMLElement>('[data-seen-row]');
       if (seenRow) seenRow.hidden = !answer.reachable || !p;
@@ -230,6 +240,7 @@ function printsText(kinds: PrintKind[]) {
   .steps li::marker { font-weight: 700; color: var(--ink-3); }
   .steps .btn { margin-top: 0.5rem; display: flex; width: fit-content; }
   .small { font-size: 0.8125rem; }
+  .register { border-top: 1px solid var(--line); padding-top: 0.875rem; font-size: 0.9375rem; line-height: 1.5; }
   @media (prefers-reduced-motion: reduce) {
     .setup summary::before { transition: none; }
   }
