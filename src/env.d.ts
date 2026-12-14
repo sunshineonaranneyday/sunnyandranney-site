@@ -33,6 +33,11 @@ declare namespace Cloudflare {
     /** The Medusa backend the buying and warehouse pages call, and its secret admin key. */
     MEDUSA_BACKEND_URL?: string;
     MEDUSA_ADMIN_KEY?: string;
+    /**
+     * The key SOARD's site (sunshineonaranneyday.com/api/store-receipts) takes to put a store-buy receipt on its
+     * Mercury card charge: the store's buys go on SOARD's cards. The same secret is on the SOARD site.
+     */
+    STORE_RECEIPTS_KEY?: string;
     /** Photos uploaded for the weekly email (src/lib/sunny-side/photo-store.mjs). */
     PHOTOS?: R2Bucket;
     /**
