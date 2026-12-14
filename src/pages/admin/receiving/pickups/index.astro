@@ -1,0 +1,327 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { day } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import {
+  pickupItemsText,
+  pickupNoticeSummary,
+  pickupStats,
+  type AdminPickup,
+  type DamagedSpecialOrder,
+} from '@/lib/pickups';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const VIEWS = {
+  ready: {
+    label: 'Ready for pickup',
+    emptyTitle: 'No pickups waiting right now',
+    emptyBody: 'When a customer order arrives or is staged, it appears here with text and email notice status.',
+  },
+  needs_call: {
+    label: 'Needs call',
+    emptyTitle: 'Nobody needs a call',
+    emptyBody: 'Every ready customer has been texted, emailed, or already marked called.',
+  },
+  waiting_transfer: {
+    label: 'Waiting for truck',
+    emptyTitle: 'Nothing waiting for the store truck',
+    emptyBody: 'Customer orders received at the warehouse for store pickup appear here until they arrive at the store.',
+  },
+  all: {
+    label: 'All open',
+    emptyTitle: 'No open customer pickups',
+    emptyBody: 'Open pickups waiting to be staged, transferred, or collected will appear here.',
+  },
+} as const;
+type View = keyof typeof VIEWS;
+const rawView = Astro.url.searchParams.get('view') ?? 'ready';
+const activeView: View = Object.hasOwn(VIEWS, rawView) ? (rawView as View) : 'ready';
+
+let allPickups: AdminPickup[] = [];
+let damaged: DamagedSpecialOrder[] = [];
+let problem = '';
+if (!medusaConfigured(env)) {
+  problem = 'not-connected';
+} else {
+  try {
+    const res = await medusaJson<{ pickups: AdminPickup[]; damaged_special_orders: DamagedSpecialOrder[] }>(
+      env,
+      'warehouse/pickups',
+    );
+    allPickups = (res.pickups ?? []).filter((p) => p.status === 'open');
+    damaged = res.damaged_special_orders ?? [];
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+
+const stats = pickupStats(allPickups, damaged);
+const filtered = allPickups.filter((p) => {
+  if (activeView === 'ready') return p.ready;
+  if (activeView === 'needs_call') return p.ready && pickupNoticeSummary(p).needsCall;
+  if (activeView === 'waiting_transfer') return p.waiting_transfer;
+  return true;
+});
+const counts: Record<View, number> = {
+  ready: stats.ready,
+  needs_call: stats.needsCall,
+  waiting_transfer: stats.waitingTransfer,
+  all: stats.total,
+};
+const telHref = (phone: string) => `tel:${phone.replace(/[^\d+]/g, '')}`;
+---
+
+<AdminBase title="Customer pickups">
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/receiving/"><Fragment set:html={svg('left', 16)} />Receiving</a>
+      <h1>Customer pickups</h1>
+      <p class="muted">Customer orders waiting to be collected at the store or warehouse, with text and email notice status.</p>
+    </div>
+    <div class="page-actions">
+      <a class="btn" href="/admin/receiving/transfers/">Transfers</a>
+    </div>
+  </div>
+
+  {
+    problem === 'not-connected' && (
+      <div class="notice">
+        <span>
+          Customer pickups run on the Medusa backend, which this admin isn't connected to yet. Set <code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>.
+        </span>
+      </div>
+    )
+  }
+  {problem && problem !== 'not-connected' && <div class="notice"><span>Couldn't load pickups: {problem}</span></div>}
+
+  {
+    !problem && (
+      <>
+        {damaged.length > 0 && (
+          <section class="card damaged-card" aria-labelledby="damaged-title">
+            <h2 id="damaged-title">
+              {damaged.length === 1 ? '1 customer special order arrived damaged' : `${damaged.length} customer special orders arrived damaged`}
+            </h2>
+            <p class="muted">The customer was not sent a ready notice. Contact the customer and review replacement or reorder.</p>
+            <ul class="damaged-list">
+              {damaged.map((item) => (
+                <li>
+                  <div>
+                    <b>{item.title}</b> <span class="badge badge-damaged">{item.damaged} damaged</span>
+                    <div class="sub contact-line">
+                      {item.customer_name && <span>{item.customer_name}</span>}
+                      {item.customer_phone && (
+                        <a class="contact-link" href={telHref(item.customer_phone)}>{item.customer_phone}</a>
+                      )}
+                      {item.customer_email && (
+                        <a class="contact-link" href={`mailto:${item.customer_email}`}>{item.customer_email}</a>
+                      )}
+                      {item.receipt_number && <span>Receipt {item.receipt_number}</span>}
+                      {item.purchase_order_number && <span>{item.purchase_order_number}</span>}
+                    </div>
+                  </div>
+                  {item.purchase_order_id && (
+                    <a class="btn btn-small" href={`/admin/buying/${item.purchase_order_id}/`}>
+                      Open {item.purchase_order_number ?? 'PO'}
+                    </a>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <div class="stats">
+          <div class:list={['stat', { 'stat-accent': stats.ready > 0 }]}>
+            <p class="stat-label">Ready for pickup</p>
+            <p class="stat-value">{stats.ready}</p>
+            <p class="stat-note">{stats.notified} notified or called</p>
+          </div>
+          <div class:list={['stat', { 'stat-accent': stats.needsCall > 0 }]}>
+            <p class="stat-label">Needs a call</p>
+            <p class="stat-value">{stats.needsCall}</p>
+            <p class="stat-note">no email or text sent</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Waiting for store truck</p>
+            <p class="stat-value">{stats.waitingTransfer}</p>
+            <p class="stat-note">at warehouse, customer picks up at store</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Damaged special orders</p>
+            <p class="stat-value">{stats.damaged}</p>
+            <p class="stat-note">customer not told yet</p>
+          </div>
+        </div>
+
+        <nav class="views" aria-label="Filter pickups">
+          {(Object.keys(VIEWS) as View[]).map((key) => (
+            <a
+              href={key === 'ready' ? '/admin/receiving/pickups/' : `/admin/receiving/pickups/?view=${key}`}
+              class="view-chip"
+              aria-current={key === activeView ? 'page' : undefined}
+            >
+              {VIEWS[key].label}
+              <span class="view-count">{counts[key]}</span>
+            </a>
+          ))}
+        </nav>
+
+        <p class="form-error" id="pickup-error" role="alert"></p>
+
+        {filtered.length === 0 ? (
+          <div class="card empty">
+            <div class="empty-icon"><Fragment set:html={svg('box', 24)} /></div>
+            <h2>{VIEWS[activeView].emptyTitle}</h2>
+            <p>{VIEWS[activeView].emptyBody}</p>
+          </div>
+        ) : (
+          <div class="card">
+            <div class="table-scroll">
+              <table class="pk-table">
+                <thead>
+                  <tr>
+                    <th>Customer</th>
+                    <th>Items</th>
+                    <th>Pickup place</th>
+                    <th>Customer notice</th>
+                    <th>{activeView === 'waiting_transfer' ? 'Ordered' : 'Ready since'}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((p) => {
+                    const notice = pickupNoticeSummary(p);
+                    const badgeClass =
+                      notice.tone === 'good'
+                        ? 'badge badge-approved'
+                        : notice.tone === 'warn'
+                          ? 'badge badge-pending'
+                          : 'badge badge-sent';
+                    const sinceDate = activeView === 'waiting_transfer' ? p.created_at : (p.ready_at ?? null);
+                    return (
+                      <tr data-pickup-id={p.id}>
+                        <td>
+                          <div class="who">{p.customer?.name ?? 'No customer on file'}</div>
+                          <div class="sub contact-line">
+                            {p.customer?.phone && (
+                              <a class="contact-link" href={telHref(p.customer.phone)}>{p.customer.phone}</a>
+                            )}
+                            {p.customer?.email && (
+                              <a class="contact-link" href={`mailto:${p.customer.email}`}>{p.customer.email}</a>
+                            )}
+                            {!p.customer?.phone && !p.customer?.email && <span>No contact on file</span>}
+                          </div>
+                        </td>
+                        <td>
+                          <div class="who">{pickupItemsText(p.lines)}</div>
+                          <div class="sub">
+                            Receipt {p.receipt_number}
+                            {p.notes ? ` · ${p.notes}` : ''}
+                          </div>
+                        </td>
+                        <td class="nowrap">
+                          <div class="who">{p.collect_location_name}</div>
+                          <div class="sub">
+                            {p.waiting_transfer
+                              ? `Currently at ${p.location_name}`
+                              : p.due_on
+                                ? `${day(p.due_on)}${p.due_window ? ` · ${p.due_window}` : ''}`
+                                : 'Ready when they are'}
+                          </div>
+                        </td>
+                        <td class="nowrap">
+                          <div class="notice-cell">
+                            <span class={badgeClass} data-notice-badge>{notice.label}</span>
+                            {notice.needsCall && (
+                              <button type="button" class="btn btn-small" data-mark-called={p.id}>
+                                Mark called
+                              </button>
+                            )}
+                          </div>
+                          {notice.staffAlerted && <div class="sub">Office emailed</div>}
+                          {!notice.staffAlerted && notice.staffAlertFailed && <div class="sub warn-text">Office email failed</div>}
+                        </td>
+                        <td class="nowrap">{sinceDate ? day(sinceDate) : '—'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </>
+    )
+  }
+</AdminBase>
+
+<script>
+  const errEl = document.getElementById('pickup-error');
+  document.addEventListener('click', async (event) => {
+    const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-mark-called]');
+    if (!btn || btn.disabled) return;
+    const id = btn.dataset.markCalled;
+    if (!id) return;
+    if (errEl) errEl.textContent = '';
+    btn.disabled = true;
+    const prev = btn.textContent;
+    btn.textContent = 'Saving...';
+    try {
+      const res = await fetch(`/api/admin/medusa/warehouse/pickups/${encodeURIComponent(id)}/called/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(body?.message || `Could not save (${res.status})`);
+      }
+      window.location.reload();
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = prev;
+      if (errEl) errEl.textContent = err instanceof Error ? err.message : 'Could not mark pickup as called.';
+    }
+  });
+</script>
+
+<style>
+  .page-header > div:first-child { flex: 1 1 320px; }
+  .damaged-card {
+    border: 1px solid color-mix(in srgb, var(--red) 45%, var(--line));
+    background: color-mix(in srgb, var(--red-soft) 55%, var(--panel));
+    margin-bottom: 1rem;
+  }
+  .damaged-list { list-style: none; display: grid; gap: 0.625rem; margin-top: 0.75rem; }
+  .damaged-list li {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem;
+    padding: 0.75rem; border-radius: 10px; background: var(--panel);
+  }
+  .badge-damaged {
+    background: var(--red-soft);
+    color: var(--red);
+    text-decoration: none;
+  }
+  .contact-line { display: flex; flex-wrap: wrap; gap: 0.25rem 0.625rem; }
+  .contact-link { color: var(--sky); text-decoration: none; }
+  .contact-link:hover { text-decoration: underline; }
+  .notice-cell { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+  .warn-text { color: var(--red); }
+  .views { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
+  .view-chip {
+    display: inline-flex; align-items: center; gap: 0.5rem; min-height: 40px; padding: 0 0.875rem;
+    border-radius: 999px; background: var(--sunk); color: var(--ink-2); font-weight: 600; font-size: 0.9375rem;
+    text-decoration: none; box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .view-chip[aria-current='page'] { background: var(--ink); color: var(--bg); box-shadow: none; }
+  .view-count { font-size: 0.8125rem; opacity: 0.7; font-variant-numeric: tabular-nums; }
+  .who { font-weight: 600; color: var(--ink); }
+  .sub { font-size: 0.8125rem; color: var(--ink-3); margin-top: 0.125rem; }
+  .nowrap { white-space: nowrap; }
+</style>

@@ -7,6 +7,8 @@ import { initials, svg, tone } from '@/lib/admin-ui';
 import { STORE_TIME_ZONE, workweekStart, localDate, utcToLocalInput } from '@/lib/time-clock/hours.mjs';
 import { emailNeeds, emailToWorkOn, sendLabel, thisWeeksSend } from '@/lib/sunny-side/special.mjs';
 import { getWeek, wentOut } from '@/lib/sunny-side/week-store.mjs';
+import { medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { pickupAttentionCount, type PickupSummary } from '@/lib/pickups';
 
 const admin = Astro.locals.admin;
 if (!admin) return new Response('Not authorized', { status: 403 });
@@ -35,6 +37,27 @@ const websiteCheck: Coverage | null = (() => { try { return coverageRow?.value ?
 const websiteLate = websiteCheck?.late ?? [];
 const websiteStale = websiteCheck?.checkedAt ? Date.parse(now) - Date.parse(websiteCheck.checkedAt) > 36 * 3_600_000 : false;
 const websiteProblem = websiteLate.length > 0 || Boolean(websiteCheck?.error) || websiteStale;
+// Customer pickups ready for collection and any damaged special orders, from Medusa.
+// Bounded to 1.5s with AbortSignal.timeout so Today never waits on Medusa, and reports failure cleanly.
+const pickupCheck = await (async (): Promise<{ summary: PickupSummary | null; failed: boolean }> => {
+  const env = Astro.locals.runtime.env;
+  if (!medusaConfigured(env)) return { summary: null, failed: false };
+  try {
+    const res = await medusaJson<{ summary: PickupSummary }>(env, 'warehouse/pickups', {
+      search: '?summary=1',
+      signal: AbortSignal.timeout(1_500),
+    });
+    return { summary: res.summary ?? null, failed: false };
+  } catch (err) {
+    console.error('Today pickup summary:', err);
+    return { summary: null, failed: true };
+  }
+})();
+const pickupSummary = pickupCheck.summary;
+const pickupsFailed = pickupCheck.failed;
+const pickupsDamaged = pickupSummary?.damaged ?? 0;
+const pickupsReady = pickupSummary?.ready ?? 0;
+const pickupsNeedCall = pickupSummary?.needs_call ?? 0;
 const emailDays = Math.round((Date.parse(emailSend) - Date.parse(todayDate)) / 86400000);
 const emailWhen =
   emailDays < 0 ? 'Its Tuesday has passed, but it can still go out by Saturday' : emailDays === 0 ? 'It usually goes out today' : emailDays === 1 ? 'It usually goes out tomorrow' : `It usually goes out in ${emailDays} days`;
@@ -57,7 +80,7 @@ const hoursLink = (item: { id: string; clockInAt: string }) => `/admin/hours/?we
 const readyMinutes = t.ready.reduce((sum: number, item: { minutes: number }) => sum + item.minutes, 0);
 const readyPeople = [...new Set(t.ready.map((item: { name: string }) => item.name))] as string[];
 const overtime = t.week.filter((p: { overtimeRisk: boolean }) => p.overtimeRisk);
-const attention = t.missedClockOuts.length + t.ready.length + t.needsLook.length + t.lateOrMissing.length + overtime.length + (specialMissing ? 1 : 0) + (websiteProblem ? 1 : 0);
+const attention = t.missedClockOuts.length + t.ready.length + t.needsLook.length + t.lateOrMissing.length + overtime.length + (specialMissing ? 1 : 0) + (websiteProblem ? 1 : 0) + pickupAttentionCount(pickupSummary);
 const weekScale = Math.max(40 * 60, ...t.week.map((p: { projectedMinutes: number }) => p.projectedMinutes));
 const pct = (minutes: number) => `${Math.min(100, (minutes / weekScale) * 100).toFixed(2)}%`;
 const fortyAt = pct(40 * 60);
@@ -189,6 +212,49 @@ interface Missed {
           )}
         </article>
       ))}
+
+      {pickupsFailed && (
+        <article class="task task-quiet" id="pickups-failed-task">
+          <span class="task-icon" aria-hidden="true"><Fragment set:html={svg('box', 20)} /></span>
+          <div class="task-body">
+            <h3>Couldn't check customer pickups</h3>
+            <p>Medusa didn't answer in time, so ready pickups and damaged special orders aren't shown here.</p>
+          </div>
+          <div class="task-actions">
+            <a class="btn btn-small" href="/admin/receiving/pickups/">Open pickups</a>
+          </div>
+        </article>
+      )}
+
+      {pickupsDamaged > 0 && (
+        <article class="task task-urgent" id="damaged-pickups-task">
+          <span class="task-icon" aria-hidden="true"><Fragment set:html={svg('alert', 20)} /></span>
+          <div class="task-body">
+            <h3>{pickupsDamaged === 1 ? 'A customer special order arrived damaged' : `${pickupsDamaged} customer special orders arrived damaged`}</h3>
+            <p>The customer was not sent a pickup-ready notice. Contact them and review replacement or reorder.</p>
+          </div>
+          <div class="task-actions">
+            <a class="btn btn-dark btn-small" href="/admin/receiving/pickups/">Review damaged orders</a>
+          </div>
+        </article>
+      )}
+
+      {pickupsReady > 0 && (
+        <article class:list={['task', pickupsNeedCall > 0 ? 'task-warn' : 'task-quiet']} id="ready-pickups-task">
+          <span class="task-icon" aria-hidden="true"><Fragment set:html={svg('box', 20)} /></span>
+          <div class="task-body">
+            <h3>{pickupsReady === 1 ? '1 customer pickup is ready' : `${pickupsReady} customer pickups are ready`}</h3>
+            <p>
+              {pickupsNeedCall > 0
+                ? `${pickupsNeedCall} ${pickupsNeedCall === 1 ? 'customer needs a call' : 'customers need a call'} (no text or email went out).`
+                : 'Customers have been notified automatically.'}
+            </p>
+          </div>
+          <div class="task-actions">
+            <a class="btn btn-small" href="/admin/receiving/pickups/">See pickups</a>
+          </div>
+        </article>
+      )}
 
       {websiteProblem && (
         <article class="task task-urgent" id="website-task">
