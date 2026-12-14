@@ -6,6 +6,7 @@ import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { STATUS, money, whenLabel, daysUntil, type PurchaseOrderSummary, type Vendor } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import type { OrderEmailSummary } from '@/lib/order-emails';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -23,17 +24,20 @@ const current = VIEWS[view] ?? VIEWS.open;
 let orders: PurchaseOrderSummary[] = [];
 let everything: PurchaseOrderSummary[] = [];
 let vendors: Vendor[] = [];
+let emailReviewCount = 0;
 let problem = '';
 if (!medusaConfigured(env)) {
   problem = 'not-connected';
 } else {
   try {
-    const [all, list] = await Promise.all([
+    const [all, list, emailSum] = await Promise.all([
       medusaJson<{ purchase_orders: PurchaseOrderSummary[] }>(env, 'purchasing/orders'),
       medusaJson<{ vendors: Vendor[] }>(env, 'purchasing/vendors'),
+      medusaJson<{ summary: OrderEmailSummary }>(env, 'purchasing/order-emails', { search: '?summary=1' }).catch(() => null),
     ]);
     everything = all.purchase_orders;
     vendors = list.vendors;
+    emailReviewCount = emailSum?.summary?.needs_review ?? 0;
     orders = current.status ? everything.filter((o) => current.status.split(',').includes(o.status)) : everything;
   } catch (err) {
     if (!(err instanceof MedusaProblem)) throw err;
@@ -67,7 +71,9 @@ const counts: Record<View, number> = {
       !problem && (
         <div class="page-actions">
           <a class="btn" href="/admin/buying/order-emails/">
+            <Fragment set:html={svg('mail', 18)} />
             Order emails
+            {emailReviewCount > 0 && <span class="badge badge-pending">{emailReviewCount}</span>}
           </a>
           <a class="btn" href="/admin/receiving/">
             <Fragment set:html={svg('history', 18)} />

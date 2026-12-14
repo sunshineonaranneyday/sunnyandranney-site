@@ -2,6 +2,7 @@
 
 export type OrderEmailKind = 'order_confirmation' | 'shipping_notice' | 'delivery_update' | 'invoice' | 'unknown';
 export type OrderEmailReviewStatus = 'needs_review' | 'matched' | 'ignored';
+export type PoLineMatchStatus = 'matched' | 'qty_differs' | 'not_on_po' | 'unmatched_sku';
 
 export interface ParsedOrderEmailItem {
   sku: string | null;
@@ -10,6 +11,16 @@ export interface ParsedOrderEmailItem {
   unit_cost_cents: number | null;
   variant_id: string | null;
   in_catalog: boolean;
+  po_match?: PoLineMatchStatus;
+  po_quantity?: number | null;
+}
+
+export interface MissingPoLine {
+  id: string;
+  variant_id: string;
+  title: string;
+  vendor_sku: string | null;
+  quantity: number;
 }
 
 export interface InboundOrderEmail {
@@ -31,6 +42,8 @@ export interface InboundOrderEmail {
   carrier: string | null;
   tracking_number: string | null;
   items: ParsedOrderEmailItem[];
+  missing_po_lines?: MissingPoLine[];
+  po_mismatch_count?: number;
   applied_at: string | null;
   applied_by: string | null;
   reviewed_at: string | null;
@@ -43,6 +56,14 @@ export interface InboundOrderEmail {
     expected_on: string | null;
     vendor_confirmation: string | null;
     vendor_name: string;
+    lines?: {
+      id: string;
+      variant_id: string;
+      title: string;
+      vendor_sku: string | null;
+      quantity: number;
+      expected_on: string | null;
+    }[];
   } | null;
   candidate_pos: {
     id: string;
@@ -59,8 +80,10 @@ export interface OrderEmailSummary {
   missing_po: number;
   date_updates: number;
   missing_items: number;
+  item_mismatches?: number;
   matched: number;
   ignored: number;
+  other_mail?: number;
 }
 
 export const KIND_LABEL: Record<OrderEmailKind, string> = {
@@ -76,28 +99,57 @@ export function emailNeedsPo(email: Pick<InboundOrderEmail, 'status' | 'purchase
 }
 
 export function emailHasDateChange(email: Pick<InboundOrderEmail, 'expected_on' | 'matched_po'>): boolean {
-  if (!email.expected_on) return false;
-  if (!email.matched_po) return true;
+  if (!email.expected_on || !email.matched_po) return false;
   return email.matched_po.expected_on !== email.expected_on;
+}
+
+export function emailHasConfChange(email: Pick<InboundOrderEmail, 'confirmation_number' | 'matched_po'>): boolean {
+  if (!email.confirmation_number || !email.matched_po) return false;
+  const current = (email.matched_po.vendor_confirmation ?? '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+  const next = email.confirmation_number.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+  return Boolean(next) && current !== next;
 }
 
 export function emailMissingCatalogCount(email: Pick<InboundOrderEmail, 'items'>): number {
   return (email.items ?? []).filter((item) => !item.in_catalog).length;
 }
 
+export function emailPoMismatchCount(email: Pick<InboundOrderEmail, 'po_mismatch_count' | 'items' | 'missing_po_lines' | 'matched_po'>): number {
+  if (!email.matched_po) return 0;
+  if (typeof email.po_mismatch_count === 'number') return email.po_mismatch_count;
+  const itemDiffs = (email.items ?? []).filter((i) => i.po_match && i.po_match !== 'matched').length;
+  return itemDiffs + (email.missing_po_lines?.length ?? 0);
+}
+
+/** Exact status badge label & CSS class matching what differs on the email. */
+export function emailBadgeInfo(email: InboundOrderEmail): { label: string; cls: string } {
+  if (email.status === 'matched') return { label: 'Verified', cls: 'badge-approved' };
+  if (email.status === 'ignored') {
+    return email.reviewed_by ? { label: 'Ignored', cls: 'badge-muted' } : { label: 'Other mail', cls: 'badge-muted' };
+  }
+  if (emailNeedsPo(email)) return { label: 'Not in system yet', cls: 'badge-alert' };
+  if (emailPoMismatchCount(email) > 0) return { label: 'Items differ', cls: 'badge-alert' };
+  if (emailHasDateChange(email)) return { label: 'New delivery date', cls: 'badge-pending' };
+  if (emailHasConfChange(email)) return { label: 'New confirmation #', cls: 'badge-pending' };
+  return { label: 'Ready to confirm', cls: 'badge-info' };
+}
+
 export function orderEmailStats(emails: InboundOrderEmail[]): OrderEmailSummary {
   const needsReview = emails.filter((e) => e.status === 'needs_review');
   const missingPo = needsReview.filter((e) => emailNeedsPo(e));
-  const dateUpdates = needsReview.filter((e) => Boolean(e.matched_po) && emailHasDateChange(e));
+  const dateUpdates = needsReview.filter((e) => emailHasDateChange(e));
   const missingItems = needsReview.filter((e) => emailMissingCatalogCount(e) > 0);
+  const itemMismatches = needsReview.filter((e) => emailPoMismatchCount(e) > 0);
   return {
     total: emails.length,
     needs_review: needsReview.length,
     missing_po: missingPo.length,
     date_updates: dateUpdates.length,
     missing_items: missingItems.length,
+    item_mismatches: itemMismatches.length,
     matched: emails.filter((e) => e.status === 'matched').length,
-    ignored: emails.filter((e) => e.status === 'ignored').length,
+    ignored: emails.filter((e) => e.status === 'ignored' && Boolean(e.reviewed_by)).length,
+    other_mail: emails.filter((e) => e.status === 'ignored' && !e.reviewed_by).length,
   };
 }
 

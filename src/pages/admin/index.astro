@@ -38,48 +38,49 @@ const websiteCheck: Coverage | null = (() => { try { return coverageRow?.value ?
 const websiteLate = websiteCheck?.late ?? [];
 const websiteStale = websiteCheck?.checkedAt ? Date.parse(now) - Date.parse(websiteCheck.checkedAt) > 36 * 3_600_000 : false;
 const websiteProblem = websiteLate.length > 0 || Boolean(websiteCheck?.error) || websiteStale;
-// Customer pickups ready for collection and any damaged special orders, from Medusa.
-// Bounded to 1.5s with AbortSignal.timeout so Today never waits on Medusa, and reports failure cleanly.
-const pickupCheck = await (async (): Promise<{ summary: PickupSummary | null; failed: boolean }> => {
-  const env = Astro.locals.runtime.env;
-  if (!medusaConfigured(env)) return { summary: null, failed: false };
-  try {
-    const res = await medusaJson<{ summary: PickupSummary }>(env, 'warehouse/pickups', {
-      search: '?summary=1',
-      signal: AbortSignal.timeout(1_500),
-    });
-    return { summary: res.summary ?? null, failed: false };
-  } catch (err) {
-    console.error('Today pickup summary:', err);
-    return { summary: null, failed: true };
-  }
-})();
+// Customer pickups and tracked order emails from Medusa, fetched together so worst-case wait stays at 1.5s.
+const [pickupCheck, orderEmailCheck] = await Promise.all([
+  (async (): Promise<{ summary: PickupSummary | null; failed: boolean }> => {
+    const env = Astro.locals.runtime.env;
+    if (!medusaConfigured(env)) return { summary: null, failed: false };
+    try {
+      const res = await medusaJson<{ summary: PickupSummary }>(env, 'warehouse/pickups', {
+        search: '?summary=1',
+        signal: AbortSignal.timeout(1_500),
+      });
+      return { summary: res.summary ?? null, failed: false };
+    } catch (err) {
+      console.error('Today pickup summary:', err);
+      return { summary: null, failed: true };
+    }
+  })(),
+  (async (): Promise<{ summary: OrderEmailSummary | null; failed: boolean }> => {
+    const env = Astro.locals.runtime.env;
+    if (!medusaConfigured(env)) return { summary: null, failed: false };
+    try {
+      const res = await medusaJson<{ summary: OrderEmailSummary }>(env, 'purchasing/order-emails', {
+        search: '?summary=1',
+        signal: AbortSignal.timeout(1_500),
+      });
+      return { summary: res.summary ?? null, failed: false };
+    } catch (err) {
+      console.error('Today order emails summary:', err);
+      return { summary: null, failed: true };
+    }
+  })(),
+]);
 const pickupSummary = pickupCheck.summary;
 const pickupsFailed = pickupCheck.failed;
 const pickupsDamaged = pickupSummary?.damaged ?? 0;
 const pickupsReady = pickupSummary?.ready ?? 0;
 const pickupsNeedCall = pickupSummary?.needs_call ?? 0;
 
-// Tracked vendor/Faire order emails needing verification (missing PO or delivery date updates).
-const orderEmailCheck = await (async (): Promise<{ summary: OrderEmailSummary | null; failed: boolean }> => {
-  const env = Astro.locals.runtime.env;
-  if (!medusaConfigured(env)) return { summary: null, failed: false };
-  try {
-    const res = await medusaJson<{ summary: OrderEmailSummary }>(env, 'purchasing/order-emails', {
-      search: '?summary=1',
-      signal: AbortSignal.timeout(1_500),
-    });
-    return { summary: res.summary ?? null, failed: false };
-  } catch (err) {
-    console.error('Today order emails summary:', err);
-    return { summary: null, failed: true };
-  }
-})();
 const orderEmailSummary = orderEmailCheck.summary;
 const orderEmailsFailed = orderEmailCheck.failed;
 const orderEmailsReview = orderEmailSummary?.needs_review ?? 0;
 const orderEmailsMissingPo = orderEmailSummary?.missing_po ?? 0;
 const orderEmailsDateUpdates = orderEmailSummary?.date_updates ?? 0;
+const orderEmailsMismatches = orderEmailSummary?.item_mismatches ?? 0;
 const emailDays = Math.round((Date.parse(emailSend) - Date.parse(todayDate)) / 86400000);
 const emailWhen =
   emailDays < 0 ? 'Its Tuesday has passed, but it can still go out by Saturday' : emailDays === 0 ? 'It usually goes out today' : emailDays === 1 ? 'It usually goes out tomorrow' : `It usually goes out in ${emailDays} days`;
@@ -292,13 +293,16 @@ interface Missed {
       )}
 
       {orderEmailsReview > 0 && (
-        <article class:list={['task', orderEmailsMissingPo > 0 ? 'task-urgent' : 'task-warn']} id="order-emails-task">
+        <article class:list={['task', orderEmailsMissingPo > 0 || orderEmailsMismatches > 0 ? 'task-urgent' : 'task-warn']} id="order-emails-task">
           <span class="task-icon" aria-hidden="true"><Fragment set:html={svg('mail', 20)} /></span>
           <div class="task-body">
             <h3>{orderEmailsReview === 1 ? '1 order email to verify' : `${orderEmailsReview} order emails to verify`}</h3>
             <p>
               {[
                 orderEmailsMissingPo > 0 ? `${orderEmailsMissingPo} not in system yet` : null,
+                orderEmailsMismatches > 0
+                  ? (orderEmailsMismatches === 1 ? '1 with item differences' : `${orderEmailsMismatches} with item differences`)
+                  : null,
                 orderEmailsDateUpdates > 0
                   ? (orderEmailsDateUpdates === 1 ? '1 with a delivery date update' : `${orderEmailsDateUpdates} with delivery date updates`)
                   : null,
