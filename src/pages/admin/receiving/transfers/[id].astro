@@ -1,0 +1,486 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { nameFor, staffDirectory } from '@/lib/admin/staff-names.mjs';
+import { day, money } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import type { PrintersAnswer } from '@/lib/printers';
+import { TRANSFER_STATUS, type TransferDetail } from '@/lib/transfers';
+import '@/lib/transfers.css';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const id = Astro.params.id ?? '';
+const printedCount = Number(Astro.url.searchParams.get('printed') ?? 0);
+let transfer: TransferDetail | null = null;
+let printers: PrintersAnswer = { set_up: false, reachable: false, printers: [] };
+let problem = medusaConfigured(env) ? '' : 'The admin isn’t connected to Medusa yet.';
+if (!problem) {
+  const askedPrinters = medusaJson<PrintersAnswer>(env, 'printers').then(
+    (answer) => answer,
+    () => printers,
+  );
+  try {
+    const res = await medusaJson<{ transfer: TransferDetail }>(env, `warehouse/transfers/${encodeURIComponent(id)}`);
+    transfer = res.transfer;
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    if (err.status === 404) return new Response('No such transfer', { status: 404 });
+    problem = err.message;
+  }
+  const gotPrinters = await Promise.race([askedPrinters, new Promise<null>((late) => setTimeout(late, 1_500, null))]);
+  if (gotPrinters) printers = gotPrinters;
+}
+
+const names = await staffDirectory(env.DB);
+const lines = transfer?.lines ?? [];
+const requested = lines.reduce((sum, l) => sum + l.quantity, 0);
+const shipped = lines.reduce((sum, l) => sum + l.shipped, 0);
+const received = lines.reduce((sum, l) => sum + l.received + l.damaged, 0);
+const inTransit = lines.reduce((sum, l) => sum + l.in_transit, 0);
+const latestLabelReceipt = transfer?.receipts.findLast((r) => r.label_run_id) ?? null;
+const step = !transfer ? 0 : transfer.status === 'draft' ? 1 : transfer.status === 'in_transit' ? 2 : transfer.status === 'received' ? 3 : 0;
+const printsPriceTags = Boolean(transfer && transfer.reason !== 'customer' && transfer.to_location_name !== 'Warehouse');
+const storePrinterLive = Boolean(printers.set_up && printers.reachable && printers.printers.some((p) => p.name === 'store' && p.online));
+---
+
+<AdminBase title={transfer ? `${transfer.display_number} · Transfer` : 'Transfer'}>
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/receiving/transfers/"><Fragment set:html={svg('left', 16)} />Transfers</a>
+      {
+        transfer && (
+          <>
+            <h1>
+              {transfer.display_number} <span class="route-head">· {transfer.from_location_name} → {transfer.to_location_name}</span>
+            </h1>
+            <p class="status-line">
+              <span class={TRANSFER_STATUS[transfer.status].badge}>{TRANSFER_STATUS[transfer.status].label}</span>
+              <span class="muted">Requested {day(transfer.created_at)} by {nameFor(transfer.created_by, names)}</span>
+            </p>
+          </>
+        )
+      }
+    </div>
+    {
+      transfer && (
+        <div class="page-actions">
+          {transfer.status === 'draft' && (
+            <button type="button" class="btn btn-danger" id="cancel-transfer">
+              Cancel transfer
+            </button>
+          )}
+          {latestLabelReceipt?.label_run_id && (
+            <a
+              class:list={['btn', { 'btn-primary': !latestLabelReceipt.labels_printed_at }]}
+              href={`/admin/receiving/labels/${latestLabelReceipt.label_run_id}/?transfer=${transfer.id}`}
+            >
+              {latestLabelReceipt.labels_printed_at ? 'See price tags' : 'Print store price tags'}
+            </a>
+          )}
+        </div>
+      )
+    }
+  </div>
+
+  {printedCount > 0 && (
+    <div class="notice notice-good">
+      <span>Checked in and printed {printedCount} price tag{printedCount === 1 ? '' : 's'} on the store printer.</span>
+    </div>
+  )}
+  {problem && <div class="notice"><span>{problem}</span></div>}
+  <p class="form-error" id="error" role="alert"></p>
+
+  {
+    transfer && (
+      <>
+        {transfer.status !== 'cancelled' && (
+          <ol class="steps-bar card" aria-label="Transfer progress">
+            <li class:list={{ done: step >= 1, current: step === 1 }}>
+              <span class="step-dot">1</span>
+              <div>
+                <b>Requested</b>
+                <p>{nameFor(transfer.created_by, names)} · {day(transfer.created_at)}</p>
+              </div>
+            </li>
+            <li class:list={{ done: step >= 2, current: step === 2 }}>
+              <span class="step-dot">2</span>
+              <div>
+                <b>Scanned and loaded</b>
+                <p>{transfer.sent_at ? `${nameFor(transfer.sent_by ?? '', names)} · ${day(transfer.sent_at)}` : 'Waiting in Warehouse app'}</p>
+              </div>
+            </li>
+            <li class:list={{ done: step >= 3, current: step === 3 && transfer.status !== 'received' }}>
+              <span class="step-dot">3</span>
+              <div>
+                <b>{printsPriceTags ? 'At store and price tags' : `At ${transfer.to_location_name}`}</b>
+                <p>
+                  {transfer.closed_at
+                    ? latestLabelReceipt?.labels_printed_at
+                      ? 'Checked in · price tags printed'
+                      : latestLabelReceipt?.label_run_id
+                        ? 'Checked in · price tags ready'
+                        : `Checked in ${day(transfer.closed_at)}`
+                    : printsPriceTags
+                      ? storePrinterLive
+                        ? 'Prints on the store printer on check-in'
+                        : 'Queues price tags on check-in'
+                      : 'No price tags needed'}
+                </p>
+              </div>
+            </li>
+          </ol>
+        )}
+
+        {transfer.status === 'draft' && (
+          <div class="notice notice-info">
+            <span>
+              This list is live in the Warehouse app under <b>Load on truck</b>. Warehouse staff scan each box label to verify it before loading.
+            </span>
+          </div>
+        )}
+
+        {transfer.notes && (
+          <div class="card note-card">
+            <h2>Note for warehouse</h2>
+            <p>{transfer.notes}</p>
+          </div>
+        )}
+
+        {transfer.status === 'in_transit' && inTransit > 0 && (
+          <section class="card arrive-card" aria-labelledby="arrive-title">
+            <div class="arrive-head">
+              <div>
+                <h2 id="arrive-title">Check in at {transfer.to_location_name}</h2>
+                <p class="muted">
+                  {printsPriceTags
+                    ? storePrinterLive
+                      ? 'Confirm what came off the truck. Good units print price tags on the store Zebra printer right away.'
+                      : 'Confirm what came off the truck. Good units queue price tags so you can print them on the next screen.'
+                    : 'Confirm what came off the truck.'}
+                </p>
+              </div>
+              <button type="button" class="btn btn-primary" id="receive-transfer">
+                {printsPriceTags ? (storePrinterLive ? 'Check in and print price tags' : 'Check in and queue price tags') : 'Check in'}
+              </button>
+            </div>
+            <div class="arrive-list">
+              {lines
+                .filter((l) => l.in_transit > 0)
+                .map((l) => {
+                  const pieces = transfer!.loaded_pieces.filter((p) => p.variant_id === l.variant_id);
+                  return (
+                    <div
+                      class="arrive-row"
+                      data-arrive-line={l.id}
+                      data-max={l.in_transit}
+                      data-unit-tracked={l.unit_tracked ? '1' : '0'}
+                    >
+                      <div class="arrive-main">
+                        <div class="arrive-item">
+                          {l.thumbnail ? <img src={l.thumbnail} alt="" width="44" height="44" /> : <span class="no-photo" />}
+                          <div>
+                            <div class="item-title">{l.title}</div>
+                            <div class="item-sub">
+                              {l.in_transit} on truck · {money(l.price_cents)}
+                              <span class="row-hint" data-hint></span>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="arrive-inputs">
+                          <label>
+                            <span>Good</span>
+                            <input type="number" min="0" max={l.in_transit} value={l.in_transit} inputmode="numeric" data-good />
+                          </label>
+                          {!l.unit_tracked && (
+                            <label>
+                              <span>Damaged</span>
+                              <input type="number" min="0" max={l.in_transit} value="0" inputmode="numeric" data-damaged />
+                            </label>
+                          )}
+                        </div>
+                      </div>
+                      {l.unit_tracked && pieces.length > 0 && (
+                        <div class="piece-picks">
+                          <span class="piece-label">Mark a piece if it arrived damaged:</span>
+                          {pieces.map((p) => (
+                            <label class="piece-check">
+                              <input type="checkbox" value={p.id} data-damaged-piece />
+                              <span>Piece #{p.number}</span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+            <p class="arrive-status" id="arrive-status" role="status" aria-live="polite"></p>
+          </section>
+        )}
+
+        <div class="card">
+          <h2>Items ({requested} requested{shipped ? ` · ${shipped} loaded` : ''}{received ? ` · ${received} arrived` : ''})</h2>
+          <div class="table-scroll">
+            <table class="lines">
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>{transfer.from_location_name} bins</th>
+                  <th class="num">Price</th>
+                  <th class="num">Requested</th>
+                  <th class="num">Loaded</th>
+                  <th class="num">Arrived</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lines.map((l) => {
+                  const pieces = transfer!.loaded_pieces.filter((p) => p.variant_id === l.variant_id);
+                  return (
+                    <tr>
+                      <td>
+                        <div class="item">
+                          {l.thumbnail ? <img src={l.thumbnail} alt="" width="44" height="44" loading="lazy" /> : <span class="no-photo" />}
+                          <div>
+                            <div class="item-title">{l.title}</div>
+                            <div class="item-sub">
+                              {[l.barcode, pieces.length ? `Pieces ${pieces.map((p) => `#${p.number}`).join(', ')}` : null].filter(Boolean).join(' · ')}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        {l.bins.length ? (
+                          <div class="bins">
+                            {l.bins.map((b) => <span class="bin-pill">{b.code}</span>)}
+                          </div>
+                        ) : (
+                          <span class="muted">-</span>
+                        )}
+                      </td>
+                      <td class="num">{money(l.price_cents)}</td>
+                      <td class="num">{l.quantity}</td>
+                      <td class="num">{l.shipped || '-'}</td>
+                      <td class="num">
+                        {l.received + l.damaged > 0 ? `${l.received}${l.damaged ? ` (${l.damaged} damaged)` : ''}` : '-'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {transfer.receipts.length > 0 && (
+          <div class="card">
+            <h2>Check-ins and price tags</h2>
+            <ul class="receipts">
+              {transfer.receipts.map((r) => {
+                const good = r.lines.reduce((s, l) => s + l.received, 0);
+                const dmg = r.lines.reduce((s, l) => s + l.damaged, 0);
+                return (
+                  <li>
+                    <div>
+                      <b>{day(r.occurred_at)}</b> <span class="muted">by {nameFor(r.staff_id, names)}</span>
+                      <div class="muted">{good} good{dmg ? `, ${dmg} damaged` : ''}</div>
+                    </div>
+                    {r.label_run_id && (
+                      <a class="btn btn-small" href={`/admin/receiving/labels/${r.label_run_id}/?transfer=${transfer!.id}`}>
+                        {r.labels_printed_at ? 'See price tags' : 'Print price tags'}
+                      </a>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+        <script type="application/json" id="tr-data" set:html={JSON.stringify({ id: transfer.id, display_number: transfer.display_number })} />
+      </>
+    )
+  }
+</AdminBase>
+
+<script>
+  import { afterReceiveTransferAction, validateCheckIn, type CheckInRowInput } from '@/lib/transfers';
+
+  const dataEl = document.getElementById('tr-data');
+  const error = document.getElementById('error')!;
+  if (dataEl) {
+    const data = JSON.parse(dataEl.textContent || '{}') as { id: string; display_number: string };
+    const base = `/api/admin/medusa/warehouse/transfers/${encodeURIComponent(data.id)}`;
+
+    document.getElementById('cancel-transfer')?.addEventListener('click', async (event) => {
+      if (!window.confirm(`Cancel ${data.display_number}? It will leave the warehouse load list.`)) return;
+      const btn = event.currentTarget as HTMLButtonElement;
+      btn.disabled = true;
+      error.textContent = '';
+      try {
+        const res = await fetch(`${base}/cancel/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) throw new Error(json.error ?? 'Could not cancel transfer.');
+        window.location.reload();
+      } catch (err) {
+        error.textContent = err instanceof Error ? err.message : 'Could not cancel transfer.';
+        btn.disabled = false;
+      }
+    });
+
+    const receiveBtn = document.getElementById('receive-transfer') as HTMLButtonElement | null;
+    const arriveStatus = document.getElementById('arrive-status');
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-arrive-line]')];
+
+    function readRows(): { inputs: CheckInRowInput[]; damagedUnitIds: string[] } {
+      const damagedUnitIds: string[] = [];
+      const inputs = rows.map((row) => {
+        const unitTracked = row.dataset.unitTracked === '1';
+        const pickedPieces = [...row.querySelectorAll<HTMLInputElement>('[data-damaged-piece]:checked')].map((el) => el.value);
+        damagedUnitIds.push(...pickedPieces);
+        const goodEl = row.querySelector<HTMLInputElement>('[data-good]')!;
+        const dmgEl = row.querySelector<HTMLInputElement>('[data-damaged]');
+        return {
+          id: row.dataset.arriveLine!,
+          max: Number(row.dataset.max ?? 0),
+          good: Number(goodEl.value),
+          damaged: unitTracked ? pickedPieces.length : Number(dmgEl?.value ?? 0),
+          unitTracked,
+          damagedUnitIds: pickedPieces,
+        };
+      });
+      return { inputs, damagedUnitIds };
+    }
+
+    function refreshValidation() {
+      if (!receiveBtn) return;
+      const { inputs } = readRows();
+      const check = validateCheckIn(inputs);
+      check.results.forEach((r, idx) => {
+        const row = rows[idx];
+        const hint = row.querySelector<HTMLElement>('[data-hint]')!;
+        row.setAttribute('aria-invalid', r.valid ? 'false' : 'true');
+        row.classList.toggle('row-invalid', !r.valid);
+        if (r.error) {
+          hint.textContent = ` · ${r.error}`;
+          hint.className = 'row-hint hint-error';
+        } else if (r.missing > 0) {
+          hint.textContent = ` · ${r.missing} missing`;
+          hint.className = 'row-hint hint-warn';
+        } else {
+          hint.textContent = '';
+          hint.className = 'row-hint';
+        }
+      });
+      receiveBtn.disabled = !check.valid;
+      if (arriveStatus) {
+        arriveStatus.textContent =
+          check.valid && check.totalMissing > 0
+            ? `${check.totalMissing} unit${check.totalMissing === 1 ? '' : 's'} short of what was loaded.`
+            : '';
+      }
+    }
+
+    rows.forEach((row) => {
+      row.addEventListener('input', refreshValidation);
+      row.addEventListener('change', (event) => {
+        const target = event.target as HTMLInputElement;
+        if (target.matches('[data-damaged-piece]')) {
+          const goodEl = row.querySelector<HTMLInputElement>('[data-good]')!;
+          const max = Number(row.dataset.max ?? 0);
+          const dmgCount = row.querySelectorAll('[data-damaged-piece]:checked').length;
+          if (Number(goodEl.value) + dmgCount > max) {
+            goodEl.value = String(Math.max(0, max - dmgCount));
+          }
+        }
+        refreshValidation();
+      });
+    });
+    refreshValidation();
+
+    const clientReceiptId = crypto.randomUUID();
+    const idleLabel = receiveBtn?.textContent ?? 'Check in';
+    receiveBtn?.addEventListener('click', async () => {
+      const { inputs, damagedUnitIds } = readRows();
+      if (!validateCheckIn(inputs).valid) return;
+      error.textContent = '';
+      receiveBtn.disabled = true;
+      receiveBtn.textContent = 'Checking in…';
+      const lines = inputs
+        .filter((r) => r.good + r.damaged > 0)
+        .map((r) => ({ transfer_line_id: r.id, received: r.good, damaged: r.damaged }));
+      try {
+        const res = await fetch(`${base}/receive/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            client_receipt_id: clientReceiptId,
+            lines,
+            ...(damagedUnitIds.length ? { damaged_unit_ids: damagedUnitIds } : {}),
+            occurred_at: new Date().toISOString(),
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          label_run_id?: string | null;
+          labels?: number;
+          printed?: boolean;
+        };
+        if (!res.ok) throw new Error(json.error ?? 'Could not check in transfer.');
+        window.location.href = afterReceiveTransferAction(data.id, json).href;
+      } catch (err) {
+        error.textContent = err instanceof Error ? err.message : 'Could not check in transfer.';
+        receiveBtn.disabled = false;
+        receiveBtn.textContent = idleLabel;
+      }
+    });
+  }
+</script>
+
+<style>
+  .route-head { color: var(--ink-2); font-weight: 600; }
+  .status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 0.5rem; }
+  .notice-good { background: var(--sage-soft); border-color: color-mix(in srgb, var(--sage) 35%, var(--line)); color: var(--sage); font-weight: 600; }
+  .steps-bar {
+    list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem;
+  }
+  .steps-bar li { display: flex; align-items: flex-start; gap: 0.75rem; opacity: 0.55; }
+  .steps-bar li.done, .steps-bar li.current { opacity: 1; }
+  .step-dot {
+    width: 28px; height: 28px; border-radius: 999px; display: grid; place-items: center; flex: none;
+    font-size: 0.8125rem; font-weight: 700; background: var(--sunk); color: var(--ink-2);
+  }
+  .steps-bar li.done .step-dot { background: var(--sage); color: #fff; }
+  .steps-bar li.current .step-dot { background: var(--ink); color: var(--bg); }
+  .steps-bar p { font-size: 0.8125rem; color: var(--ink-3); margin-top: 0.125rem; }
+  .note-card p { margin-top: 0.375rem; white-space: pre-wrap; }
+  .arrive-card { border: 1px solid color-mix(in srgb, var(--gold) 55%, var(--line)); background: color-mix(in srgb, var(--gold-soft) 38%, var(--panel)); }
+  .arrive-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+  .arrive-head > div:first-child { flex: 1 1 320px; }
+  .arrive-list { display: grid; gap: 0.625rem; }
+  .arrive-row {
+    display: grid; gap: 0.625rem; padding: 0.75rem; border-radius: 12px; background: var(--panel);
+    border: 1px solid transparent;
+  }
+  .arrive-row.row-invalid { border-color: var(--red); background: color-mix(in srgb, var(--red-soft) 40%, var(--panel)); }
+  .arrive-main { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem 1.25rem; }
+  .arrive-item { display: flex; align-items: center; gap: 0.75rem; }
+  .arrive-item img { border-radius: 8px; object-fit: cover; background: #fff; }
+  .arrive-inputs { display: flex; gap: 0.75rem; }
+  .arrive-inputs label { display: grid; gap: 0.25rem; font-size: 0.75rem; font-weight: 700; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.06em; }
+  .arrive-inputs input { width: 4.5rem; text-align: center; font-weight: 700; min-height: 36px; }
+  .piece-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--line); }
+  .piece-label { font-size: 0.8125rem; color: var(--ink-3); }
+  .piece-check { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
+  .hint-warn { color: var(--clay); font-weight: 600; }
+  .hint-error { color: var(--red); font-weight: 600; }
+  .arrive-status { margin-top: 0.75rem; font-size: 0.875rem; color: var(--clay); font-weight: 600; }
+  .receipts { list-style: none; display: grid; gap: 0.75rem; margin-top: 0.75rem; }
+  .receipts li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.75rem 0; border-top: 1px solid var(--line); }
+  .receipts li:first-child { border-top: 0; padding-top: 0; }
+  @media (max-width: 720px) {
+    .steps-bar { grid-template-columns: 1fr; }
+  }
+</style>

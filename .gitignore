@@ -4,6 +4,7 @@ node_modules/
 # build
 dist/
 .astro/
+.build/
 
 # env
 .env

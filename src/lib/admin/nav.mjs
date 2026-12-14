@@ -160,6 +160,7 @@ export function navFor({ role, owner }) {
             icon: 'receive',
             cadence: 'deliveries',
             children: [{ href: '/admin/receiving/printers/', label: 'Label printers' }],
+            found: [{ href: '/admin/receiving/transfers/', label: 'Transfers' }],
           },
           { href: '/admin/vendors/', label: 'Vendors', icon: 'vendors', cadence: 'rarely' },
         ],
