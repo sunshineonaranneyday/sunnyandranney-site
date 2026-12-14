@@ -44,7 +44,7 @@ export const patience = (path: string) => (/^purchasing\/orders\/[^/]+\/email\/?
 export async function medusaFetch(
   env: MedusaEnv,
   path: string,
-  init: { method?: 'GET' | 'POST'; body?: unknown; search?: string } = {},
+  init: { method?: 'GET' | 'POST'; body?: unknown; search?: string; signal?: AbortSignal } = {},
 ): Promise<Response> {
   if (!medusaConfigured(env)) {
     throw new MedusaProblem('The admin isn’t connected to Medusa yet. Set MEDUSA_BACKEND_URL and MEDUSA_ADMIN_KEY.', 503);
@@ -63,10 +63,10 @@ export async function medusaFetch(
         ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-      signal: AbortSignal.timeout(patience(path)),
+      signal: init.signal ?? AbortSignal.timeout(patience(path)),
     });
   } catch (err) {
-    const timedOut = err instanceof Error && err.name === 'TimeoutError';
+    const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
     throw new MedusaProblem(timedOut ? 'Medusa took too long to answer.' : 'Medusa can’t be reached right now.', 502);
   }
 }
