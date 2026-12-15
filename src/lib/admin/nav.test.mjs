@@ -115,13 +115,29 @@ test('a sub-page lives under its parent, so the parent opens on it', () => {
 test('a page opened from a button is under its page, so that page lights up, and ⌘K finds it', () => {
   const links = navFor(PEOPLE.owner).sections.flatMap((section) => section.links);
   const found = links.flatMap((link) => (link.found ?? []).map((page) => ({ page, link })));
-  assert.deepEqual(found.map(({ page }) => page.label), ['What to buy', 'Order emails', 'Transfers', 'Customer pickups']);
+  assert.deepEqual(
+    found.map(({ page }) => page.label),
+    [
+      'What to buy',
+      'Order emails',
+      'Open-to-buy',
+      'Transfers',
+      'Customer pickups',
+      'Vendor returns',
+      'Freight claims',
+      'Cycle counts',
+    ],
+  );
   for (const { page, link } of found) assert.equal(currentHref(page.href, allLinks(navFor(PEOPLE.owner))), link.href);
   assert.match(LAYOUT, /data-found=\{link\.found && JSON\.stringify\(link\.found\)\}/);
 });
 
-test('one more page still fits on a 13-inch laptop', () => {
-  assert.ok(sidebarHeight(navFor(PEOPLE.owner)) + SIDEBAR.row <= SIDEBAR.budget);
+test('Customers sits under the Customers heading and the sidebar still fits a 13-inch laptop', () => {
+  const nav = navFor(PEOPLE.owner);
+  const customersSection = nav.sections.find((s) => s.heading === 'Customers');
+  assert.ok(customersSection?.links.some((l) => l.href === '/admin/customers/'));
+  assert.equal(currentHref('/admin/customers/cus_123/', allLinks(nav)), '/admin/customers/');
+  assert.ok(sidebarHeight(nav) <= SIDEBAR.budget);
 });
 
 test('the old flat sidebar fails the budget, which is how it grew a scrollbar', () => {

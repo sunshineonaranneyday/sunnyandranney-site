@@ -145,9 +145,10 @@ test('the liabilities day is today or earlier', () => {
   assert.equal(liabilityDay(q('on=nope'), TODAY).problem, 'Pick a day.');
 });
 
-test('the Books tabs end with the tie-out', () => {
-  assert.deepEqual(BOOKS_PAGES.map((p) => p.label), ['Journal export', 'Close a month', 'Liabilities', 'Tie-out']);
+test('the Books tabs include tie-out and cases & stuck sales', () => {
+  assert.deepEqual(BOOKS_PAGES.map((p) => p.label), ['Journal export', 'Close a month', 'Liabilities', 'Tie-out', 'Cases & stuck sales']);
   assert.equal(BOOKS_PAGES[3].href, '/admin/sales-tax/books/tie-out/');
+  assert.equal(BOOKS_PAGES[4].href, '/admin/sales-tax/books/cases/');
 });
 
 test('a tie-out day reads as matching, explained or off, by how much', () => {

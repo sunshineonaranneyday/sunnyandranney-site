@@ -1,0 +1,434 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { money } from '@/lib/books';
+import { day } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import {
+  CERT_KINDS,
+  CERT_STATUS_BADGE,
+  formatPhone,
+  type AdminCustomerDetail,
+} from '@/lib/operations';
+import '@/lib/ops-ui.css';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const id = Astro.params.id ?? '';
+let detail: AdminCustomerDetail | null = null;
+let problem = medusaConfigured(env) ? '' : 'The admin isn’t connected to Medusa yet.';
+
+if (!problem) {
+  try {
+    detail = await medusaJson<AdminCustomerDetail>(env, `operations/customers/${encodeURIComponent(id)}`);
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    if (err.status === 404) return new Response('Customer not found', { status: 404 });
+    problem = err.message;
+  }
+}
+
+const fullName = detail
+  ? [detail.customer.first_name, detail.customer.last_name].filter(Boolean).join(' ').trim() ||
+    detail.customer.company_name ||
+    detail.customer.email ||
+    'Customer'
+  : 'Customer';
+const storeCreditCents = (detail?.balances ?? [])
+  .filter((b) => b.type === 'store_credit')
+  .reduce((s, b) => s + b.balance_cents, 0);
+---
+
+<AdminBase title={`${fullName} · Customer`}>
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/customers/"><Fragment set:html={svg('left', 16)} />Customers</a>
+      <h1>{fullName}</h1>
+      {
+        detail && (
+          <p class="muted">
+            {[detail.customer.company_name, detail.customer.email, formatPhone(detail.customer.phone)]
+              .filter(Boolean)
+              .join(' · ') || 'No contact info on file'}
+          </p>
+        )
+      }
+    </div>
+    {
+      detail && (
+        <div class="page-actions">
+          <button type="button" class="btn btn-primary" data-add-cert>
+            <Fragment set:html={svg('plus', 18)} />
+            Add tax certificate
+          </button>
+        </div>
+      )
+    }
+  </div>
+
+  {problem && <div class="notice"><span>{problem}</span></div>}
+
+  {
+    detail && (
+      <div id="customer-content">
+        <div class="stats">
+          <div class="stat">
+            <p class="stat-label">Lifetime spend</p>
+            <p class="stat-value">{money(detail.totals.spent_cents)}</p>
+            <p class="stat-note">{detail.totals.visits} visit{detail.totals.visits === 1 ? '' : 's'}</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Store credit</p>
+            <p class="stat-value">{money(storeCreditCents)}</p>
+            <p class="stat-note">available at counter</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Checkout gifts</p>
+            <p class="stat-value">{money(detail.totals.gifts_cents)}</p>
+            <p class="stat-note">round-ups and donations</p>
+          </div>
+        </div>
+
+        <section class="card section-card" id="certs-section">
+          <h2>Tax exemption certificates</h2>
+          <p class="muted">Every tax-exempt sale at the register cites one of these active certificates for the Georgia ST-3 return.</p>
+
+          {detail.certificates.length === 0 ? (
+            <p class="muted">No tax certificates on file for this customer.</p>
+          ) : (
+            <ul class="cert-list">
+              {detail.certificates.map((cert) => {
+                const badge = CERT_STATUS_BADGE[cert.status];
+                return (
+                  <li class="cert-item">
+                    <div class="ops-main">
+                      <div class="ops-title">
+                        <strong>{CERT_KINDS[cert.kind] ?? cert.kind}</strong>
+                        <span class={badge.badge}>{badge.label}</span>
+                        <code>{cert.number}</code>
+                        <span class="muted">({cert.state})</span>
+                      </div>
+                      <p class="muted ops-sub">
+                        {cert.expires_on ? `Expires ${day(cert.expires_on)}` : 'No expiration date'}
+                        {' · '}Captured {day(cert.captured_at)} by {cert.captured_by}
+                        {cert.revoked_at ? ` · Revoked ${day(cert.revoked_at)}${cert.revoked_by ? ` by ${cert.revoked_by}` : ''}` : ''}
+                      </p>
+                      {cert.photo_url && (
+                        <p class="photo-row">
+                          <a href={cert.photo_url} target="_blank" rel="noopener noreferrer">View certificate photo</a>
+                        </p>
+                      )}
+                    </div>
+                    <div class="cert-actions">
+                      {!cert.revoked_at && (
+                        <>
+                          <button
+                            type="button"
+                            class="btn"
+                            data-edit-cert={JSON.stringify({
+                              id: cert.id,
+                              kind: cert.kind,
+                              number: cert.number,
+                              state: cert.state,
+                              expires_on: cert.expires_on ?? '',
+                              has_photo: Boolean(cert.photo_url),
+                            })}
+                          >
+                            Edit
+                          </button>
+                          <button type="button" class="btn btn-danger" data-revoke-cert={cert.id} data-customer={detail.customer.id}>
+                            Revoke
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        <section class="card section-card" id="notes-section">
+          <h2>Staff notes</h2>
+          <p class="form-error" id="note-err" role="alert"></p>
+          <form id="note-form" class="note-form" data-customer={detail.customer.id}>
+            <input name="note" type="text" placeholder="Add a note for staff (delivery preference, designer account, etc.)" required maxlength="2000" />
+            <button type="submit" class="btn btn-primary" id="note-btn">Add note</button>
+          </form>
+          {detail.notes.length === 0 ? (
+            <p class="muted">No staff notes yet.</p>
+          ) : (
+            <ul class="notes-list">
+              {detail.notes.map((n) => (
+                <li>
+                  <p>{n.note}</p>
+                  <span class="muted small">{day(n.noted_at)} · {n.staff_id}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section class="card section-card">
+          <h2>Recent purchases</h2>
+          {detail.purchases.length === 0 ? (
+            <p class="muted">No recorded purchases yet.</p>
+          ) : (
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Receipt</th>
+                    <th>Items</th>
+                    <th class="num">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {detail.purchases.slice(0, 20).map((p) => (
+                    <tr>
+                      <td>{day(p.occurred_at)}</td>
+                      <td><strong>#{p.receipt_number}</strong></td>
+                      <td>{p.lines.map((l) => `${l.quantity}x ${l.title}`).join(', ') || 'Order'}</td>
+                      <td class="num">
+                        {money(p.total_cents)}
+                        {p.refunded_cents > 0 && <div class="muted small">Refunded {money(p.refunded_cents)}</div>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+    )
+  }
+
+  <dialog id="cert-dialog" aria-labelledby="cert-dialog-title">
+    <h2 id="cert-dialog-title">Add tax exemption certificate</h2>
+    <p class="muted">Enter the details from the customer’s Georgia ST-5 or exemption form, and attach a photo of the signed form.</p>
+    <p class="form-error" id="cert-err" role="alert"></p>
+    <form id="cert-form" class="ops-form" data-customer={detail?.customer.id ?? ''}>
+      <input type="hidden" name="certificate_id" />
+      <div class="ops-grid-2">
+        <div class="field">
+          <label for="cert-kind">Exemption kind</label>
+          <select id="cert-kind" name="kind">
+            {Object.entries(CERT_KINDS).map(([k, label]) => <option value={k}>{label}</option>)}
+          </select>
+        </div>
+        <div class="field">
+          <label for="cert-state">State (2 letters)</label>
+          <input id="cert-state" name="state" type="text" value="GA" maxlength="2" pattern="[A-Za-z]{2}" required />
+        </div>
+      </div>
+      <div class="ops-grid-2">
+        <div class="field">
+          <label for="cert-number">Certificate number</label>
+          <input id="cert-number" name="number" type="text" required placeholder="e.g. 123-456789" maxlength="80" />
+        </div>
+        <div class="field">
+          <label for="cert-exp">Expiration date (optional)</label>
+          <input id="cert-exp" name="expires_on" type="date" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="cert-photo">Certificate photo (optional, camera or file)</label>
+        <input id="cert-photo" name="photo_file" type="file" accept="image/*" capture="environment" />
+      </div>
+      <label class="clear-photo-wrap" id="clear-photo-wrap" hidden>
+        <input type="checkbox" name="clear_photo" id="clear-photo" />
+        <span>Remove existing certificate photo</span>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="cert-submit">Save certificate</button>
+      </div>
+    </form>
+  </dialog>
+</AdminBase>
+
+<style>
+  .cert-list, .notes-list { list-style: none; padding: 0; margin: 0.75rem 0 0; display: grid; gap: 0.75rem; }
+  .cert-item {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem;
+    padding: 0.875rem 1rem; border: 1px solid var(--line); border-radius: 10px;
+  }
+  .photo-row { margin: 0.35rem 0 0; font-size: 0.875rem; }
+  .cert-actions { display: flex; gap: 0.5rem; }
+  .note-form { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
+  .note-form input { flex: 1; min-width: 220px; }
+  .notes-list li { padding: 0.65rem 0; border-bottom: 1px solid var(--line); }
+  .notes-list li:last-child { border-bottom: none; }
+  .notes-list p { margin: 0 0 0.2rem; }
+  .clear-photo-wrap { display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; }
+</style>
+
+<script>
+  import { refreshParts, toast } from '@/lib/admin/shell';
+  import { photoAsBase64 } from '@/lib/shrink-photo';
+
+  const certDialog = document.getElementById('cert-dialog') as HTMLDialogElement | null;
+  const certTitle = document.getElementById('cert-dialog-title') as HTMLElement | null;
+  const certForm = document.getElementById('cert-form') as HTMLFormElement | null;
+  const certErr = document.getElementById('cert-err') as HTMLElement | null;
+  const certSubmit = document.getElementById('cert-submit') as HTMLButtonElement | null;
+  const clearWrap = document.getElementById('clear-photo-wrap') as HTMLElement | null;
+  let pendingCertClientId = '';
+
+  function openAddCert() {
+    if (!certForm || !certDialog) return;
+    certForm.reset();
+    pendingCertClientId = `adm_cert_${crypto.randomUUID()}`;
+    (certForm.elements.namedItem('certificate_id') as HTMLInputElement).value = '';
+    (certForm.elements.namedItem('state') as HTMLInputElement).value = 'GA';
+    if (clearWrap) clearWrap.hidden = true;
+    if (certTitle) certTitle.textContent = 'Add tax exemption certificate';
+    if (certErr) certErr.textContent = '';
+    certDialog.showModal();
+  }
+
+  document.addEventListener('click', async (event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target) return;
+
+    if (target.closest('[data-add-cert]')) {
+      openAddCert();
+      return;
+    }
+
+    const editBtn = target.closest<HTMLButtonElement>('[data-edit-cert]');
+    if (editBtn && certForm && certDialog) {
+      certForm.reset();
+      pendingCertClientId = `adm_cert_${crypto.randomUUID()}`;
+      const item = JSON.parse(editBtn.dataset.editCert ?? '{}') as {
+        id: string;
+        kind: string;
+        number: string;
+        state: string;
+        expires_on: string;
+        has_photo: boolean;
+      };
+      (certForm.elements.namedItem('certificate_id') as HTMLInputElement).value = item.id ?? '';
+      (certForm.elements.namedItem('kind') as unknown as HTMLSelectElement).value = item.kind ?? 'resale';
+      (certForm.elements.namedItem('number') as HTMLInputElement).value = item.number ?? '';
+      (certForm.elements.namedItem('state') as HTMLInputElement).value = item.state ?? 'GA';
+      (certForm.elements.namedItem('expires_on') as HTMLInputElement).value = item.expires_on ?? '';
+      if (clearWrap) clearWrap.hidden = !item.has_photo;
+      if (certTitle) certTitle.textContent = 'Edit tax exemption certificate';
+      if (certErr) certErr.textContent = '';
+      certDialog.showModal();
+      return;
+    }
+
+    const revokeBtn = target.closest<HTMLButtonElement>('[data-revoke-cert]');
+    if (revokeBtn) {
+      const certId = revokeBtn.dataset.revokeCert;
+      const customerId = revokeBtn.dataset.customer;
+      if (
+        !certId ||
+        !customerId ||
+        !window.confirm('Revoke this tax exemption certificate? Future sales will charge tax unless another active certificate is on file.')
+      ) {
+        return;
+      }
+      revokeBtn.disabled = true;
+      try {
+        const res = await fetch(
+          `/api/admin/medusa/operations/customers/${encodeURIComponent(customerId)}/certificates/${encodeURIComponent(certId)}/revoke/`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+          },
+        );
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) throw new Error(data.error ?? 'Could not revoke certificate.');
+        toast('Certificate revoked.');
+        await refreshParts('#certs-section');
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Something went wrong.', 'error');
+        revokeBtn.disabled = false;
+      }
+    }
+  });
+
+  certDialog?.querySelector('[data-close]')?.addEventListener('click', () => certDialog.close());
+
+  certForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const customerId = certForm.dataset.customer;
+    if (!customerId || !certSubmit) return;
+    const fd = new FormData(certForm);
+    certSubmit.disabled = true;
+    if (certErr) certErr.textContent = '';
+    try {
+      const certId = String(fd.get('certificate_id') ?? '').trim();
+      const fileInput = certForm.elements.namedItem('photo_file') as HTMLInputElement | null;
+      const pickedFile = fileInput?.files?.[0] ?? null;
+      const clearPhoto = Boolean((certForm.elements.namedItem('clear_photo') as HTMLInputElement | null)?.checked);
+      const photo = pickedFile ? await photoAsBase64(pickedFile, 1_400_000) : undefined;
+
+      const res = await fetch(`/api/admin/medusa/operations/customers/${encodeURIComponent(customerId)}/certificates/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(certId ? { certificate_id: certId } : {}),
+          client_certificate_id: pendingCertClientId || `adm_cert_${crypto.randomUUID()}`,
+          kind: String(fd.get('kind') ?? 'resale'),
+          number: String(fd.get('number') ?? '').trim(),
+          state: String(fd.get('state') ?? 'GA').trim().toUpperCase(),
+          expires_on: String(fd.get('expires_on') ?? '').trim() || null,
+          ...(photo ? { photo } : clearPhoto ? { clear_photo: true } : {}),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; replaced?: boolean };
+      if (!res.ok) throw new Error(data.error ?? 'Could not save certificate.');
+      certDialog?.close();
+      toast(data.replaced ? 'Previous certificate archived and replacement saved.' : 'Certificate saved.');
+      await refreshParts('#certs-section');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Something went wrong.';
+      if (certErr) certErr.textContent = msg;
+      toast(msg, 'error');
+    } finally {
+      certSubmit.disabled = false;
+    }
+  });
+
+  document.addEventListener('submit', async (e) => {
+    const form = (e.target as HTMLElement | null)?.closest<HTMLFormElement>('#note-form');
+    if (!form) return;
+    e.preventDefault();
+    const customerId = form.dataset.customer;
+    const btn = form.querySelector<HTMLButtonElement>('#note-btn');
+    const noteErr = document.getElementById('note-err');
+    if (!customerId || !btn) return;
+    const fd = new FormData(form);
+    const note = String(fd.get('note') ?? '').trim();
+    if (!note) return;
+    btn.disabled = true;
+    if (noteErr) noteErr.textContent = '';
+    try {
+      const res = await fetch(`/api/admin/medusa/operations/customers/${encodeURIComponent(customerId)}/notes/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_note_id: `adm_note_${crypto.randomUUID()}`, note }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not save note.');
+      toast('Staff note added.');
+      await refreshParts('#notes-section');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Something went wrong.';
+      if (noteErr) noteErr.textContent = msg;
+      toast(msg, 'error');
+      btn.disabled = false;
+    }
+  });
+</script>
