@@ -221,7 +221,7 @@ const fileUrl = (kind: string) => `/api/admin/sales-tax/file/?month=${month}&kin
                 {use.items.map((item: { quantity: number; title: string; why: string; day: string; note: string; cost: number }) => (
                   <li>
                     <span class="use-what"><strong>{item.quantity > 1 ? `${item.quantity} × ` : ''}{item.title}</strong><small>{item.why} · {shortDay(item.day)}{item.note ? ` · ${item.note}` : ''}</small></span>
-                    <span class="num">{money(item.cost)}</span>
+                    <span class:list={["num", { "use-missing": item.cost <= 0 }]}>{item.cost > 0 ? money(item.cost) : "No cost"}</span>
                   </li>
                 ))}
               </ul>
