@@ -1,0 +1,304 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import BooksTabs from '@/components/admin/BooksTabs.astro';
+import {
+  differenceWords,
+  journalFileHref,
+  journalFileState,
+  money,
+  reasonWords,
+  tieOutBadge,
+  tieOutSummary,
+  weekdayLabel,
+  type JournalFile,
+  type TieOutDay,
+} from '@/lib/books';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+let days: TieOutDay[] | null = null;
+let files: JournalFile[] | null = null;
+let problem = '';
+if (!medusaConfigured(env)) {
+  problem = 'not-connected';
+} else {
+  // Each list is read on its own, so one that can't be read still leaves the other.
+  const [tie, made] = await Promise.allSettled([
+    medusaJson<{ days: TieOutDay[] }>(env, 'reports/tie-out'),
+    medusaJson<{ files: JournalFile[] }>(env, 'reports/journal-files'),
+  ]);
+  for (const result of [tie, made]) {
+    if (result.status === 'rejected') {
+      if (!(result.reason instanceof MedusaProblem)) throw result.reason;
+      problem ||= result.reason.message;
+    }
+  }
+  days = tie.status === 'fulfilled' ? tie.value.days : null;
+  files = made.status === 'fulfilled' ? made.value.files : null;
+}
+
+const week = days?.slice(0, 7) ?? [];
+const summary = tieOutSummary(week);
+const weekWords =
+  [summary.explained && `${summary.explained} explained`, summary.off && `${summary.off} off`].filter(Boolean).join(', ') || 'Every day ties out';
+const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+---
+
+<AdminBase title="Tie-out">
+  <div class="page-header">
+    <div>
+      <h1>Books</h1>
+      <p class="muted">For the bookkeeper and the accountant. Every sale, return and stock change posts an entry here, and every entry balances.</p>
+    </div>
+  </div>
+
+  <BooksTabs current="/admin/sales-tax/books/tie-out/" />
+
+  {
+    problem === 'not-connected' && (
+      <div class="notice">
+        <span>The books need the Medusa connection (<code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>).</span>
+      </div>
+    )
+  }
+  {problem && problem !== 'not-connected' && <div class="notice"><span>The books couldn’t be read just now: {problem}</span></div>}
+
+  {
+    days && (
+      <section class="card">
+        <h2>Daily tie-out</h2>
+        <p class="muted intro">
+          Each night, the last 7 days of sales, tax and payments here are checked against the old register’s own sales report. A day that doesn’t match opens a case
+          for the owner, with the difference.
+        </p>
+
+        {days.length === 0 ? (
+          <p class="muted empty">Nothing checked yet. The first check runs after the nightly import.</p>
+        ) : (
+          <>
+            <div class="status">
+              <div class="status-item">
+                <p class="status-label">Last 7 days</p>
+                <p class="status-value">
+                  {summary.matched} of {week.length} match
+                </p>
+                <p class="muted">{weekWords}</p>
+              </div>
+              <div class="status-item">
+                <p class="status-label">Open cases</p>
+                <p class="status-value">{summary.openCases}</p>
+                <p class="muted">{summary.openCases ? 'One for each day that doesn’t match' : 'Nothing to look at'}</p>
+              </div>
+              <div class="status-item">
+                <p class="status-label">Last checked</p>
+                <p class="status-value">{summary.checkedAt ? checkedAt.format(new Date(summary.checkedAt)) : 'Not yet'}</p>
+                <p class="muted">Each day is checked again every night for a week</p>
+              </div>
+            </div>
+
+            <div class="table-scroll">
+              <table class="days">
+                <thead>
+                  <tr>
+                    <th scope="col">Day</th>
+                    <th scope="col" class="right">Net sales</th>
+                    <th scope="col" class="right">Tax</th>
+                    <th scope="col">Result</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {days.map((d) => {
+                    const badge = tieOutBadge(d);
+                    return (
+                      <tr>
+                        <td class="d-day">{weekdayLabel(d.day)}</td>
+                        <td class="right num d-net">
+                          <span class="cell-word" aria-hidden="true">Net sales </span>
+                          {money(d.ours.net_sales_cents)}
+                        </td>
+                        <td class="right num d-tax">
+                          <span class="cell-word" aria-hidden="true">Tax </span>
+                          {money(d.ours.tax_cents)}
+                        </td>
+                        <td class="d-result">
+                          <span class={`badge badge-${badge.tone}`}>{badge.label}</span>
+                          {d.case?.status === 'open' && <span class="muted case">Case open</span>}
+                          {d.differences.length > 0 && (
+                            <ul class="lines diffs">
+                              {d.differences.map((diff) => (
+                                <li>{differenceWords(diff)}</li>
+                              ))}
+                            </ul>
+                          )}
+                          {d.reasons.length > 0 && (
+                            <ul class="lines reasons">
+                              {d.reasons.map((reason) => (
+                                <li>{reasonWords(reason)}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <p class="muted foot">
+              Net sales here include gifts sold as products, the way the old register’s report counts them. Sales rung on the new register aren’t on that report, so
+              they’re left out of both sides.
+            </p>
+          </>
+        )}
+      </section>
+    )
+  }
+
+  {
+    files && (
+      <section class="card">
+        <h2>Daily journal files</h2>
+        <p class="muted intro">Each morning, the day before’s journal entries are saved as a file for the accounting program. Once a day’s month is closed, its file never changes.</p>
+        {files.length === 0 ? (
+          <p class="muted empty">No files yet. The first is made tomorrow morning.</p>
+        ) : (
+          <>
+            <div class="table-scroll">
+              <table class="files">
+                <thead>
+                  <tr>
+                    <th scope="col">Day</th>
+                    <th scope="col" class="right">Lines</th>
+                    <th scope="col" class="right">Debits and credits</th>
+                    <th scope="col">State</th>
+                    <th scope="col">
+                      <span class="sr-only">Download</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {files.map((f) => {
+                    const state = journalFileState(f);
+                    return (
+                      <tr>
+                        <td class="f-day">{weekdayLabel(f.day)}</td>
+                        <td class="right num f-lines">
+                          {f.lines.toLocaleString('en-US')}
+                          <span class="cell-word" aria-hidden="true"> {f.lines === 1 ? 'line' : 'lines'}</span>
+                        </td>
+                        <td class="right num f-money">
+                          {f.status === 'ready' ? money(f.debit_cents) : <span class="off">Off by {money(Math.abs(f.debit_cents - f.credit_cents))}</span>}
+                        </td>
+                        <td class="f-state">
+                          <span class={`badge${state.tone ? ` badge-${state.tone}` : ''}`}>{state.label}</span>
+                          <span class="muted by">{state.note}</span>
+                        </td>
+                        <td class="right f-action">
+                          {f.status === 'ready' && (
+                            <span class="downloads">
+                              <a class="btn btn-small" href={journalFileHref(f.day, 'csv')} download data-download>
+                                CSV
+                              </a>
+                              <a class="btn btn-small btn-ghost" href={journalFileHref(f.day, 'json')} download data-download>
+                                JSON
+                              </a>
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <p class="form-error" id="download-error" role="alert"></p>
+            <p class="muted foot">
+              The last 60 days. For a month or any other dates in one file, use <a href="/admin/sales-tax/books/">Journal export</a>.
+            </p>
+          </>
+        )}
+      </section>
+    )
+  }
+</AdminBase>
+
+<script>
+  import { downloadName } from '@/lib/books';
+
+  // A download is fetched first, so a refusal or a timeout shows here instead of saving as the file.
+  const downloadError = document.getElementById('download-error');
+  document.querySelectorAll<HTMLAnchorElement>('[data-download]').forEach((link) => {
+    link.addEventListener('click', async (event) => {
+      event.preventDefault();
+      if (link.getAttribute('aria-disabled') === 'true') return;
+      const label = link.textContent;
+      link.setAttribute('aria-disabled', 'true');
+      link.textContent = '...';
+      if (downloadError) downloadError.textContent = '';
+      try {
+        const res = await fetch(link.href);
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as { error?: string } | null;
+          throw new Error(body?.error ?? `The file couldn’t be downloaded (${res.status}). Try again in a minute.`);
+        }
+        const url = URL.createObjectURL(await res.blob());
+        const save = document.createElement('a');
+        save.href = url;
+        save.download = downloadName(res.headers.get('content-disposition'), 'journal');
+        document.body.appendChild(save);
+        save.click();
+        save.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      } catch (err) {
+        if (downloadError) downloadError.textContent = err instanceof Error ? err.message : 'The file couldn’t be downloaded.';
+      } finally {
+        link.removeAttribute('aria-disabled');
+        link.textContent = label;
+      }
+    });
+  });
+</script>
+
+<style>
+  section h2 { margin-bottom: 0.25rem; }
+  .intro { margin-bottom: 1rem; max-width: 70ch; }
+  .empty { margin-top: 0.5rem; }
+  .foot { margin-top: 0.75rem; font-size: 0.9375rem; }
+  .status { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem 1.5rem; margin-bottom: 1.25rem; }
+  .status-label { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
+  .status-value { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.01em; margin-top: 0.25rem; }
+  td { vertical-align: top; }
+  .d-day, .f-day, .d-net, .d-tax, .f-lines, .f-money, .f-action { white-space: nowrap; }
+  .right { text-align: right; }
+  .off { color: var(--red); font-weight: 600; }
+  .case { margin-left: 0.5rem; font-size: 0.8125rem; }
+  .by { display: block; margin-top: 0.25rem; font-size: 0.8125rem; }
+  .lines { margin: 0.375rem 0 0; padding-left: 1.1rem; font-size: 0.875rem; color: var(--ink-2); }
+  .lines li + li { margin-top: 0.125rem; }
+  .reasons { color: var(--ink-3); }
+  .d-result { min-width: 18rem; }
+  .downloads { display: inline-flex; gap: 0.375rem; }
+  .cell-word { display: none; }
+  /* A phone lists each day as a block: the day and its badge, then its numbers, then what differs. */
+  @media (max-width: 560px) {
+    .days thead tr, .files thead tr { display: block; padding: 0; border: 0; }
+    .days th, .files th { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; padding: 0; border: 0; }
+    .days tr, .files tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 0.375rem 1rem; padding: 0.75rem 0; border-bottom: 1px solid var(--line); }
+    .days tbody tr:last-child, .files tbody tr:last-child { border-bottom: 0; padding-bottom: 0; }
+    .days td, .files td { display: block; padding: 0; border: 0; }
+    .d-day, .f-day { font-weight: 600; grid-row: 1; grid-column: 1; }
+    .d-net { grid-row: 2; grid-column: 1; text-align: left; color: var(--ink-2); }
+    .d-tax { grid-row: 2; grid-column: 2; color: var(--ink-2); }
+    .d-result { grid-row: 3; grid-column: 1 / -1; min-width: 0; }
+    .f-action { grid-row: 1; grid-column: 2; }
+    .f-action:empty { display: none; }
+    .f-lines { grid-row: 2; grid-column: 1; text-align: left; color: var(--ink-2); }
+    .f-money { grid-row: 2; grid-column: 2; }
+    .f-state { grid-row: 3; grid-column: 1 / -1; }
+    .cell-word { display: inline; }
+  }
+</style>
