@@ -154,6 +154,7 @@ export function navFor({ role, owner }) {
             cadence: 'deliveries',
             children: [{ href: '/admin/buying/costs/', label: 'Costs to match' }],
             found: [
+              { href: '/admin/buying/products/', label: 'Products' },
               { href: '/admin/buying/to-buy/', label: 'What to buy' },
               { href: '/admin/buying/order-emails/', label: 'Order emails' },
               { href: '/admin/buying/open-to-buy/', label: 'Open-to-buy' },
@@ -240,7 +241,7 @@ export function currentHref(path, links) {
  * change to the logo, search or footer needs it measured again.
  */
 export const SIDEBAR = {
-  /** One link with a mouse. Shopify's admin uses 30. */
+  /** One link with a mouse. Tall enough to click comfortably; compact enough that every section fits a 13-inch laptop without scrolling. */
   row: 30,
   /**
    * One link on a touch screen (the phone's slide-in menu, an iPad in

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { MEDUSA_PATH, OWNER_MEDUSA_PATH, patience } from './medusa-admin.ts';
 
 test('the admin reaches only the parts of Medusa it works with, the printers and their setup files included', () => {
-  for (const path of ['printers', 'printers/', 'printers/warehouse/setup', 'labels/runs/lrun_01ABC/print/', 'labels/runs/lrun_01ABC/zpl', 'purchasing/orders', 'purchasing/open-to-buy', 'warehouse/pieces/unbox', 'reports/sales', 'reports/tie-out', 'reports/journal-files/2026-12-14/', 'operations/cases', 'operations/customers']) {
+  for (const path of ['printers', 'printers/', 'printers/warehouse/setup', 'labels/runs/lrun_01ABC/print/', 'labels/runs/lrun_01ABC/zpl', 'purchasing/orders', 'purchasing/open-to-buy', 'warehouse/pieces/unbox', 'reports/sales', 'reports/tie-out', 'reports/journal-files/2026-12-14/', 'operations/cases', 'operations/customers', 'catalog/meta', 'catalog/products', 'catalog/products/prod_1/archive']) {
     assert.match(path, MEDUSA_PATH);
   }
   for (const path of ['giving/zeffy', 'users', 'api-keys', 'printers/../users', 'printers/%2e%2e/users', 'printersx', '/printers', 'printers//setup', '']) {
@@ -20,4 +20,5 @@ test('emailing an order outlasts the 15 seconds Medusa gives the mail service', 
   for (const path of ['purchasing/orders/po_01ABC/email', 'purchasing/orders/po_01ABC/email/']) assert.equal(patience(path), 30_000);
   for (const path of ['purchasing/orders/po_01ABC', 'purchasing/orders/po_01ABC/email/preview/']) assert.equal(patience(path), 15_000);
   for (const path of ['purchasing/store-buys', 'purchasing/store-buys/']) assert.equal(patience(path), 60_000);
+  for (const path of ['catalog/products', 'catalog/products/', 'catalog/products/prod_01ABC/']) assert.equal(patience(path), 45_000);
 });
