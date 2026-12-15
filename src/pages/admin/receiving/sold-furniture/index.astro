@@ -1,0 +1,643 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { oneOf } from '@/lib/operations';
+import '@/lib/ops-ui.css';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const PAGE_SIZE = 50;
+const status = oneOf(Astro.url.searchParams.get('status'), ['open', 'resolved', 'all'] as const, 'open');
+const q = Astro.url.searchParams.get('q')?.trim() ?? '';
+const rawOffset = Number(Astro.url.searchParams.get('offset') ?? '0');
+const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+
+interface SoldFurnitureItem {
+  id: string;
+  receipt_number: string;
+  customer_name: string | null;
+  sku: string | null;
+  title: string;
+  unit_index: number;
+  sold_at: string;
+  status: 'open' | 'scanned_out' | 'pickup_opened' | 'gone_before_tagging' | 'refunded';
+  unit_number: number | null;
+  pickup_id: string | null;
+  pickup_number: number | null;
+  resolved_at: string | null;
+  resolved_by: string | null;
+  notes: string | null;
+}
+
+interface CutoverConfig {
+  sold_furniture_since: string | null;
+  store_tagging_finished_at: string | null;
+  warehouse_tagging_finished_at: string | null;
+}
+
+interface LocationOption {
+  id: string;
+  name: string;
+  building: 'store' | 'warehouse';
+}
+
+interface SoldFurnitureResponse {
+  items: SoldFurnitureItem[];
+  total: number;
+  summary: {
+    open: number;
+    scanned_out: number;
+    pickup_opened: number;
+    gone_before_tagging: number;
+    refunded: number;
+    total: number;
+  };
+  config: CutoverConfig;
+  locations: LocationOption[];
+}
+
+let data: SoldFurnitureResponse | null = null;
+let problem = medusaConfigured(env) ? '' : 'The admin is not connected to Medusa yet.';
+
+if (!problem) {
+  try {
+    const qs = new URLSearchParams({ status, limit: String(PAGE_SIZE) });
+    if (q) qs.set('q', q);
+    if (offset > 0) qs.set('offset', String(offset));
+    data = await medusaJson<SoldFurnitureResponse>(env, 'warehouse/sold-furniture', { search: `?${qs}` });
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+
+const fmtDate = (iso: string | null) => {
+  if (!iso) return 'Not set';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+const statusBadge = (s: SoldFurnitureItem['status']) => {
+  switch (s) {
+    case 'open':
+      return { label: 'Needs settlement', cls: 'badge badge-pending' };
+    case 'scanned_out':
+      return { label: 'Scanned out', cls: 'badge badge-approved' };
+    case 'pickup_opened':
+      return { label: 'Pickup opened', cls: 'badge badge-approved' };
+    case 'gone_before_tagging':
+      return { label: 'Gone before tagging', cls: 'badge' };
+    case 'refunded':
+      return { label: 'Refunded', cls: 'badge' };
+  }
+};
+
+const viewHref = (overrides: Record<string, string>) => {
+  const next = new URLSearchParams();
+  const merged = { status, q, offset: '', ...overrides };
+  for (const [k, v] of Object.entries(merged)) {
+    if (v && !(k === 'status' && v === 'open') && !(k === 'offset' && v === '0')) next.set(k, v);
+  }
+  const s = next.toString();
+  return s ? `/admin/receiving/sold-furniture/?${s}` : '/admin/receiving/sold-furniture/';
+};
+
+const settledCount = data
+  ? data.summary.scanned_out + data.summary.pickup_opened + data.summary.gone_before_tagging + data.summary.refunded
+  : 0;
+const pageStart = data && data.total > 0 ? offset + 1 : 0;
+const pageEnd = data ? Math.min(offset + data.items.length, data.total) : 0;
+const hasPrev = offset > 0;
+const hasNext = Boolean(data && offset + data.items.length < data.total);
+---
+
+<AdminBase title="Sold furniture">
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/receiving/"><Fragment set:html={svg('left', 16)} />Receiving</a>
+      <h1>Sold furniture</h1>
+      <p class="muted">
+        Settle every furniture piece sold before cutover: scan out pieces that left, open a pickup for pieces still here, or mark pre-tagging sales gone. Every line must be settled before an opening count can post.
+      </p>
+    </div>
+    <div class="page-actions">
+      <a class="btn" href="/admin/receiving/pickups/">Customer pickups</a>
+      <a class="btn" href="/admin/receiving/counts/">Counts</a>
+    </div>
+  </div>
+
+  {problem && <div class="notice"><span>{problem}</span></div>}
+
+  {data && (
+    <div id="sold-furniture-root">
+      <div class="stats">
+        <div class:list={['stat', { 'stat-accent': data.summary.open > 0 }]}>
+          <p class="stat-label">Open to settle</p>
+          <p class="stat-value">{data.summary.open}</p>
+          <p class="stat-note">{data.summary.open === 0 ? 'Opening count unlocked' : 'blocks opening count'}</p>
+        </div>
+        <div class="stat">
+          <p class="stat-label">Scanned out</p>
+          <p class="stat-value">{data.summary.scanned_out}</p>
+          <p class="stat-note">tagged piece left</p>
+        </div>
+        <div class="stat">
+          <p class="stat-label">Held as pickup</p>
+          <p class="stat-value">{data.summary.pickup_opened}</p>
+          <p class="stat-note">waiting for customer</p>
+        </div>
+        <div class="stat">
+          <p class="stat-label">Gone / refunded</p>
+          <p class="stat-value">{data.summary.gone_before_tagging + data.summary.refunded}</p>
+          <p class="stat-note">settled before tagging or refunded</p>
+        </div>
+      </div>
+
+      <section class="card config-card">
+        <div class="config-row">
+          <form id="since-form" class="since-form">
+            <label for="sold-since-input" class="since-label">Include furniture sales since</label>
+            <input
+              id="sold-since-input"
+              name="sold_furniture_since"
+              type="date"
+              value={data.config.sold_furniture_since ?? ''}
+            />
+            <button type="submit" id="since-save-btn" class="btn btn-secondary btn-small">Save &amp; sync</button>
+          </form>
+
+          <div class="tagging-locks">
+            <div class="lock-pill">
+              <span class="muted small">Store tagging:</span>
+              {data.config.store_tagging_finished_at ? (
+                <span class="badge badge-approved">Finished {fmtDate(data.config.store_tagging_finished_at)}</span>
+              ) : (
+                <button type="button" class="btn btn-ghost btn-small" data-finish-tagging="store">
+                  Mark store tagging finished
+                </button>
+              )}
+            </div>
+            <div class="lock-pill">
+              <span class="muted small">Warehouse tagging:</span>
+              {data.config.warehouse_tagging_finished_at ? (
+                <span class="badge badge-approved">Finished {fmtDate(data.config.warehouse_tagging_finished_at)}</span>
+              ) : (
+                <button type="button" class="btn btn-ghost btn-small" data-finish-tagging="warehouse">
+                  Mark warehouse tagging finished
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+        <p id="sold-furniture-error" class="form-error" role="alert" aria-live="polite"></p>
+      </section>
+
+      <div class="card filter-card">
+        <form method="get" action="/admin/receiving/sold-furniture/" class="filter-bar">
+          <input
+            type="search"
+            name="q"
+            value={q}
+            placeholder="Search order #, item, SKU, or customer..."
+            aria-label="Search sold furniture"
+            class="filter-search"
+          />
+          {status !== 'open' && <input type="hidden" name="status" value={status} />}
+          <button type="submit" class="btn btn-secondary btn-small">Search</button>
+        </form>
+
+        <nav class="views" aria-label="Sold furniture views">
+          <a class="view-chip" href={viewHref({ status: 'open' })} aria-current={status === 'open' ? 'page' : undefined}>
+            Open ({data.summary.open})
+          </a>
+          <a class="view-chip" href={viewHref({ status: 'resolved' })} aria-current={status === 'resolved' ? 'page' : undefined}>
+            Settled ({settledCount})
+          </a>
+          <a class="view-chip" href={viewHref({ status: 'all' })} aria-current={status === 'all' ? 'page' : undefined}>
+            All ({data.summary.total})
+          </a>
+        </nav>
+      </div>
+
+      {data.items.length === 0 ? (
+        <div class="card empty-state">
+          <p><strong>{status === 'open' ? 'Every sold furniture piece is settled.' : 'No matching sold furniture lines.'}</strong></p>
+          <p class="muted small">
+            {!data.config.sold_furniture_since
+              ? 'Pick a cutoff date above and click Save & sync to load recent furniture sales.'
+              : status === 'open'
+                ? 'This list is clear and ready for an opening count.'
+                : 'Try switching views or clearing your search.'}
+          </p>
+        </div>
+      ) : (
+        <div class="card table-card">
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Order &amp; date</th>
+                  <th>Furniture piece</th>
+                  <th>Customer</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map((item) => {
+                  const badge = statusBadge(item.status);
+                  return (
+                    <tr>
+                      <td>
+                        <strong>{item.receipt_number}</strong>
+                        <div class="muted small">{fmtDate(item.sold_at)}</div>
+                      </td>
+                      <td>
+                        <strong>{item.title}</strong>
+                        <div class="muted small">
+                          {item.sku ? `SKU ${item.sku}` : 'No SKU'}
+                          {item.unit_index > 1 ? ` · Unit ${item.unit_index}` : ''}
+                        </div>
+                      </td>
+                      <td>{item.customer_name ?? <span class="muted">Walk-in customer</span>}</td>
+                      <td>
+                        <span class={badge.cls}>{badge.label}</span>
+                        {item.unit_number && <div class="muted small">Piece #{item.unit_number}</div>}
+                        {item.pickup_number && (
+                          <div class="small">
+                            <a class="link" href="/admin/receiving/pickups/">Pickup #{item.pickup_number}</a>
+                          </div>
+                        )}
+                        {item.resolved_by && item.status !== 'open' && (
+                          <div class="muted small">by {item.resolved_by}</div>
+                        )}
+                      </td>
+                      <td>
+                        {item.status === 'open' ? (
+                          <div class="row-actions">
+                            <button
+                              type="button"
+                              class="btn btn-primary btn-small"
+                              data-open-scan={item.id}
+                              data-item-label={`${item.receipt_number} · ${item.title}`}
+                            >
+                              Scan out
+                            </button>
+                            <button
+                              type="button"
+                              class="btn btn-secondary btn-small"
+                              data-open-pickup={item.id}
+                              data-item-label={`${item.receipt_number} · ${item.title}`}
+                            >
+                              Open pickup
+                            </button>
+                            <button
+                              type="button"
+                              class="btn btn-ghost btn-small"
+                              data-open-gone={item.id}
+                              data-item-label={`${item.receipt_number} · ${item.title}`}
+                            >
+                              Gone before tagging
+                            </button>
+                          </div>
+                        ) : (
+                          <span class="muted small">{item.notes ?? 'Settled'}</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {(hasPrev || hasNext) && (
+            <div class="table-foot">
+              <span class="muted small">Showing {pageStart}-{pageEnd} of {data.total}</span>
+              <div class="pager-actions">
+                {hasPrev && (
+                  <a class="btn btn-secondary btn-small" href={viewHref({ offset: String(Math.max(0, offset - PAGE_SIZE)) })}>
+                    Previous
+                  </a>
+                )}
+                {hasNext && (
+                  <a class="btn btn-secondary btn-small" href={viewHref({ offset: String(offset + PAGE_SIZE) })}>
+                    Next
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <dialog id="scan-out-dialog" aria-labelledby="scan-dialog-title">
+        <h2 id="scan-dialog-title">Scan out sold piece</h2>
+        <p id="scan-dialog-sub" class="muted small dialog-sub"></p>
+        <p class="muted small">
+          Updates the piece tag record only so it no longer shows in stock. Stock on hand is left alone because the original sale already took the unit.
+        </p>
+        <form id="scan-out-form" class="dialog-form">
+          <input type="hidden" id="scan-item-id" />
+          <label class="field">
+            <span>Furniture tag code</span>
+            <input id="scan-tag-code" type="text" required placeholder="Scan or type 21..." autocomplete="off" />
+          </label>
+          <p id="scan-dialog-error" class="form-error" role="alert"></p>
+          <div class="dialog-actions">
+            <button type="button" class="btn btn-ghost" data-close-dialog="scan-out-dialog">Cancel</button>
+            <button type="submit" id="scan-submit-btn" class="btn btn-primary">Confirm scan out</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="open-pickup-dialog" aria-labelledby="pickup-dialog-title">
+        <h2 id="pickup-dialog-title">Open customer pickup</h2>
+        <p id="pickup-dialog-sub" class="muted small dialog-sub"></p>
+        <p class="muted small">
+          The piece is still in the building. Opening a pickup holds it for this customer so the opening count keeps it separate from stock to sell.
+        </p>
+        <form id="open-pickup-form" class="dialog-form">
+          <input type="hidden" id="pickup-item-id" />
+          <label class="field">
+            <span>Building holding the piece</span>
+            <select id="pickup-location-id" required>
+              {data.locations.map((loc) => (
+                <option value={loc.id} selected={loc.building === 'warehouse'}>{loc.name}</option>
+              ))}
+            </select>
+          </label>
+          <label class="field">
+            <span>Piece tag code (optional if not tagged yet)</span>
+            <input id="pickup-tag-code" type="text" placeholder="Scan or type 21..." autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>Notes (optional)</span>
+            <input id="pickup-notes" type="text" placeholder="e.g., Customer picking up Friday" />
+          </label>
+          <p id="pickup-dialog-error" class="form-error" role="alert"></p>
+          <div class="dialog-actions">
+            <button type="button" class="btn btn-ghost" data-close-dialog="open-pickup-dialog">Cancel</button>
+            <button type="submit" id="pickup-submit-btn" class="btn btn-primary">Open pickup</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="mark-gone-dialog" aria-labelledby="gone-dialog-title">
+        <h2 id="gone-dialog-title">Mark gone before tagging</h2>
+        <p id="gone-dialog-sub" class="muted small dialog-sub"></p>
+        <p class="muted small">
+          Only allowed for sales made before that building's tagging finished. Recorded under your name.
+        </p>
+        <form id="mark-gone-form" class="dialog-form">
+          <input type="hidden" id="gone-item-id" />
+          <label class="field">
+            <span>Building it left from</span>
+            <select id="gone-building" required>
+              <option value="warehouse">Warehouse</option>
+              <option value="store">Store</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Note (optional)</span>
+            <input id="gone-notes" type="text" placeholder="e.g., Customer loaded before rack tagging" />
+          </label>
+          <p id="gone-dialog-error" class="form-error" role="alert"></p>
+          <div class="dialog-actions">
+            <button type="button" class="btn btn-ghost" data-close-dialog="mark-gone-dialog">Cancel</button>
+            <button type="submit" id="gone-submit-btn" class="btn btn-primary">Mark gone</button>
+          </div>
+        </form>
+      </dialog>
+    </div>
+  )}
+</AdminBase>
+
+<script>
+  import { refreshParts, toast } from '@/lib/admin/shell';
+
+  async function refreshList() {
+    const ok = await refreshParts('#sold-furniture-root');
+    if (!ok) window.location.reload();
+  }
+
+  document.addEventListener('click', async (e) => {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+
+    const closeId = target.closest<HTMLElement>('[data-close-dialog]')?.dataset.closeDialog;
+    if (closeId) {
+      (document.getElementById(closeId) as HTMLDialogElement | null)?.close();
+      return;
+    }
+
+    const scanBtn = target.closest<HTMLButtonElement>('[data-open-scan]');
+    if (scanBtn) {
+      const dlg = document.getElementById('scan-out-dialog') as HTMLDialogElement | null;
+      (document.getElementById('scan-item-id') as HTMLInputElement).value = scanBtn.dataset.openScan ?? '';
+      (document.getElementById('scan-dialog-sub') as HTMLElement).textContent = scanBtn.dataset.itemLabel ?? '';
+      (document.getElementById('scan-tag-code') as HTMLInputElement).value = '';
+      (document.getElementById('scan-dialog-error') as HTMLElement).textContent = '';
+      dlg?.showModal();
+      (document.getElementById('scan-tag-code') as HTMLInputElement).focus();
+      return;
+    }
+
+    const pickupBtn = target.closest<HTMLButtonElement>('[data-open-pickup]');
+    if (pickupBtn) {
+      const dlg = document.getElementById('open-pickup-dialog') as HTMLDialogElement | null;
+      (document.getElementById('pickup-item-id') as HTMLInputElement).value = pickupBtn.dataset.openPickup ?? '';
+      (document.getElementById('pickup-dialog-sub') as HTMLElement).textContent = pickupBtn.dataset.itemLabel ?? '';
+      (document.getElementById('pickup-tag-code') as HTMLInputElement).value = '';
+      (document.getElementById('pickup-notes') as HTMLInputElement).value = '';
+      (document.getElementById('pickup-dialog-error') as HTMLElement).textContent = '';
+      dlg?.showModal();
+      return;
+    }
+
+    const goneBtn = target.closest<HTMLButtonElement>('[data-open-gone]');
+    if (goneBtn) {
+      const dlg = document.getElementById('mark-gone-dialog') as HTMLDialogElement | null;
+      (document.getElementById('gone-item-id') as HTMLInputElement).value = goneBtn.dataset.openGone ?? '';
+      (document.getElementById('gone-dialog-sub') as HTMLElement).textContent = goneBtn.dataset.itemLabel ?? '';
+      (document.getElementById('gone-notes') as HTMLInputElement).value = '';
+      (document.getElementById('gone-dialog-error') as HTMLElement).textContent = '';
+      dlg?.showModal();
+      return;
+    }
+
+    const finishBtn = target.closest<HTMLButtonElement>('[data-finish-tagging]');
+    if (finishBtn) {
+      const building = finishBtn.dataset.finishTagging;
+      if (!building) return;
+      const label = building === 'store' ? 'Store' : 'Warehouse';
+      if (!window.confirm(`Mark ${label} tagging finished now? After this, sales at the ${label.toLowerCase()} can no longer be marked gone before tagging.`)) {
+        return;
+      }
+      finishBtn.disabled = true;
+      const errEl = document.getElementById('sold-furniture-error');
+      if (errEl) errEl.textContent = '';
+      try {
+        const key = building === 'store' ? 'store_tagging_finished_at' : 'warehouse_tagging_finished_at';
+        const res = await fetch('/api/admin/medusa/warehouse/sold-furniture/config/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ [key]: new Date().toISOString() }),
+        });
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        if (!res.ok) throw new Error(body?.error ?? `Could not update (${res.status})`);
+        toast(`${label} tagging marked finished.`);
+        await refreshList();
+      } catch (err) {
+        if (errEl) errEl.textContent = err instanceof Error ? err.message : 'Could not update tagging status.';
+        finishBtn.disabled = false;
+      }
+    }
+  });
+
+  document.addEventListener('submit', async (e) => {
+    const form = e.target as HTMLFormElement | null;
+    if (!form) return;
+
+    if (form.id === 'since-form') {
+      e.preventDefault();
+      const input = document.getElementById('sold-since-input') as HTMLInputElement | null;
+      const btn = document.getElementById('since-save-btn') as HTMLButtonElement | null;
+      const errEl = document.getElementById('sold-furniture-error');
+      if (errEl) errEl.textContent = '';
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/admin/medusa/warehouse/sold-furniture/config/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sold_furniture_since: input?.value || null }),
+        });
+        const body = (await res.json().catch(() => null)) as { sync?: { added: number; open: number }; error?: string } | null;
+        if (!res.ok) throw new Error(body?.error ?? `Could not save (${res.status})`);
+        toast(`Cutoff saved (${body?.sync?.open ?? 0} open on list).`);
+        await refreshList();
+      } catch (err) {
+        if (errEl) errEl.textContent = err instanceof Error ? err.message : 'Could not save cutoff date.';
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+      return;
+    }
+
+    if (form.id === 'scan-out-form') {
+      e.preventDefault();
+      const id = (document.getElementById('scan-item-id') as HTMLInputElement).value;
+      const code = (document.getElementById('scan-tag-code') as HTMLInputElement).value.trim();
+      const errEl = document.getElementById('scan-dialog-error');
+      const btn = document.getElementById('scan-submit-btn') as HTMLButtonElement | null;
+      if (errEl) errEl.textContent = '';
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch(`/api/admin/medusa/warehouse/sold-furniture/${encodeURIComponent(id)}/scan-out/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tag_code: code }),
+        });
+        const body = (await res.json().catch(() => null)) as { unit_number?: number; error?: string } | null;
+        if (!res.ok) throw new Error(body?.error ?? `Scan out failed (${res.status})`);
+        (document.getElementById('scan-out-dialog') as HTMLDialogElement | null)?.close();
+        toast(`Piece #${body?.unit_number ?? ''} scanned out.`);
+        await refreshList();
+      } catch (err) {
+        if (errEl) errEl.textContent = err instanceof Error ? err.message : 'Scan out failed.';
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+      return;
+    }
+
+    if (form.id === 'open-pickup-form') {
+      e.preventDefault();
+      const id = (document.getElementById('pickup-item-id') as HTMLInputElement).value;
+      const locationId = (document.getElementById('pickup-location-id') as HTMLSelectElement).value;
+      const tagCode = (document.getElementById('pickup-tag-code') as HTMLInputElement).value.trim();
+      const notes = (document.getElementById('pickup-notes') as HTMLInputElement).value.trim();
+      const errEl = document.getElementById('pickup-dialog-error');
+      const btn = document.getElementById('pickup-submit-btn') as HTMLButtonElement | null;
+      if (errEl) errEl.textContent = '';
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch(`/api/admin/medusa/warehouse/sold-furniture/${encodeURIComponent(id)}/open-pickup/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ location_id: locationId, tag_code: tagCode || undefined, notes: notes || undefined }),
+        });
+        const body = (await res.json().catch(() => null)) as { pickup_number?: number; error?: string } | null;
+        if (!res.ok) throw new Error(body?.error ?? `Could not open pickup (${res.status})`);
+        (document.getElementById('open-pickup-dialog') as HTMLDialogElement | null)?.close();
+        toast(`Customer pickup #${body?.pickup_number ?? ''} opened.`);
+        await refreshList();
+      } catch (err) {
+        if (errEl) errEl.textContent = err instanceof Error ? err.message : 'Could not open pickup.';
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+      return;
+    }
+
+    if (form.id === 'mark-gone-form') {
+      e.preventDefault();
+      const id = (document.getElementById('gone-item-id') as HTMLInputElement).value;
+      const building = (document.getElementById('gone-building') as HTMLSelectElement).value;
+      const notes = (document.getElementById('gone-notes') as HTMLInputElement).value.trim();
+      const errEl = document.getElementById('gone-dialog-error');
+      const btn = document.getElementById('gone-submit-btn') as HTMLButtonElement | null;
+      if (errEl) errEl.textContent = '';
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch(`/api/admin/medusa/warehouse/sold-furniture/${encodeURIComponent(id)}/mark-gone/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ building, notes: notes || undefined }),
+        });
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        if (!res.ok) throw new Error(body?.error ?? `Could not mark gone (${res.status})`);
+        (document.getElementById('mark-gone-dialog') as HTMLDialogElement | null)?.close();
+        toast('Marked gone before tagging.');
+        await refreshList();
+      } catch (err) {
+        if (errEl) errEl.textContent = err instanceof Error ? err.message : 'Could not mark gone.';
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+  });
+</script>
+
+<style>
+  .config-card { margin-bottom: 1rem; display: flex; flex-direction: column; gap: 0.5rem; }
+  .config-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem 1.25rem; }
+  .since-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .since-label { font-size: 0.875rem; font-weight: 600; color: var(--ink-2); }
+  .since-form input[type='date'] { width: auto; min-height: 38px; }
+  .tagging-locks { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+  .lock-pill { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .filter-card { display: flex; flex-direction: column; gap: 0.75rem; margin-bottom: 1rem; }
+  .filter-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+  .filter-search { flex: 1 1 240px; min-width: 200px; width: auto; }
+  .table-card { padding: 0; overflow: hidden; }
+  .table-card th:first-child, .table-card td:first-child { padding-left: 1rem; }
+  .table-card th:last-child, .table-card td:last-child { padding-right: 1rem; }
+  .table-foot { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.75rem 1rem; border-top: 1px solid var(--line); }
+  .pager-actions { display: flex; gap: 0.5rem; }
+  .row-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+  .empty-state { text-align: center; padding: 2rem 1rem; }
+  dialog { width: min(500px, calc(100vw - 2rem)); }
+  .dialog-sub { font-weight: 600; color: var(--ink); margin: 0.25rem 0 0.5rem; }
+  .dialog-form { display: flex; flex-direction: column; gap: 0.75rem; margin-top: 0.75rem; }
+  .dialog-form label.field { display: flex; flex-direction: column; gap: 0.3rem; text-transform: none; letter-spacing: normal; }
+  .dialog-form label.field > span { font-size: 0.75rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .link { color: var(--sky); font-weight: 600; text-decoration: none; }
+  @media (hover: hover) {
+    .link:hover { text-decoration: underline; }
+  }
+</style>
