@@ -200,7 +200,7 @@ const fileUrl = (kind: string) => `/api/admin/sales-tax/file/?month=${month}&kin
                 <li class="line">
                   <span class="line-no">{row.code}</span>
                   <span class="line-name">
-                    {row.name}, at {pct(row.rate)}
+                    {row.code === '000' ? row.name : countyName(row)}, at {pct(row.rate)}
                     {row.code !== '000' && <button type="button" class="link-copy copy" data-copy={row.code} data-what={`${row.name}’s code`} aria-label={`Copy ${row.name}’s code, ${row.code}`}><span class="copy-label">Copy code</span></button>}
                   </span>
                   <span class="line-amt num">{money(row.taxable)}</span>
