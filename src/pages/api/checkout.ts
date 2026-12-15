@@ -1,54 +1,44 @@
 export const prerender = false;
 
 import type { APIRoute } from 'astro';
-import { medusaStoreFetch, type MedusaStoreEnv } from '@/lib/medusa-store';
-
-const CART_COOKIE = 'sr_cart_id';
-const COUNT_COOKIE = 'sr_cart_n';
-const SESSION_COOKIE = 'sr_customer_session';
-
-function parseCookies(header: string | null): Record<string, string> {
-  if (!header) return {};
-  const out: Record<string, string> = {};
-  for (const part of header.split(/;\s*/)) {
-    const eq = part.indexOf('=');
-    if (eq <= 0) continue;
-    const k = part.slice(0, eq).trim();
-    const v = part.slice(eq + 1).trim();
-    if (k) out[k] = decodeURIComponent(v);
-  }
-  return out;
-}
-
-function reply(status: number, data: unknown, cookies: string[] = []) {
-  const headers = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-  for (const c of cookies) headers.append('Set-Cookie', c);
-  return new Response(JSON.stringify(data), { status, headers });
-}
+import { isMedusaCatalogEnabled, medusaStoreFetch, type MedusaStoreEnv } from '../../lib/medusa-store.ts';
+import {
+  BUY_NOW_CART_COOKIE,
+  CART_ID_COOKIE,
+  CUSTOMER_SESSION_COOKIE,
+  clearBuyNowCartCookie,
+  clearCartCookies,
+  isSameOrigin,
+  jsonReply,
+  parseCookies,
+} from '../../lib/store-cookies.ts';
 
 export const POST: APIRoute = async ({ request, locals }) => {
-  const origin = request.headers.get('origin');
-  const host = request.headers.get('host');
-  if (origin && host && new URL(origin).host !== host) {
-    return reply(403, { error: 'Cross-origin requests are not allowed.' });
+  if (!isSameOrigin(request)) {
+    return jsonReply(403, { error: 'Cross-origin requests are not allowed.' });
   }
 
   const env = ((locals as { runtime?: { env?: MedusaStoreEnv } }).runtime?.env ?? process.env) as MedusaStoreEnv;
-  const cookies = parseCookies(request.headers.get('cookie'));
-  const cartId = cookies[CART_COOKIE] ?? '';
-  const token = cookies[SESSION_COOKIE] ?? null;
+  if (!isMedusaCatalogEnabled(env)) {
+    return jsonReply(503, { error: 'Direct checkout is not enabled on this storefront yet.' });
+  }
 
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
   } catch {
-    return reply(400, { error: 'Invalid JSON body.' });
+    return jsonReply(400, { error: 'Invalid JSON body.' });
   }
+
+  const cookies = parseCookies(request.headers.get('cookie'));
+  const isBuyNow = body.buy_now === true;
+  const cartId = (isBuyNow ? cookies[BUY_NOW_CART_COOKIE] : cookies[CART_ID_COOKIE]) ?? '';
+  const token = cookies[CUSTOMER_SESSION_COOKIE] ?? null;
 
   const action = typeof body.action === 'string' ? body.action : '';
   if (!cartId || !cartId.startsWith('wcart_')) {
-    if (action === 'get') return reply(200, { cart: null });
-    return reply(400, { error: 'Your cart is empty.' });
+    if (action === 'get') return jsonReply(200, { cart: null });
+    return jsonReply(400, { error: 'Your bag is empty.' });
   }
 
   try {
@@ -58,7 +48,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         token,
         body: { op: 'fetch', cart_id: cartId },
       });
-      return reply(res.status, await res.json().catch(() => ({ cart: null })));
+      return jsonReply(res.status, await res.json().catch(() => ({ cart: null })));
     }
 
     if (action === 'details') {
@@ -71,13 +61,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
           email: body.email,
           customer_name: body.customer_name,
           phone: body.phone,
-          fulfillment_method: body.fulfillment_method,
-          pickup_location: body.pickup_location,
-          shipping_address: body.shipping_address,
+          fulfillment_method: 'pickup',
+          pickup_location: body.pickup_location === 'warehouse' ? 'warehouse' : 'store',
           use_store_credit: body.use_store_credit,
         },
       });
-      return reply(res.status, await res.json().catch(() => ({ error: 'Could not update details.' })));
+      return jsonReply(res.status, await res.json().catch(() => ({ error: 'Could not update details.' })));
     }
 
     if (action === 'gift_card') {
@@ -87,7 +76,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         body: { cart_id: cartId, code: body.code },
       });
       const json = (await res.json().catch(() => null)) as { cart?: unknown; message?: string } | null;
-      return reply(res.status, res.ok ? json : { error: json?.message ?? 'Gift card could not be applied.' });
+      return jsonReply(res.status, res.ok ? json : { error: json?.message ?? 'Gift card could not be applied.' });
     }
 
     if (action === 'remove_gift_card') {
@@ -96,7 +85,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         token,
         body: { op: 'remove_gift_card', cart_id: cartId },
       });
-      return reply(res.status, await res.json().catch(() => ({ error: 'Could not remove gift card.' })));
+      return jsonReply(res.status, await res.json().catch(() => ({ error: 'Could not remove gift card.' })));
     }
 
     if (action === 'intent') {
@@ -106,7 +95,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         body: { cart_id: cartId },
       });
       const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-      return reply(res.status, res.ok ? json : { error: (json?.message as string) ?? 'Payment setup failed.' });
+      return jsonReply(res.status, res.ok ? json : { error: (json?.message as string) ?? 'Payment setup failed.' });
     }
 
     if (action === 'complete') {
@@ -117,16 +106,17 @@ export const POST: APIRoute = async ({ request, locals }) => {
       });
       const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       if (!res.ok) {
-        return reply(res.status, { error: (json?.message as string) ?? 'Could not complete order.' });
+        return jsonReply(res.status, { error: (json?.message as string) ?? 'Could not complete order.' });
       }
-      return reply(200, json, [
-        `${CART_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
-        `${COUNT_COOKIE}=; Path=/; Max-Age=0; Secure; SameSite=Lax`,
-      ]);
+      return jsonReply(
+        200,
+        json,
+        isBuyNow ? [clearBuyNowCartCookie()] : clearCartCookies(),
+      );
     }
 
-    return reply(400, { error: 'Unknown checkout action.' });
+    return jsonReply(400, { error: 'Unknown checkout action.' });
   } catch {
-    return reply(502, { error: 'Could not reach the store server. Try again.' });
+    return jsonReply(502, { error: 'Could not reach the store server. Try again.' });
   }
 };

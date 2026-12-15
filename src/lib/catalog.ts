@@ -1,12 +1,28 @@
-/** Shared types and pure helpers for the Admin Products editor (`/admin/products/*`). */
+/** Shared types and pure helpers for the Admin Products editor (`/admin/buying/products/*`). */
 
 export type TaxClass = 'standard' | 'food' | 'exempt';
 
-export const TAX_CLASS_OPTIONS: Array<{ value: TaxClass; label: string }> = [
-  { value: 'standard', label: 'Standard (7.75%)' },
-  { value: 'food', label: 'Food & beverage (3.75%)' },
-  { value: 'exempt', label: 'Tax-exempt (0%)' },
-];
+export interface TaxRates {
+  standard: number;
+  food: number;
+  exempt: number;
+}
+
+export function taxClassOptions(rates?: TaxRates | null): Array<{ value: TaxClass; label: string }> {
+  const pct = (n: number) => `${Number(n.toFixed(2))}%`;
+  if (!rates) {
+    return [
+      { value: 'standard', label: 'Standard' },
+      { value: 'food', label: 'Food & beverage' },
+      { value: 'exempt', label: 'Tax-exempt' },
+    ];
+  }
+  return [
+    { value: 'standard', label: `Standard (${pct(rates.standard)})` },
+    { value: 'food', label: `Food & beverage (${pct(rates.food)})` },
+    { value: 'exempt', label: `Tax-exempt (${pct(rates.exempt)})` },
+  ];
+}
 
 export interface AdminProductRow {
   id: string;
@@ -74,6 +90,7 @@ export interface AdminCatalogMeta {
   collections: Array<{ id: string; title: string; handle: string }>;
   product_types: Array<{ id: string; value: string }>;
   sales_channels: Array<{ id: string; name: string }>;
+  tax_rates?: TaxRates;
 }
 
 export function slugifyHandle(input: string): string {

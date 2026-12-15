@@ -1,7 +1,7 @@
 export const prerender = false;
 
 import type { APIRoute } from 'astro';
-import { isMedusaCatalogEnabled, medusaStoreFetch, type MedusaStoreEnv } from '@/lib/medusa-store';
+import { isMedusaCatalogEnabled, medusaStoreFetch, type MedusaStoreEnv } from '../../lib/medusa-store.ts';
 
 /** Live stock check for product pages when the website runs on Medusa. */
 export const GET: APIRoute = async ({ url, locals }) => {

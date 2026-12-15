@@ -2,6 +2,12 @@
 export const prerender = false;
 
 import Base from '@/layouts/Base.astro';
+import { isMedusaCatalogEnabled, type MedusaStoreEnv } from '@/lib/medusa-store';
+
+const env = ((Astro.locals as { runtime?: { env?: MedusaStoreEnv } }).runtime?.env ?? process.env) as MedusaStoreEnv;
+if (!isMedusaCatalogEnabled(env)) {
+  return Astro.redirect('https://shop.sunnyandranney.com/account', 302);
+}
 
 const rawNext = Astro.url.searchParams.get('next') ?? '';
 const nextUrl = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : '';
@@ -15,7 +21,7 @@ const nextUrl = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext :
 >
   <section class="acct-shell" data-next={nextUrl}>
     <h1>Your account</h1>
-    <p class="sub">Sign in with a 6-digit code sent to your email. No password needed.</p>
+    <p id="acct-signin-sub" class="sub">Sign in with a 6-digit code sent to your email. No password needed.</p>
 
     <div id="acct-alert" class="acct-alert" role="alert" hidden></div>
     <div id="acct-loading" class="acct-card">Checking your sign-in...</div>
@@ -84,6 +90,7 @@ const nextUrl = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext :
   const loadingEl = document.getElementById('acct-loading') as HTMLElement | null;
   const loginEl = document.getElementById('acct-login') as HTMLElement | null;
   const dashEl = document.getElementById('acct-dashboard') as HTMLElement | null;
+  const signInSubEl = document.getElementById('acct-signin-sub') as HTMLElement | null;
   const emailForm = document.getElementById('acct-email-form') as HTMLFormElement | null;
   const codeForm = document.getElementById('acct-code-form') as HTMLFormElement | null;
   const emailInput = document.getElementById('acct-email') as HTMLInputElement | null;
@@ -121,10 +128,12 @@ const nextUrl = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext :
       if (!data?.signed_in || !data.customer) {
         if (loginEl) loginEl.hidden = false;
         if (dashEl) dashEl.hidden = true;
+        if (signInSubEl) signInSubEl.hidden = false;
         return;
       }
       if (loginEl) loginEl.hidden = true;
       if (dashEl) dashEl.hidden = false;
+      if (signInSubEl) signInSubEl.hidden = true;
 
       const fullName = [data.customer.first_name, data.customer.last_name].filter(Boolean).join(' ') || 'Sunny & Ranney Customer';
       const whoEl = document.getElementById('acct-who');
@@ -258,7 +267,7 @@ const nextUrl = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext :
   .acct-shell [hidden] { display: none !important; }
   .acct-shell { max-width: 820px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
   .acct-shell h1 { margin: 0 0 0.35rem; font-size: clamp(1.75rem, 3vw, 2.25rem); }
-  .sub { color: #5c5750; margin: 0 0 1rem; }
+  .sub, .acct-shell :global(.sub) { color: #5c5750; margin: 0 0 0.35rem; font-size: 0.9375rem; }
   .acct-alert { background: #fdf0ed; border: 1px solid #d9826c; color: #7a2614; padding: 0.875rem 1rem; border-radius: 10px; margin-bottom: 1rem; font-weight: 500; }
   .acct-card { background: #fff; border: 1px solid #e6dfd5; border-radius: 14px; padding: 1.5rem; }
   .acct-card h2 { margin: 0 0 0.5rem; font-size: 1.2rem; }
@@ -276,7 +285,7 @@ const nextUrl = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext :
   .acct-big { font-size: 2rem; font-weight: 700; margin: 0.25rem 0 0.5rem; }
   .acct-orders-card { margin-top: 1rem; }
   .acct-orders { display: flex; flex-direction: column; gap: 0.75rem; }
-  .acct-order-row { display: flex; justify-content: space-between; gap: 1rem; padding-bottom: 0.75rem; border-bottom: 1px solid #efeae2; }
+  .acct-shell :global(.acct-order-row) { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding-bottom: 0.75rem; border-bottom: 1px solid #efeae2; }
   @media (max-width: 680px) {
     .acct-top-grid { grid-template-columns: 1fr; }
   }

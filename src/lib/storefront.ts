@@ -8,12 +8,12 @@ import {
   fetchMedusaCatalog,
   isMedusaCatalogEnabled,
   type MedusaStoreEnv,
-} from '@/lib/medusa-store';
-import * as shopify from '@/lib/shopify';
-import type { Product } from '@/lib/shopify';
+} from './medusa-store.ts';
+import * as shopify from './shopify.ts';
+import type { Product } from './shopify.ts';
 
-export { formatPrice, formatPriceShort, getProductImage, isOnSale } from '@/lib/shopify';
-export type { Product, ProductMedia, ProductVariant, ShopifyImage } from '@/lib/shopify';
+export { formatPrice, formatPriceShort, getProductImage, isOnSale } from './shopify.ts';
+export type { Product, ProductMedia, ProductVariant, ShopifyImage } from './shopify.ts';
 
 export async function getProducts(
   first = 24,
@@ -57,6 +57,8 @@ export async function getCollectionByHandle(handle: string, limit = Infinity, en
       return p.tags.some((t) => t.toLowerCase() === target);
     })
     .slice(0, Number.isFinite(limit) ? limit : undefined);
+
+  if (matched.length === 0) return null;
 
   return {
     id: `col_${handle}`,

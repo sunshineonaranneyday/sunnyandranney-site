@@ -5,7 +5,7 @@ import {
   CART_LINES_ADD,
   CART_LINES_REMOVE,
   CART_LINES_UPDATE,
-} from '@/lib/cart/queries';
+} from '../../lib/cart/queries.ts';
 import type { ShopifyCart, ShopifyUserError } from '@/lib/cart/types';
 import {
   isMedusaCatalogEnabled,
@@ -13,22 +13,25 @@ import {
   toDrawerCart,
   type MedusaStoreEnv,
   type MedusaWebCart,
-} from '@/lib/medusa-store';
+} from '../../lib/medusa-store.ts';
+import {
+  CART_ID_COOKIE,
+  CUSTOMER_SESSION_COOKIE,
+  clearCartCookies,
+  clearCountCookie,
+  isSameOrigin,
+  jsonReply,
+  parseCookies,
+  setBuyNowCartCookie,
+  setCartIdCookie,
+  setCountCookie,
+} from '../../lib/store-cookies.ts';
 
 // /api/cart — Storefront cart proxy (supports both Shopify until cutover and Medusa after).
 export const prerender = false;
 
 const SHOPIFY_API_VERSION = '2025-01';
 const MAX_BODY_BYTES = 16 * 1024;
-const CART_ID_COOKIE = 'sr_cart_id';
-const CART_COUNT_COOKIE = 'sr_cart_n';
-const CUSTOMER_SESSION_COOKIE = 'sr_customer_session';
-const COOKIE_MAX_AGE = 10 * 24 * 60 * 60;
-
-const JSON_HEADERS = {
-  'Content-Type': 'application/json',
-  'Cache-Control': 'no-store',
-} as const;
 
 type AddLine = { merchandiseId: string; quantity: number };
 type UpdateLine = { id: string; quantity: number };
@@ -57,28 +60,26 @@ const isShopifyLineId = (id: string) => id.startsWith('gid://shopify/CartLine/')
 export const POST: APIRoute = async ({ request, locals }) => {
   const env = (locals as { runtime?: { env?: Record<string, string | undefined> } }).runtime?.env ?? (process.env as Record<string, string | undefined>);
 
-  const origin = request.headers.get('origin');
-  const host = request.headers.get('host');
-  if (origin && host && new URL(origin).host !== host) {
-    return jsonResponse(403, { cart: null, userErrors: [{ field: null, message: 'Cross-origin requests are not allowed.' }] });
+  if (!isSameOrigin(request)) {
+    return jsonReply(403, { cart: null, userErrors: [{ field: null, message: 'Cross-origin requests are not allowed.' }] });
   }
 
   const contentLength = parseInt(request.headers.get('content-length') ?? '0', 10);
   if (contentLength > MAX_BODY_BYTES) {
-    return jsonResponse(413, { cart: null, userErrors: [{ field: null, message: 'Request body too large.' }] });
+    return jsonReply(413, { cart: null, userErrors: [{ field: null, message: 'Request body too large.' }] });
   }
 
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return jsonResponse(400, { cart: null, userErrors: [{ field: null, message: 'Invalid JSON body.' }] });
+    return jsonReply(400, { cart: null, userErrors: [{ field: null, message: 'Invalid JSON body.' }] });
   }
 
   const useMedusa = isMedusaCatalogEnabled(env as MedusaStoreEnv);
   const parsed = parseRequest(body, useMedusa);
   if ('error' in parsed) {
-    return jsonResponse(400, { cart: null, userErrors: [{ field: null, message: parsed.error }] });
+    return jsonReply(400, { cart: null, userErrors: [{ field: null, message: parsed.error }] });
   }
 
   const cookies = parseCookies(request.headers.get('cookie'));
@@ -88,10 +89,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
     const customerToken = cookies[CUSTOMER_SESSION_COOKIE] ?? null;
     try {
       const result = await executeMedusa(parsed.op, cartIdFromCookie, customerToken, env as MedusaStoreEnv);
-      return jsonResponse(result.status, result.payload, result.setCookies);
+      return jsonReply(result.status, result.payload, result.setCookies);
     } catch (err) {
       console.error('[api/cart] Medusa handler threw', err);
-      return jsonResponse(502, { cart: null, userErrors: [{ field: null, message: 'Could not reach the store server.' }] });
+      return jsonReply(502, { cart: null, userErrors: [{ field: null, message: 'Could not reach the store server.' }] });
     }
   }
 
@@ -99,15 +100,15 @@ export const POST: APIRoute = async ({ request, locals }) => {
   const token = env.SHOPIFY_STOREFRONT_TOKEN || env.PUBLIC_SHOPIFY_STOREFRONT_TOKEN;
   if (!domain || !token) {
     console.error('[api/cart] Shopify credentials missing in env');
-    return jsonResponse(500, { cart: null, userErrors: [{ field: null, message: 'Cart service is not configured.' }] });
+    return jsonReply(500, { cart: null, userErrors: [{ field: null, message: 'Cart service is not configured.' }] });
   }
 
   try {
     const result = await executeShopify(parsed.op, cartIdFromCookie, { domain, token });
-    return jsonResponse(result.status, result.payload, result.setCookies);
+    return jsonReply(result.status, result.payload, result.setCookies);
   } catch (err) {
     console.error('[api/cart] handler threw', err);
-    return jsonResponse(500, { cart: null, userErrors: [{ field: null, message: 'Unexpected error.' }] });
+    return jsonReply(500, { cart: null, userErrors: [{ field: null, message: 'Unexpected error.' }] });
   }
 };
 
@@ -204,9 +205,19 @@ async function executeMedusa(
       token: customerToken,
       body: { op: 'fetch', cart_id: validExisting },
     });
+    if (res.status >= 500) {
+      return {
+        status: 502,
+        payload: { cart: null, userErrors: [{ field: null, message: 'Could not load your bag. Please try again.' }] },
+        setCookies: [],
+      };
+    }
     const data = (await res.json().catch(() => null)) as { cart?: MedusaWebCart | null; userErrors?: ShopifyUserError[] } | null;
-    if (!res.ok || !data?.cart) {
+    if (res.status === 404 || (res.ok && !data?.cart)) {
       return { status: 200, payload: { cart: null, userErrors: [] }, setCookies: clearCartCookies() };
+    }
+    if (!res.ok || !data?.cart) {
+      return { status: res.status, payload: { cart: null, userErrors: data?.userErrors ?? [] }, setCookies: [] };
     }
     return wrap(200, toDrawerCart(data.cart), data.userErrors ?? [], data.cart.id);
   }
@@ -232,7 +243,7 @@ async function executeMedusa(
     }
     body = { op: 'remove', cart_id: validExisting, line_ids: op.lineIds };
   } else {
-    // buyNow: create a fresh cart with this item and direct straight to /checkout/
+    // buyNow: create a separate short-lived cart so the shopper's existing bag is left intact.
     const res = await medusaStoreFetch(env, 'checkout/cart', {
       method: 'POST',
       token: customerToken,
@@ -243,11 +254,11 @@ async function executeMedusa(
     return {
       status: res.status,
       payload: {
-        cart: toDrawerCart(cart),
+        cart: null,
         userErrors: data?.userErrors ?? [],
-        ephemeralCheckoutUrl: cart ? '/checkout/' : null,
+        ephemeralCheckoutUrl: cart ? '/checkout/?buy_now=1' : null,
       },
-      setCookies: cart ? [setCartIdCookie(cart.id), setCountCookie(cart.total_quantity)] : [],
+      setCookies: cart ? [setBuyNowCartCookie(cart.id)] : [],
     };
   }
 
@@ -402,42 +413,4 @@ async function shopifyFetch(
     }
   }
   return { json: null, status: 502 };
-}
-
-function parseCookies(header: string | null): Record<string, string> {
-  if (!header) return {};
-  const out: Record<string, string> = {};
-  for (const part of header.split(/;\s*/)) {
-    const eq = part.indexOf('=');
-    if (eq <= 0) continue;
-    const k = part.slice(0, eq).trim();
-    const v = part.slice(eq + 1).trim();
-    if (k) out[k] = decodeURIComponent(v);
-  }
-  return out;
-}
-
-function setCartIdCookie(id: string): string {
-  return `${CART_ID_COOKIE}=${encodeURIComponent(id)}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=Lax`;
-}
-
-function setCountCookie(count: number): string {
-  return `${CART_COUNT_COOKIE}=${count}; Path=/; Max-Age=${COOKIE_MAX_AGE}; Secure; SameSite=Lax`;
-}
-
-function clearCartCookies(): string[] {
-  return [
-    `${CART_ID_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
-    `${CART_COUNT_COOKIE}=; Path=/; Max-Age=0; Secure; SameSite=Lax`,
-  ];
-}
-
-function clearCountCookie(): string {
-  return `${CART_COUNT_COOKIE}=; Path=/; Max-Age=0; Secure; SameSite=Lax`;
-}
-
-function jsonResponse(status: number, body: ProxyResponse, setCookies: string[] = []): Response {
-  const headers = new Headers(JSON_HEADERS);
-  for (const c of setCookies) headers.append('Set-Cookie', c);
-  return new Response(JSON.stringify(body), { status, headers });
 }

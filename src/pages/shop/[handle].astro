@@ -480,7 +480,7 @@ const breadcrumbSchema = {
           <div class="pdp-trust">
             <div class="pdp-trust__item">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-              <span>Secure checkout via Shopify</span>
+              <span>Secure checkout</span>
             </div>
             <div class="pdp-trust__item">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
@@ -2490,6 +2490,60 @@ const breadcrumbSchema = {
         mainImg.style.transform = 'scale(1)';
       });
     }
+  }
+
+  // ─── Live stock check (Medusa storefront) ───
+  const liveHandle = addToCartBtn?.dataset.productHandle;
+  if (liveHandle) {
+    fetch(`/api/stock/?handle=${encodeURIComponent(liveHandle)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((raw) => {
+        const data = raw as { source?: string; variants?: Record<string, { available: number; availableForSale: boolean }> } | null;
+        if (!data || data.source === 'shopify' || !data.variants) return;
+        const stockMap = data.variants;
+        const applySelectedStock = (variantId: string) => {
+          const entry = stockMap[variantId];
+          if (!entry) return;
+          if (addToCartBtn) {
+            addToCartBtn.dataset.variantQty = String(entry.available);
+            (addToCartBtn as HTMLButtonElement).disabled = !entry.availableForSale;
+            addToCartBtn.textContent = entry.availableForSale ? 'Add to Cart' : 'Sold Out';
+          }
+          if (buyNowBtn instanceof HTMLButtonElement) {
+            buyNowBtn.disabled = !entry.availableForSale;
+            buyNowBtn.style.display = entry.availableForSale ? '' : 'none';
+          }
+          if (stickyAdd instanceof HTMLButtonElement) {
+            stickyAdd.disabled = !entry.availableForSale;
+            stickyAdd.textContent = entry.availableForSale ? 'Add to Cart' : 'Sold Out';
+          }
+          if (stickyHeaderAdd instanceof HTMLButtonElement) {
+            stickyHeaderAdd.disabled = !entry.availableForSale;
+            stickyHeaderAdd.textContent = entry.availableForSale ? 'Add to Cart' : 'Sold Out';
+          }
+          if (urgencyEl && stockCountEl) {
+            if (entry.available > 0 && entry.available <= 5) {
+              stockCountEl.textContent = String(entry.available);
+              urgencyEl.style.display = 'flex';
+            } else {
+              urgencyEl.style.display = 'none';
+            }
+          }
+        };
+
+        document.querySelectorAll<HTMLButtonElement>('.pdp-variant-btn').forEach((btn) => {
+          const vid = btn.dataset.variantId;
+          if (!vid || !stockMap[vid]) return;
+          const entry = stockMap[vid];
+          btn.dataset.variantAvailable = String(entry.availableForSale);
+          btn.dataset.variantQty = String(entry.available);
+          btn.disabled = !entry.availableForSale;
+        });
+
+        const selectedId = addToCartBtn?.dataset.variantId;
+        if (selectedId) applySelectedStock(selectedId);
+      })
+      .catch(() => {});
   }
 
   // ─── Track recently viewed ──────────────────

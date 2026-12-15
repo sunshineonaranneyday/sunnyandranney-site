@@ -58,9 +58,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
   if (door === 'refuse') return deny(isApi, 403, 'Not authorized');
   if (door === 'public' && (context.request.method === 'GET' || context.request.method === 'HEAD') && !isApi) {
     const env = (context.locals.runtime?.env ?? {}) as MedusaStoreEnv;
+    const medusaMode = isMedusaCatalogEnabled(env);
     const needsHandleMap = /^\/(?:collections\/[^/]+\/)?products\//i.test(path);
     const handleMap = needsHandleMap ? await loadHandleRedirects(env) : {};
-    const target = resolveLegacyRedirect(path, handleMap);
+    const target = resolveLegacyRedirect(path, handleMap, { medusaMode });
     if (target) return context.redirect(target, 301);
   }
   if (door === 'public') return next();
