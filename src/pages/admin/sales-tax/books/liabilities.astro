@@ -75,7 +75,7 @@ const change = (cents: number) => (cents === 0 ? 'No change' : `${cents > 0 ? '+
             ))}
           </div>
           <p class="total">
-            All three: <strong class="num">{money(total(now))}</strong>
+            Total: <strong class="num">{money(total(now))}</strong>
           </p>
         </section>
 
@@ -113,7 +113,7 @@ const change = (cents: number) => (cents === 0 ? 'No change' : `${cents > 0 ? '+
                       </tr>
                     ))}
                     <tr class="sum">
-                      <td class="c-label">All three</td>
+                      <td class="c-label">Total</td>
                       <td class="right num" data-label={thenWords}>{money(total(then))}</td>
                       <td class="right num" data-label="Today">{money(total(now))}</td>
                       <td class="right num muted" data-label="Change">{change(total(now) - total(then))}</td>

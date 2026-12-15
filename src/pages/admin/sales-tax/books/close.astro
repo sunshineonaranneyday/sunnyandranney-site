@@ -4,7 +4,8 @@ export const prerender = false;
 import AdminBase from '@/layouts/AdminBase.astro';
 import BooksTabs from '@/components/admin/BooksTabs.astro';
 import { nameFor, staffDirectory } from '@/lib/admin/staff-names.mjs';
-import { closePlans, closeWords, dayLabel, money, monthLabel, type Periods } from '@/lib/books';
+import { closeWords, dayLabel, money, monthLabel, newestFirst, nextToClose, sentence, type Periods } from '@/lib/books';
+import { salesTaxFacts } from '@/lib/sales-tax/status.mjs';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
@@ -28,9 +29,15 @@ const who = (email: string | null) => (email ? nameFor(email, names) : '');
 const shortDate = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' });
 const when = (iso: string | null) => (iso ? shortDate.format(new Date(iso)) : '');
 
-const plans = periods ? closePlans(periods.months) : new Map();
-// The month to close next: the oldest one that can be.
-const next = periods ? [...periods.months].reverse().find((m) => plans.get(m.month)?.canClose) : undefined;
+// Medusa decides what can close and what closes with it, over the whole ledger; the page only words it.
+const months = periods ? newestFirst(periods.months) : [];
+const next = nextToClose(months);
+
+// Whether each month's sales tax return is marked filed, from the Sales tax page's own records.
+// undefined when those records can't be read, so nothing is claimed either way.
+const taxFacts = periods ? await salesTaxFacts(env.DB, { now: Date.now() }) : null;
+const filedOn = (month: string): string | null | undefined =>
+  !taxFacts || taxFacts.unreadable ? undefined : (taxFacts.months.find((m) => m.month === month)?.filed?.at ?? null);
 ---
 
 <AdminBase title="Close a month">
@@ -69,8 +76,10 @@ const next = periods ? [...periods.months].reverse().find((m) => plans.get(m.mon
             </div>
             <div class="status-item">
               <p class="status-label">Next to close</p>
-              <p class="status-value">{next ? monthLabel(next.month) : 'Nothing yet'}</p>
-              <p class="muted">{next ? 'Once its sales tax return is filed' : 'A month can close the day after it ends'}</p>
+              <p class="status-value">{next.title}</p>
+              <p class="muted">
+                {next.month && filedOn(next.month) ? `Its return was marked filed ${when(filedOn(next.month)!)}` : next.note}
+              </p>
             </div>
           </div>
         </section>
@@ -92,9 +101,9 @@ const next = periods ? [...periods.months].reverse().find((m) => plans.get(m.mon
                 </tr>
               </thead>
               <tbody>
-                {periods.months.map((m) => {
-                  const plan = plans.get(m.month);
-                  const words = plan?.canClose ? closeWords(m, plan) : null;
+                {months.map((m) => {
+                  const filed = filedOn(m.month);
+                  const words = m.can_close ? closeWords(m, filed) : null;
                   return (
                     <tr>
                       <td class="m-month">{monthLabel(m.month)}</td>
@@ -108,7 +117,7 @@ const next = periods ? [...periods.months].reverse().find((m) => plans.get(m.mon
                       <td class="m-state">
                         {m.closed ? (
                           <>
-                            <span class="badge badge-sent">Closed</span>
+                            <span class="badge">Closed</span>
                             {m.closed_by && <span class="muted by">by {who(m.closed_by)}, {when(m.closed_at)}</span>}
                           </>
                         ) : !m.over ? (
@@ -118,7 +127,10 @@ const next = periods ? [...periods.months].reverse().find((m) => plans.get(m.mon
                         ) : (
                           <span class="badge badge-open">Open</span>
                         )}
-                        {!m.closed && m.over && plan?.blocked && m.balances && <span class="muted by">{plan.blocked}</span>}
+                        {!m.closed && m.over && m.why_not && m.balances && <span class="muted by">{sentence(m.why_not)}</span>}
+                        {!m.closed && m.over && filed !== undefined && (
+                          <span class="muted by">{filed ? `Return marked filed ${when(filed)}` : 'Return not marked filed'}</span>
+                        )}
                       </td>
                       <td class="right m-action">
                         {words && (
@@ -128,6 +140,7 @@ const next = periods ? [...periods.months].reverse().find((m) => plans.get(m.mon
                             data-close={m.to}
                             data-title={words.title}
                             data-lines={JSON.stringify(words.lines)}
+                            data-warning={words.warning ?? ''}
                             data-button={words.button}
                           >
                             Close
@@ -149,6 +162,7 @@ const next = periods ? [...periods.months].reverse().find((m) => plans.get(m.mon
   <dialog id="close-dialog" aria-labelledby="close-title">
     <h2 id="close-title"></h2>
     <div id="close-lines" class="close-lines"></div>
+    <p class="close-warning" id="close-warning" hidden></p>
     <p class="form-error" id="close-error" role="alert"></p>
     <div class="dialog-actions">
       <button type="button" class="btn btn-ghost" data-cancel>Keep it open</button>
@@ -163,6 +177,7 @@ const next = periods ? [...periods.months].reverse().find((m) => plans.get(m.mon
   const lines = document.getElementById('close-lines');
   const error = document.getElementById('close-error');
   const confirm = document.getElementById('close-confirm') as HTMLButtonElement | null;
+  const warning = document.getElementById('close-warning');
   let through = '';
   let label = '';
 
@@ -179,6 +194,10 @@ const next = periods ? [...periods.months].reverse().find((m) => plans.get(m.mon
         return p;
       }),
     );
+    if (warning) {
+      warning.textContent = button.dataset.warning ?? '';
+      warning.hidden = !button.dataset.warning;
+    }
     if (error) error.textContent = '';
     confirm.disabled = false;
     confirm.textContent = label;
@@ -223,6 +242,7 @@ const next = periods ? [...periods.months].reverse().find((m) => plans.get(m.mon
   .by { display: block; margin-top: 0.25rem; font-size: 0.8125rem; white-space: normal; }
   .cell-word { display: none; }
   .close-lines { display: grid; gap: 0.625rem; color: var(--ink-2); }
+  .close-warning { margin-top: 0.75rem; padding: 0.625rem 0.75rem; border-radius: 8px; background: var(--clay-soft); color: var(--clay); font-weight: 600; }
   /* The dialog's words are the point of the confirm step, so they get room. */
   #close-dialog { width: min(520px, calc(100vw - 2rem)); }
   /* A phone lists each month as a block: its name and the Close button, then its numbers, then its state. */

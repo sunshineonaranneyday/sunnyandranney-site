@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  closePlans,
   closeWords,
+  downloadName,
+  newestFirst,
+  nextToClose,
   exportHref,
   exportPeriod,
   liabilityDay,
@@ -43,6 +45,11 @@ test('the download goes through the admin’s own line to Medusa', () => {
   assert.equal(exportHref('2026-11-01', '2026-11-30', 'csv'), '/api/admin/medusa/reports/journal-export/?from=2026-11-01&to=2026-11-30&format=csv');
 });
 
+test('a download keeps the file name Medusa gave it', () => {
+  assert.equal(downloadName('attachment; filename="journal-2026-11-01-to-2026-11-30.csv"', 'journal'), 'journal-2026-11-01-to-2026-11-30.csv');
+  assert.equal(downloadName(null, 'journal'), 'journal');
+});
+
 test('the month picker lists this month so far, then the 12 before it', () => {
   const choices = monthChoices(TODAY);
   assert.equal(choices.length, 13);
@@ -65,40 +72,40 @@ const month = (m, extra = {}) => ({
   closed_at: null,
   can_close: true,
   why_not: null,
+  also_closes: [],
   ...extra,
 });
 
-test('closing a month closes the open months before it, and one that doesn’t balance blocks those after', () => {
-  const plans = closePlans([
-    month('2026-12', { over: false }),
-    month('2026-11'),
-    month('2026-10', { balances: false, debit_cents: 225, credit_cents: 100 }),
-    month('2026-09'),
-    month('2026-08', { closed: true }),
-  ]);
-  assert.deepEqual(plans.get('2026-08'), { month: '2026-08', canClose: false, alsoCloses: [], blocked: null });
-  assert.deepEqual(plans.get('2026-09'), { month: '2026-09', canClose: true, alsoCloses: [], blocked: null });
-  assert.equal(plans.get('2026-10').blocked, 'October 2026 doesn’t balance, so it can’t be closed.');
-  assert.deepEqual(plans.get('2026-11'), {
-    month: '2026-11',
-    canClose: false,
-    alsoCloses: ['September 2026', 'October 2026'],
-    blocked: 'October 2026 doesn’t balance, and it would close too.',
+test('next to close is the oldest month Medusa says can close, or names the month in the way', () => {
+  assert.deepEqual(nextToClose([month('2026-11'), month('2026-10'), month('2026-09', { closed: true, can_close: false })]), {
+    month: '2026-10',
+    title: 'October 2026',
+    note: 'Once its sales tax return is filed',
   });
-  assert.equal(plans.get('2026-12').blocked, 'December 2026 isn’t over yet.');
+  const stuck = [
+    month('2026-12', { over: false, can_close: false, why_not: "December 2026 isn't over yet" }),
+    month('2026-11', { can_close: false, why_not: "October 2026 doesn't balance, and it would close too" }),
+    month('2026-10', { balances: false, can_close: false, why_not: "October 2026 doesn't balance" }),
+  ];
+  assert.deepEqual(nextToClose(stuck), { month: null, title: 'Nothing can close', note: 'October 2026 doesn’t balance.' });
+  assert.deepEqual(nextToClose([month('2026-12', { over: false, can_close: false, why_not: "December 2026 isn't over yet" })]).title, 'Nothing yet');
+  assert.deepEqual(newestFirst([month('2026-10'), month('2026-12'), month('2026-11')]).map((m) => m.month), ['2026-12', '2026-11', '2026-10']);
 });
 
-test('the close dialog says a closed month can’t change and where late syncs go', () => {
-  const nov = month('2026-11');
-  const words = closeWords(nov, { month: '2026-11', canClose: true, alsoCloses: ['October 2026'], blocked: null });
+test('the close dialog says a closed month can’t change, where late syncs go, and what closes with it', () => {
+  const words = closeWords(month('2026-11', { also_closes: ['2026-10'] }), '2026-12-03T15:00:00Z');
   assert.equal(words.title, 'Close November 2026?');
   assert.equal(words.button, 'Close November');
   assert.match(words.lines[0], /through November 30, 2026\. A closed month can’t change/);
   assert.match(words.lines[1], /next open day, December 1, 2026/);
   assert.equal(words.lines[2], 'October 2026 is still open and will close with it.');
+  assert.equal(words.warning, null);
   for (const line of words.lines) assert.doesNotMatch(line, /—/);
-  const many = closeWords(nov, { month: '2026-11', canClose: true, alsoCloses: ['August 2026', 'September 2026', 'October 2026'], blocked: null });
+  const many = closeWords(month('2026-11', { also_closes: ['2026-08', '2026-09', '2026-10'] }), undefined);
   assert.equal(many.lines[2], 'The 3 months before it, August 2026 to October 2026, are still open and will close with it.');
+  assert.equal(many.warning, null);
+  assert.equal(closeWords(month('2026-11'), null).warning, 'November 2026’s sales tax return isn’t marked filed yet.');
+  assert.equal(closeWords(month('2026-11'), null).lines.length, 2);
 });
 
 test('lists read the way a person says them', () => {
@@ -113,6 +120,9 @@ test('liabilities always show gift cards, store credit and deposits, in that ord
     { type: 'gift_card', accounts: 10, cents: 125000 },
   ]);
   assert.deepEqual(rows.map((r) => [r.label, r.cents]), [['Gift cards', 125000], ['Store credit', 4500], ['Special-order deposits', 0]]);
+  // A kind Medusa adds later still shows, so the total is never short.
+  const more = liabilityRows([{ type: 'layaway_deposit', accounts: 1, cents: 900 }]);
+  assert.deepEqual(more.map((r) => [r.label, r.cents]), [['Gift cards', 0], ['Store credit', 0], ['Special-order deposits', 0], ['Layaway deposit', 900]]);
   assert.equal(money(125000), '$1,250.00');
   assert.equal(money(-50), '−$0.50');
 });

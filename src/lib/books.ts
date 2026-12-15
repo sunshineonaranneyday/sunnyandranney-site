@@ -100,7 +100,12 @@ export function periodWords(from: string, to: string): string {
 export const exportHref = (from: string, to: string, format: 'csv' | 'json') =>
   `/api/admin/medusa/reports/journal-export/?${new URLSearchParams({ from, to, format })}`;
 
-/** A month as `GET /admin/reports/periods` gives it. */
+/** The file name a download's Content-Disposition gives, or `fallback` when it gives none. */
+export function downloadName(disposition: string | null, fallback: string): string {
+  return disposition?.match(/filename="([^"]+)"/)?.[1] ?? fallback;
+}
+
+/** A month as `GET /admin/reports/periods` gives it. Medusa decides what can close. */
 export interface PeriodMonth {
   month: string;
   from: string;
@@ -115,6 +120,8 @@ export interface PeriodMonth {
   closed_at: string | null;
   can_close: boolean;
   why_not: string | null;
+  /** Open months before it that its close would close too, oldest first, from the whole ledger. */
+  also_closes: string[];
 }
 
 export interface Periods {
@@ -125,46 +132,23 @@ export interface Periods {
   months: PeriodMonth[];
 }
 
-export interface ClosePlan {
-  month: string;
-  /** It can be closed now. */
-  canClose: boolean;
-  /** Open months before it that close with it, oldest first, as words. */
-  alsoCloses: string[];
-  /** Why it can't be closed, when it's open. */
-  blocked: string | null;
-}
+/** Medusa's reasons end without a full stop; the page's sentences have one. */
+export const sentence = (words: string) => words.replace(/'/g, '’').replace(/\.?$/, '.');
+
+/** Newest first, whatever order they came in. */
+export const newestFirst = (months: PeriodMonth[]) => [...months].sort((a, b) => b.month.localeCompare(a.month));
 
 /**
- * What closing each month would do. Closing a month closes every open month before it,
- * so one that doesn't balance stops every month after it too.
+ * What "Next to close" says: the oldest month that can close now, or, when none can
+ * because a finished month won't balance, that month by name.
  */
-export function closePlans(months: PeriodMonth[]): Map<string, ClosePlan> {
+export function nextToClose(months: PeriodMonth[]): { month: string | null; title: string; note: string } {
   const oldestFirst = [...months].sort((a, b) => a.month.localeCompare(b.month));
-  const plans = new Map<string, ClosePlan>();
-  const openBefore: PeriodMonth[] = [];
-  for (const m of oldestFirst) {
-    if (m.closed) {
-      plans.set(m.month, { month: m.month, canClose: false, alsoCloses: [], blocked: null });
-      continue;
-    }
-    const offBefore = openBefore.find((earlier) => !earlier.balances);
-    const blocked = !m.over
-      ? `${monthLabel(m.month)} isn’t over yet.`
-      : !m.balances
-        ? `${monthLabel(m.month)} doesn’t balance, so it can’t be closed.`
-        : offBefore
-          ? `${monthLabel(offBefore.month)} doesn’t balance, and it would close too.`
-          : null;
-    plans.set(m.month, {
-      month: m.month,
-      canClose: blocked === null,
-      alsoCloses: openBefore.map((earlier) => monthLabel(earlier.month)),
-      blocked,
-    });
-    openBefore.push(m);
-  }
-  return plans;
+  const next = oldestFirst.find((m) => m.can_close);
+  if (next) return { month: next.month, title: monthLabel(next.month), note: 'Once its sales tax return is filed' };
+  const stuck = oldestFirst.find((m) => !m.closed && m.over && m.why_not);
+  if (stuck?.why_not) return { month: null, title: 'Nothing can close', note: sentence(stuck.why_not) };
+  return { month: null, title: 'Nothing yet', note: 'A month can close the day after it ends' };
 }
 
 /** A list read the way a person says it: "A", "A and B", "A, B and C". */
@@ -173,21 +157,26 @@ export function listWords(items: string[]): string {
   return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
-/** What the Close dialog says, so nobody closes a month without knowing what it means. */
-export function closeWords(month: PeriodMonth, plan: ClosePlan): { title: string; lines: string[]; button: string } {
+/**
+ * What the Close dialog says, so nobody closes a month without knowing what it means.
+ * `filed` is when its sales tax return was marked filed, null when it wasn't, and
+ * undefined when the sales tax records couldn't be read.
+ */
+export function closeWords(month: PeriodMonth, filed?: string | null): { title: string; lines: string[]; warning: string | null; button: string } {
   const name = monthLabel(month.month);
   const short = new Date(`${month.month}-15T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' });
   const lines = [
     `This closes the books through ${dayLabel(month.to)}. A closed month can’t change, and it can’t be opened again.`,
     `If a register syncs a sale from ${short} later, it goes on the next open day, ${dayLabel(nextDay(month.to))}, so it’s on next month’s return and this one stays as filed.`,
   ];
-  const open = plan.alsoCloses;
+  const open = month.also_closes.map(monthLabel);
   if (open.length > 2) {
     lines.push(`The ${open.length} months before it, ${open[0]} to ${open[open.length - 1]}, are still open and will close with it.`);
   } else if (open.length) {
     lines.push(`${listWords(open)} ${open.length === 1 ? 'is' : 'are'} still open and will close with it.`);
   }
-  return { title: `Close ${name}?`, lines, button: `Close ${short}` };
+  const warning = filed === null ? `${name}’s sales tax return isn’t marked filed yet.` : null;
+  return { title: `Close ${name}?`, lines, warning, button: `Close ${short}` };
 }
 
 /** A liability as `GET /admin/reports/balance` gives it. */
@@ -203,12 +192,22 @@ export const LIABILITY_LABELS: Record<string, { label: string; note: string }> =
   special_order_deposit: { label: 'Special-order deposits', note: 'paid for, not yet picked up' },
 };
 
-/** Gift cards, store credit and deposits, in that order, with none left out when there's no balance. */
+/**
+ * Gift cards, store credit and deposits, in that order, with none left out when there's
+ * no balance. A kind Medusa adds later gets its own row, so the total is never short.
+ */
 export function liabilityRows(rows: Liability[]): (Liability & { label: string; note: string })[] {
-  return Object.entries(LIABILITY_LABELS).map(([type, words]) => {
+  const known = Object.entries(LIABILITY_LABELS).map(([type, words]) => {
     const row = rows.find((r) => r.type === type);
     return { type, accounts: row?.accounts ?? 0, cents: row?.cents ?? 0, ...words };
   });
+  const other = rows
+    .filter((r) => !LIABILITY_LABELS[r.type])
+    .map((r) => {
+      const words = r.type.replace(/_/g, ' ');
+      return { ...r, label: words.charAt(0).toUpperCase() + words.slice(1), note: 'owed' };
+    });
+  return [...known, ...other];
 }
 
 /** The day the Liabilities page compares with today: `?on=`, when it's a real day no later than today. */
