@@ -1,8 +1,12 @@
 // Shopify Storefront API Client
 // Uses the Storefront API (not Admin API) — safe for client-side/public use
 
-const SHOPIFY_STORE_DOMAIN = import.meta.env?.PUBLIC_SHOPIFY_STORE_DOMAIN || 'sunnyandranney.myshopify.com';
-const SHOPIFY_STOREFRONT_TOKEN = import.meta.env?.PUBLIC_SHOPIFY_STOREFRONT_TOKEN || '';
+const SHOPIFY_STORE_DOMAIN =
+  (typeof import.meta.env !== 'undefined' && import.meta.env.PUBLIC_SHOPIFY_STORE_DOMAIN) ||
+  'sunnyandranney.myshopify.com';
+const SHOPIFY_STOREFRONT_TOKEN =
+  (typeof import.meta.env !== 'undefined' && import.meta.env.PUBLIC_SHOPIFY_STOREFRONT_TOKEN) ||
+  '';
 
 const STOREFRONT_API_URL = `https://${SHOPIFY_STORE_DOMAIN}/api/2025-01/graphql.json`;
 
