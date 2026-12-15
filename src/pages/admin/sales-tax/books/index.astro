@@ -195,7 +195,7 @@ const runsPastToday = period.ok && period.to >= today;
         const save = document.createElement('a');
         save.href = url;
         save.download = downloadName(res.headers.get('content-disposition'), 'journal');
-        document.body.append(save);
+        document.body.appendChild(save);
         save.click();
         save.remove();
         setTimeout(() => URL.revokeObjectURL(url), 10_000);
