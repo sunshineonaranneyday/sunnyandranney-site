@@ -69,6 +69,7 @@ export const ICONS = {
   payroll: '<line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
   tax: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/>',
   giving: '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>',
+  customers: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
   signout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
 };
 
@@ -155,6 +156,7 @@ export function navFor({ role, owner }) {
             found: [
               { href: '/admin/buying/to-buy/', label: 'What to buy' },
               { href: '/admin/buying/order-emails/', label: 'Order emails' },
+              { href: '/admin/buying/open-to-buy/', label: 'Open-to-buy' },
             ],
           },
           {
@@ -166,16 +168,20 @@ export function navFor({ role, owner }) {
             found: [
               { href: '/admin/receiving/transfers/', label: 'Transfers' },
               { href: '/admin/receiving/pickups/', label: 'Customer pickups' },
+              { href: '/admin/receiving/vendor-returns/', label: 'Vendor returns' },
+              { href: '/admin/receiving/claims/', label: 'Freight claims' },
+              { href: '/admin/receiving/counts/', label: 'Cycle counts' },
             ],
           },
           { href: '/admin/vendors/', label: 'Vendors', icon: 'vendors', cadence: 'rarely' },
         ],
       },
       {
-        // What customers see and give: the email they read, the round-ups they add at checkout.
+        // What customers see and give: the email they read, their records & tax certificates, and checkout round-ups.
         heading: 'Customers',
         links: [
           { href: '/admin/email/', label: 'Weekly email', icon: 'email', cadence: 'weekly' },
+          { href: '/admin/customers/', label: 'Customers', icon: 'customers', cadence: 'weekly' },
           { href: '/admin/donations/', label: 'Donations', icon: 'giving', cadence: 'rarely' },
         ],
       },
@@ -195,7 +201,7 @@ export function navFor({ role, owner }) {
             icon: 'tax',
             cadence: 'monthly',
             // The bookkeeper's and the accountant's pages: the journal export, closing a month once
-            // its return is filed, and liabilities. Its tabs open the other two.
+            // its return is filed, liabilities, and cases & stuck sales. Its tabs open the rest.
             children: [{ href: '/admin/sales-tax/books/', label: 'Books' }],
           },
         ],

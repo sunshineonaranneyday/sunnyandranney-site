@@ -1,0 +1,215 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { storeToday } from '@/lib/books';
+import { day, daysUntil, money } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import '@/lib/ops-ui.css';
+import {
+  CLAIM_STATUS,
+  claimNumber,
+  deadlineWords,
+  type ClaimStatus,
+  type FreightClaimDetail,
+} from '@/lib/warehouse-ops';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const id = Astro.params.id ?? '';
+const today = storeToday();
+let claim: FreightClaimDetail | null = null;
+let problem = medusaConfigured(env) ? '' : 'The admin isn’t connected to Medusa yet.';
+
+if (!problem) {
+  try {
+    const res = await medusaJson<{ claim: FreightClaimDetail }>(env, `warehouse/claims/${encodeURIComponent(id)}`);
+    claim = res.claim;
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    if (err.status === 404) return new Response('No such freight claim', { status: 404 });
+    problem = err.message;
+  }
+}
+
+const st = claim ? CLAIM_STATUS[claim.status as ClaimStatus] ?? { label: claim.status, badge: 'badge' } : null;
+const canMove = claim && (claim.status === 'open' || claim.status === 'filed');
+---
+
+<AdminBase title={claim ? `${claimNumber(claim.number)} · Freight claim` : 'Freight claim'}>
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/receiving/claims/"><Fragment set:html={svg('left', 16)} />Freight claims</a>
+      {
+        claim && st && (
+          <>
+            <h1>{claimNumber(claim.number)} · {claim.carrier}</h1>
+            <p class="status-line">
+              <span class={st.badge}>{st.label}</span>
+              <span class="muted">
+                Delivered {day(claim.delivered_on)}
+                {claim.carrier_reference ? ` · ${/^(PRO|BOL)/i.test(claim.carrier_reference) ? claim.carrier_reference : `PRO ${claim.carrier_reference}`}` : ''}
+                {claim.vendor_name ? ` · ${claim.vendor_name}` : ''}
+                {claim.purchase_order_id && (
+                  <>
+                    {' · '}
+                    <a href={`/admin/receiving/${claim.purchase_order_id}/`}>
+                      {claim.po_display_number ?? 'View delivery'}
+                    </a>
+                  </>
+                )}
+              </span>
+            </p>
+          </>
+        )
+      }
+    </div>
+  </div>
+
+  {problem && <div class="notice"><span>{problem}</span></div>}
+
+  {
+    claim && (
+      <div id="claim-detail">
+        <div class="stats">
+          <div class="stat">
+            <p class="stat-label">Claimed</p>
+            <p class="stat-value">{money(claim.claimed_cents)}</p>
+            <p class="stat-note">Notice by {day(claim.notice_by)} ({deadlineWords(daysUntil(claim.notice_by))})</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Filing deadline</p>
+            <p class="stat-value">{day(claim.file_by)}</p>
+            <p class="stat-note">{claim.filed_on ? `Filed ${day(claim.filed_on)}` : deadlineWords(daysUntil(claim.file_by))}</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Settlement</p>
+            <p class="stat-value">{claim.settled_cents !== null && claim.settled_cents !== undefined ? money(claim.settled_cents) : 'Pending'}</p>
+            <p class="stat-note">{claim.settled_on ? `Settled ${day(claim.settled_on)}` : 'Awaiting carrier decision'}</p>
+          </div>
+        </div>
+
+        {claim.notes && (
+          <div class="card note-box">
+            <strong>Notes</strong>
+            <p>{claim.notes}</p>
+          </div>
+        )}
+
+        <section class="card section-card">
+          <h2>Damaged items</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th class="num">Qty</th>
+                  <th class="num">Claimed value</th>
+                </tr>
+              </thead>
+              <tbody>
+                {claim.lines.map((line) => (
+                  <tr>
+                    <td>
+                      <strong>{line.title ?? line.variant_id}</strong>
+                      {line.sku && <div class="muted small">{line.sku}</div>}
+                    </td>
+                    <td class="num">{line.quantity}</td>
+                    <td class="num">{money(line.value_cents)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {canMove && (
+          <section class="card action-card">
+            <h2>Update claim status</h2>
+            <p class="muted">Settling posts a carrier receivable against stock adjustments for the agreed payout.</p>
+            <p class="form-error" id="move-error" role="alert"></p>
+            <form id="claim-move-form" class="ops-form" data-id={claim.id}>
+              <div class="ops-grid-3">
+                <div class="field">
+                  <label for="claim-action">Action</label>
+                  <select name="action" id="claim-action">
+                    {claim.status === 'open' && <option value="file">Mark filed with carrier</option>}
+                    <option value="settle">Settle (carrier agreed to pay)</option>
+                    <option value="deny">Mark denied</option>
+                    <option value="withdraw">Withdraw claim</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="claim-on">Date</label>
+                  <input id="claim-on" name="on" type="date" value={today} required />
+                </div>
+                <div class="field" id="settled-wrap">
+                  <label for="claim-settled">Settled amount ($)</label>
+                  <input id="claim-settled" name="settled_dollars" type="number" min="0" step="0.01" value={(claim.claimed_cents / 100).toFixed(2)} />
+                </div>
+              </div>
+              <div>
+                <button type="submit" class="btn btn-primary" id="move-btn">Save update</button>
+              </div>
+            </form>
+          </section>
+        )}
+      </div>
+    )
+  }
+</AdminBase>
+
+<script>
+  import { refreshParts, toast } from '@/lib/admin/shell';
+
+  function syncSettled() {
+    const actionEl = document.getElementById('claim-action') as HTMLSelectElement | null;
+    const settledWrap = document.getElementById('settled-wrap') as HTMLElement | null;
+    if (!actionEl || !settledWrap) return;
+    settledWrap.hidden = actionEl.value !== 'settle';
+  }
+  syncSettled();
+  document.addEventListener('change', (e) => {
+    if ((e.target as HTMLElement | null)?.id === 'claim-action') syncSettled();
+  });
+
+  document.addEventListener('submit', async (e) => {
+    const form = (e.target as HTMLElement | null)?.closest<HTMLFormElement>('#claim-move-form');
+    if (!form) return;
+    e.preventDefault();
+    const id = form.dataset.id;
+    const btn = form.querySelector<HTMLButtonElement>('#move-btn');
+    const errEl = document.getElementById('move-error');
+    if (!id || !btn) return;
+    const fd = new FormData(form);
+    const action = String(fd.get('action') ?? '');
+    btn.disabled = true;
+    if (errEl) errEl.textContent = '';
+    try {
+      const payload: Record<string, unknown> = {
+        action,
+        on: String(fd.get('on') ?? ''),
+      };
+      if (action === 'settle') {
+        payload.settled_cents = Math.round(Number(fd.get('settled_dollars') ?? 0) * 100);
+      }
+      const res = await fetch(`/api/admin/medusa/warehouse/claims/${encodeURIComponent(id)}/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not update claim.');
+      toast('Freight claim updated.');
+      await refreshParts('.page-header', '#claim-detail');
+      syncSettled();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Something went wrong.';
+      if (errEl) errEl.textContent = msg;
+      toast(msg, 'error');
+      btn.disabled = false;
+    }
+  });
+</script>

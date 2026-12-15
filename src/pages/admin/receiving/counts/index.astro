@@ -1,0 +1,241 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { day } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { oneOf } from '@/lib/operations';
+import '@/lib/ops-ui.css';
+import {
+  COUNT_PURPOSE,
+  COUNT_STATUS,
+  accuracyPercent,
+  countNumber,
+  type CountPurpose,
+  type CountStatus,
+  type StockCountRow,
+} from '@/lib/warehouse-ops';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const VIEWS = {
+  open: { label: 'In progress', status: 'counting' },
+  posted: { label: 'Posted', status: 'posted' },
+  all: { label: 'All', status: '' },
+} as const;
+type View = keyof typeof VIEWS;
+const view = oneOf(Astro.url.searchParams.get('view'), Object.keys(VIEWS) as View[], 'open');
+const current = VIEWS[view];
+
+let allCounts: StockCountRow[] = [];
+let countsList: StockCountRow[] = [];
+let locations: Array<{ id: string; name: string }> = [];
+let problem = '';
+
+if (!medusaConfigured(env)) {
+  problem = 'not-connected';
+} else {
+  try {
+    const [cntRes, locRes] = await Promise.all([
+      medusaJson<{ counts: StockCountRow[] }>(env, 'warehouse/counts'),
+      medusaJson<{ locations: Array<{ id: string; name: string }> }>(env, 'purchasing/locations'),
+    ]);
+    allCounts = cntRes.counts ?? [];
+    locations = locRes.locations ?? [];
+    countsList = current.status ? allCounts.filter((c) => current.status.split(',').includes(c.status)) : allCounts;
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+
+const locName = new Map(locations.map((l) => [l.id, l.name]));
+const openList = allCounts.filter((c) => c.status === 'counting');
+const postedList = allCounts.filter((c) => c.status === 'posted');
+const latestPosted = postedList[0] ?? null;
+
+const tabCounts: Record<View, number> = {
+  open: openList.length,
+  posted: postedList.length,
+  all: allCounts.length,
+};
+---
+
+<AdminBase title="Cycle counts">
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/receiving/"><Fragment set:html={svg('left', 16)} />Receiving</a>
+      <h1>Cycle counts</h1>
+      <p class="muted">Run blind counts by bin or building, review variances and recounts, and post stock adjustments to the ledger.</p>
+    </div>
+    {
+      !problem && (
+        <div class="page-actions">
+          <button type="button" class="btn btn-primary" data-new-count>
+            <Fragment set:html={svg('plus', 18)} />
+            Start blind count
+          </button>
+        </div>
+      )
+    }
+  </div>
+
+  {
+    problem === 'not-connected' && (
+      <div class="notice">
+        <span>Cycle counts run on Medusa. Set <code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>.</span>
+      </div>
+    )
+  }
+  {problem && problem !== 'not-connected' && <div class="notice"><span>Couldn’t load cycle counts: {problem}</span></div>}
+
+  {
+    !problem && (
+      <>
+        <div class="stats">
+          <div class:list={['stat', { 'stat-accent': openList.length > 0 }]}>
+            <p class="stat-label">Counting now</p>
+            <p class="stat-value">{openList.length}</p>
+            <p class="stat-note">open blind count{openList.length === 1 ? '' : 's'}</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Posted counts</p>
+            <p class="stat-value">{postedList.length}</p>
+            <p class="stat-note">reconciled to stock ledger</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Last item accuracy</p>
+            <p class="stat-value">{latestPosted ? accuracyPercent(latestPosted.item_accuracy_bps) : 'None yet'}</p>
+            <p class="stat-note">{latestPosted ? `${countNumber(latestPosted.number)} (${locName.get(latestPosted.location_id) ?? latestPosted.location_id})` : 'post a count to measure'}</p>
+          </div>
+        </div>
+
+        <nav class="views" aria-label="Filter counts">
+          {(Object.keys(VIEWS) as View[]).map((key) => (
+            <a href={key === 'open' ? '/admin/receiving/counts/' : `/admin/receiving/counts/?view=${key}`} class="view-chip" aria-current={key === view ? 'page' : undefined}>
+              {VIEWS[key].label}
+              <span class="view-count">{tabCounts[key]}</span>
+            </a>
+          ))}
+        </nav>
+
+        {countsList.length === 0 ? (
+          <div class="card empty">
+            <div class="empty-icon"><Fragment set:html={svg('history', 24)} /></div>
+            <h2>{view === 'open' ? 'No counts in progress' : 'No counts here'}</h2>
+            <p>Start a cycle count for specific bins or a full building count to verify on-hand stock.</p>
+          </div>
+        ) : (
+          <ul class="ops-list">
+            {countsList.map((c) => {
+              const st = COUNT_STATUS[c.status as CountStatus] ?? { label: c.status, badge: 'badge' };
+              return (
+                <li class="card ops-row">
+                  <div class="ops-main">
+                    <div class="ops-title">
+                      <a href={`/admin/receiving/counts/${c.id}/`} class="ops-link">{countNumber(c.number)}</a>
+                      <span class={st.badge}>{st.label}</span>
+                      <span>{locName.get(c.location_id) ?? c.location_id}</span>
+                      <span class="muted">{COUNT_PURPOSE[c.purpose as CountPurpose] ?? c.purpose}</span>
+                    </div>
+                    <p class="muted ops-sub">
+                      Started {day(c.started_at)} by {c.started_by}
+                      {c.posted_at ? ` · Posted ${day(c.posted_at)}` : ''}
+                      {c.notes ? ` · ${c.notes}` : ''}
+                    </p>
+                  </div>
+                  <div class="ops-right">
+                    {c.status === 'posted' && (
+                      <div class="ops-amount">
+                        <span class="num">{accuracyPercent(c.item_accuracy_bps)}</span>
+                        <span class="muted">item accuracy</span>
+                      </div>
+                    )}
+                    <a class="btn" href={`/admin/receiving/counts/${c.id}/`}>{c.status === 'counting' ? 'Review & count' : 'View'}</a>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </>
+    )
+  }
+
+  <dialog id="new-count-dialog" aria-labelledby="new-count-title">
+    <h2 id="new-count-title">Start a blind stock count</h2>
+    <p class="muted">Counters enter what they physically see without seeing expected numbers first. Managers review variances before posting.</p>
+    <p class="form-error" id="count-error" role="alert"></p>
+    <form id="new-count-form" class="ops-form">
+      <div class="ops-grid-2">
+        <div class="field">
+          <label for="cnt-loc">Building</label>
+          <select id="cnt-loc" name="location_id" required>
+            {locations.map((l) => <option value={l.id}>{l.name}</option>)}
+          </select>
+        </div>
+        <div class="field">
+          <label for="cnt-purpose">Count type</label>
+          <select id="cnt-purpose" name="purpose">
+            <option value="cycle">Cycle count</option>
+            <option value="full">Full building count</option>
+            <option value="opening">Opening count</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="cnt-notes">Notes (optional)</label>
+        <textarea id="cnt-notes" name="notes" rows="2" placeholder="Aisle A-C furniture, or quarterly gift count"></textarea>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="count-submit">Start count</button>
+      </div>
+    </form>
+  </dialog>
+</AdminBase>
+
+<script>
+  import { toast } from '@/lib/admin/shell';
+
+  const dialog = document.getElementById('new-count-dialog') as HTMLDialogElement | null;
+  const form = document.getElementById('new-count-form') as HTMLFormElement | null;
+  const errEl = document.getElementById('count-error') as HTMLElement | null;
+  const submitBtn = document.getElementById('count-submit') as HTMLButtonElement | null;
+
+  document.querySelector('[data-new-count]')?.addEventListener('click', () => {
+    if (errEl) errEl.textContent = '';
+    dialog?.showModal();
+  });
+  dialog?.querySelector('[data-close]')?.addEventListener('click', () => dialog.close());
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!form || !submitBtn) return;
+    const fd = new FormData(form);
+    submitBtn.disabled = true;
+    if (errEl) errEl.textContent = '';
+    try {
+      const res = await fetch('/api/admin/medusa/warehouse/counts/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: `adm_cnt_${crypto.randomUUID()}`,
+          location_id: String(fd.get('location_id') ?? ''),
+          purpose: String(fd.get('purpose') ?? 'cycle'),
+          notes: String(fd.get('notes') ?? '').trim() || null,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; count?: { id: string } };
+      if (!res.ok) throw new Error(data.error ?? 'Could not start count.');
+      window.location.href = data.count?.id ? `/admin/receiving/counts/${data.count.id}/` : '/admin/receiving/counts/';
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Something went wrong.';
+      if (errEl) errEl.textContent = msg;
+      toast(msg, 'error');
+      submitBtn.disabled = false;
+    }
+  });
+</script>
