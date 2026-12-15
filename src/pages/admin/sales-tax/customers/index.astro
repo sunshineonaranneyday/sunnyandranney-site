@@ -1,0 +1,168 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { money } from '@/lib/books';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { CERT_KINDS, CERT_STATUS_BADGE, type CustomerSummaryRow } from '@/lib/operations';
+import '@/lib/ops-ui.css';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const q = (Astro.url.searchParams.get('q') ?? '').trim();
+const filter = (Astro.url.searchParams.get('filter') ?? 'all') as 'all' | 'exempt' | 'expiring';
+
+let customers: CustomerSummaryRow[] = [];
+let totalMatched = 0;
+let summary = { total: 0, exempt: 0, expiring_soon: 0 };
+let problem = '';
+
+if (!medusaConfigured(env)) {
+  problem = 'not-connected';
+} else {
+  try {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (filter !== 'all') params.set('filter', filter);
+    const search = params.toString() ? `?${params.toString()}` : '';
+    const res = await medusaJson<{
+      customers: CustomerSummaryRow[];
+      total_matched: number;
+      summary: { total: number; exempt: number; expiring_soon: number };
+    }>(env, 'operations/customers', { search });
+    customers = res.customers ?? [];
+    totalMatched = res.total_matched ?? customers.length;
+    summary = res.summary ?? summary;
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+---
+
+<AdminBase title="Customers & tax certificates">
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/sales-tax/"><Fragment set:html={svg('left', 16)} />Sales tax</a>
+      <h1>Customers &amp; tax certificates</h1>
+      <p class="muted">Look up customer records, manage Georgia resale and nonprofit exemption certificates, and check store credit balances.</p>
+    </div>
+  </div>
+
+  {
+    problem === 'not-connected' && (
+      <div class="notice">
+        <span>Customer records run on Medusa. Set <code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>.</span>
+      </div>
+    )
+  }
+  {problem && problem !== 'not-connected' && <div class="notice"><span>Couldn’t load customers: {problem}</span></div>}
+
+  {
+    !problem && (
+      <>
+        <div class="stats">
+          <div class="stat">
+            <p class="stat-label">Customers</p>
+            <p class="stat-value">{summary.total.toLocaleString()}</p>
+            <p class="stat-note">in customer book</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Active tax-exempt</p>
+            <p class="stat-value">{summary.exempt}</p>
+            <p class="stat-note">certificate on file</p>
+          </div>
+          <div class:list={['stat', { 'stat-accent': summary.expiring_soon > 0 }]}>
+            <p class="stat-label">Expiring within 30 days</p>
+            <p class="stat-value">{summary.expiring_soon}</p>
+            <p class="stat-note">renew before next exempt sale</p>
+          </div>
+        </div>
+
+        <form method="get" class="search-bar">
+          <input type="hidden" name="filter" value={filter} />
+          <input type="search" name="q" value={q} placeholder="Search name, company, email, phone, or certificate #" aria-label="Search customers" />
+          <button type="submit" class="btn btn-primary">Search</button>
+          {q && <a class="btn" href={filter === 'all' ? '/admin/sales-tax/customers/' : `/admin/sales-tax/customers/?filter=${filter}`}>Clear</a>}
+        </form>
+
+        <nav class="views" aria-label="Filter customers">
+          <a href={`/admin/sales-tax/customers/${q ? `?q=${encodeURIComponent(q)}` : ''}`} class="view-chip" aria-current={filter === 'all' ? 'page' : undefined}>
+            All <span class="view-count">{summary.total}</span>
+          </a>
+          <a href={`/admin/sales-tax/customers/?filter=exempt${q ? `&q=${encodeURIComponent(q)}` : ''}`} class="view-chip" aria-current={filter === 'exempt' ? 'page' : undefined}>
+            Tax exempt <span class="view-count">{summary.exempt}</span>
+          </a>
+          <a href={`/admin/sales-tax/customers/?filter=expiring${q ? `&q=${encodeURIComponent(q)}` : ''}`} class="view-chip" aria-current={filter === 'expiring' ? 'page' : undefined}>
+            Expiring soon <span class="view-count">{summary.expiring_soon}</span>
+          </a>
+        </nav>
+
+        {customers.length === 0 ? (
+          <div class="card empty">
+            <h2>No matching customers</h2>
+            <p>Try a different name, email, last 4 digits of a phone number, or switch the filter above.</p>
+          </div>
+        ) : (
+          <>
+            {totalMatched > customers.length && (
+              <p class="muted result-note">Showing first {customers.length} of {totalMatched} matches. Narrow your search to see specific customers.</p>
+            )}
+            <ul class="ops-list">
+              {customers.map((c) => {
+                const badge = c.certificate ? CERT_STATUS_BADGE[c.certificate.status] : null;
+                return (
+                  <li class="card ops-row">
+                    <div class="ops-main">
+                      <div class="ops-title">
+                        <a href={`/admin/sales-tax/customers/${c.id}/`} class="ops-link">{c.name}</a>
+                        {c.company_name && c.company_name !== c.name && <span class="muted">{c.company_name}</span>}
+                        {badge && c.certificate && (
+                          <span class={badge.badge}>
+                            {CERT_KINDS[c.certificate.kind] ?? c.certificate.kind}: {badge.label}
+                          </span>
+                        )}
+                      </div>
+                      <p class="muted ops-sub">
+                        {[c.email, c.phone].filter(Boolean).join(' · ') || 'No email or phone on file'}
+                        {c.certificate ? ` · Cert #${c.certificate.number} (${c.certificate.state})${c.certificate.expires_on ? `, expires ${c.certificate.expires_on}` : ''}` : ''}
+                      </p>
+                    </div>
+                    <div class="ops-right">
+                      {c.store_credit_cents > 0 && (
+                        <div class="ops-amount">
+                          <span class="num">{money(c.store_credit_cents)}</span>
+                          <span class="muted">store credit</span>
+                        </div>
+                      )}
+                      <a class="btn" href={`/admin/sales-tax/customers/${c.id}/`}>Open</a>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+      </>
+    )
+  }
+</AdminBase>
+
+<style>
+  .search-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
+  .search-bar input[type='search'] { flex: 1; min-width: 220px; }
+  .result-note { margin: 0 0 0.75rem; font-size: 0.875rem; }
+  .ops-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.75rem; }
+  .ops-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem; }
+  .ops-main { min-width: 240px; flex: 1; }
+  .ops-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-weight: 600; }
+  .ops-link { color: var(--ink); text-decoration: none; font-size: 1.05rem; }
+  .ops-link:hover { text-decoration: underline; }
+  .ops-sub { margin: 0.25rem 0 0; font-size: 0.875rem; }
+  .ops-right { display: flex; align-items: center; gap: 1rem; }
+  .ops-amount { text-align: right; display: flex; flex-direction: column; }
+  .ops-amount .num { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ops-amount .muted { font-size: 0.75rem; }
+</style>

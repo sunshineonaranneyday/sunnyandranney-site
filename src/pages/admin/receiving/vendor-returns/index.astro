@@ -1,0 +1,308 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { money, type Vendor } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import {
+  VENDOR_RETURN_REASONS,
+  VENDOR_RETURN_STATUS,
+  rtvNumber,
+  type VendorReturnRow,
+  type VendorReturnStatus,
+} from '@/lib/warehouse-ops';
+import '@/lib/ops-ui.css';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const VIEWS = {
+  open: { label: 'Open', status: 'draft,shipped' },
+  draft: { label: 'Draft', status: 'draft' },
+  shipped: { label: 'Awaiting credit', status: 'shipped' },
+  credited: { label: 'Credited', status: 'credited' },
+  all: { label: 'All', status: '' },
+} as const;
+type View = keyof typeof VIEWS;
+const view = (Astro.url.searchParams.get('view') ?? 'open') as View;
+const current = VIEWS[view] ?? VIEWS.open;
+
+let allReturns: VendorReturnRow[] = [];
+let returns: VendorReturnRow[] = [];
+let vendors: Vendor[] = [];
+let locations: Array<{ id: string; name: string }> = [];
+let problem = '';
+
+if (!medusaConfigured(env)) {
+  problem = 'not-connected';
+} else {
+  try {
+    const [rtvRes, vendorRes, locRes] = await Promise.all([
+      medusaJson<{ vendor_returns: VendorReturnRow[] }>(env, 'warehouse/vendor-returns'),
+      medusaJson<{ vendors: Vendor[] }>(env, 'purchasing/vendors'),
+      medusaJson<{ locations: Array<{ id: string; name: string }> }>(env, 'purchasing/locations'),
+    ]);
+    allReturns = rtvRes.vendor_returns ?? [];
+    vendors = (vendorRes.vendors ?? []).filter((v) => v.active).sort((a, b) => a.name.localeCompare(b.name));
+    locations = locRes.locations ?? [];
+    returns = current.status ? allReturns.filter((r) => current.status.split(',').includes(r.status)) : allReturns;
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+
+const vendorName = new Map(vendors.map((v) => [v.id, v.name]));
+const locationName = new Map(locations.map((l) => [l.id, l.name]));
+const draftList = allReturns.filter((r) => r.status === 'draft');
+const shippedList = allReturns.filter((r) => r.status === 'shipped');
+const creditedList = allReturns.filter((r) => r.status === 'credited');
+const awaitingCreditCents = shippedList.reduce((sum, r) => sum + (r.expected_credit_cents ?? 0), 0);
+
+const counts: Record<View, number> = {
+  open: draftList.length + shippedList.length,
+  draft: draftList.length,
+  shipped: shippedList.length,
+  credited: creditedList.length,
+  all: allReturns.length,
+};
+---
+
+<AdminBase title="Vendor returns">
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/receiving/"><Fragment set:html={svg('left', 16)} />Receiving</a>
+      <h1>Vendor returns</h1>
+      <p class="muted">Send damaged, defective, or wrong items back to the vendor and track credit memos until the books match.</p>
+    </div>
+    {
+      !problem && (
+        <div class="page-actions">
+          <button type="button" class="btn btn-primary" data-new-rtv>
+            <Fragment set:html={svg('plus', 18)} />
+            Start vendor return
+          </button>
+        </div>
+      )
+    }
+  </div>
+
+  {
+    problem === 'not-connected' && (
+      <div class="notice">
+        <span>Vendor returns run on Medusa. Set <code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>.</span>
+      </div>
+    )
+  }
+  {problem && problem !== 'not-connected' && <div class="notice"><span>Couldn’t load vendor returns: {problem}</span></div>}
+
+  {
+    !problem && (
+      <>
+        <div class="stats">
+          <div class:list={['stat', { 'stat-accent': draftList.length > 0 }]}>
+            <p class="stat-label">Drafts to ship</p>
+            <p class="stat-value">{draftList.length}</p>
+            <p class="stat-note">ready to pack and ship out</p>
+          </div>
+          <div class:list={['stat', { 'stat-accent': shippedList.length > 0 }]}>
+            <p class="stat-label">Awaiting vendor credit</p>
+            <p class="stat-value">{money(awaitingCreditCents)}</p>
+            <p class="stat-note">{shippedList.length} return{shippedList.length === 1 ? '' : 's'} shipped</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Credited</p>
+            <p class="stat-value">{creditedList.length}</p>
+            <p class="stat-note">credit memo recorded</p>
+          </div>
+        </div>
+
+        <nav class="views" aria-label="Filter vendor returns">
+          {(Object.keys(VIEWS) as View[]).map((key) => (
+            <a href={key === 'open' ? '/admin/receiving/vendor-returns/' : `/admin/receiving/vendor-returns/?view=${key}`} class="view-chip" aria-current={key === view ? 'page' : undefined}>
+              {VIEWS[key].label}
+              <span class="view-count">{counts[key]}</span>
+            </a>
+          ))}
+        </nav>
+
+        {returns.length === 0 ? (
+          <div class="card empty">
+            <div class="empty-icon"><Fragment set:html={svg('history', 24)} /></div>
+            <h2>{view === 'open' ? 'No open vendor returns' : 'No vendor returns here'}</h2>
+            <p>Start a return when damaged, defective, or wrong stock needs to go back to a vendor for credit.</p>
+          </div>
+        ) : (
+          <ul class="ops-list">
+            {returns.map((r) => {
+              const st = VENDOR_RETURN_STATUS[r.status as VendorReturnStatus] ?? { label: r.status, badge: 'badge' };
+              return (
+                <li class="card ops-row">
+                  <div class="ops-main">
+                    <div class="ops-title">
+                      <a href={`/admin/receiving/vendor-returns/${r.id}/`} class="ops-link">{rtvNumber(r.number)}</a>
+                      <span class={st.badge}>{st.label}</span>
+                      <span class="muted">{vendorName.get(r.vendor_id) ?? r.vendor_id}</span>
+                    </div>
+                    <p class="muted ops-sub">
+                      {VENDOR_RETURN_REASONS[r.reason] ?? r.reason} · From {locationName.get(r.location_id) ?? r.location_id}
+                      {r.authorization ? ` · RMA ${r.authorization}` : ''}
+                      {r.credit_memo ? ` · Credit #${r.credit_memo}` : ''}
+                    </p>
+                  </div>
+                  <div class="ops-right">
+                    <div class="ops-amount">
+                      <span class="num">
+                        {r.credited_cents !== null && r.credited_cents !== undefined
+                          ? money(r.credited_cents)
+                          : money(r.expected_credit_cents)}
+                      </span>
+                      <span class="muted">{r.credited_cents !== null && r.credited_cents !== undefined ? 'credited' : 'expected credit'}</span>
+                    </div>
+                    <a class="btn" href={`/admin/receiving/vendor-returns/${r.id}/`}>Open</a>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </>
+    )
+  }
+
+  <dialog id="new-rtv-dialog" aria-labelledby="new-rtv-title">
+    <h2 id="new-rtv-title">Start a vendor return</h2>
+    <p class="muted">Create a draft return, then ship it once the vendor gives an RMA number.</p>
+    <p class="form-error" id="rtv-error" role="alert"></p>
+    <form id="new-rtv-form" class="ops-form">
+      <label>
+        <span>Vendor</span>
+        <select name="vendor_id" required>
+          <option value="">Choose a vendor</option>
+          {vendors.map((v) => <option value={v.id}>{v.name}</option>)}
+        </select>
+      </label>
+      <label>
+        <span>Building</span>
+        <select name="location_id" required>
+          {locations.map((l) => <option value={l.id}>{l.name}</option>)}
+        </select>
+      </label>
+      <div class="ops-grid-2">
+        <label>
+          <span>Reason</span>
+          <select name="reason">
+            {Object.entries(VENDOR_RETURN_REASONS).map(([k, label]) => <option value={k}>{label}</option>)}
+          </select>
+        </label>
+        <label>
+          <span>RMA / Authorization (optional)</span>
+          <input name="authorization" type="text" placeholder="RMA-1042" maxlength="100" />
+        </label>
+      </div>
+      <div class="ops-grid-3">
+        <label>
+          <span>Variant ID</span>
+          <input name="variant_id" type="text" required placeholder="variant_01..." />
+        </label>
+        <label>
+          <span>Qty</span>
+          <input name="quantity" type="number" min="1" value="1" required />
+        </label>
+        <label>
+          <span>Stock state</span>
+          <select name="state">
+            <option value="damaged">Damaged</option>
+            <option value="available">Available</option>
+            <option value="quarantined">Quarantined</option>
+          </select>
+        </label>
+      </div>
+      <label>
+        <span>Expected credit per unit ($, optional)</span>
+        <input name="unit_credit_dollars" type="number" min="0" step="0.01" placeholder="Leave blank to use average cost" />
+      </label>
+      <label>
+        <span>Notes (optional)</span>
+        <textarea name="notes" rows="2" placeholder="Describe damage, defect, or vendor contact"></textarea>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="rtv-submit">Create draft</button>
+      </div>
+    </form>
+  </dialog>
+</AdminBase>
+
+<style>
+  .ops-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.75rem; }
+  .ops-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem; }
+  .ops-main { min-width: 240px; flex: 1; }
+  .ops-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-weight: 600; }
+  .ops-link { color: var(--ink); text-decoration: none; font-size: 1.05rem; }
+  .ops-link:hover { text-decoration: underline; }
+  .ops-sub { margin: 0.25rem 0 0; font-size: 0.875rem; }
+  .ops-right { display: flex; align-items: center; gap: 1rem; }
+  .ops-amount { text-align: right; display: flex; flex-direction: column; }
+  .ops-amount .num { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ops-amount .muted { font-size: 0.75rem; }
+  .ops-form { display: grid; gap: 0.875rem; margin-top: 1rem; }
+  .ops-form label { display: grid; gap: 0.25rem; font-size: 0.875rem; font-weight: 500; }
+  .ops-form input, .ops-form select, .ops-form textarea { width: 100%; }
+  .ops-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; }
+  .ops-grid-3 { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 0.75rem; }
+</style>
+
+<script>
+  const dialog = document.getElementById('new-rtv-dialog') as HTMLDialogElement | null;
+  const form = document.getElementById('new-rtv-form') as HTMLFormElement | null;
+  const errEl = document.getElementById('rtv-error') as HTMLElement | null;
+  const submitBtn = document.getElementById('rtv-submit') as HTMLButtonElement | null;
+
+  document.querySelector('[data-new-rtv]')?.addEventListener('click', () => {
+    if (errEl) errEl.textContent = '';
+    dialog?.showModal();
+  });
+  dialog?.querySelector('[data-close]')?.addEventListener('click', () => dialog.close());
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!form || !submitBtn) return;
+    const fd = new FormData(form);
+    const unitCreditRaw = String(fd.get('unit_credit_dollars') ?? '').trim();
+    const unitCreditCents = unitCreditRaw ? Math.round(Number(unitCreditRaw) * 100) : null;
+    submitBtn.disabled = true;
+    if (errEl) errEl.textContent = '';
+    try {
+      const res = await fetch('/api/admin/medusa/warehouse/vendor-returns/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: `adm_rtv_${crypto.randomUUID()}`,
+          vendor_id: String(fd.get('vendor_id') ?? ''),
+          location_id: String(fd.get('location_id') ?? ''),
+          reason: String(fd.get('reason') ?? 'damaged'),
+          authorization: String(fd.get('authorization') ?? '').trim() || null,
+          notes: String(fd.get('notes') ?? '').trim() || null,
+          lines: [
+            {
+              variant_id: String(fd.get('variant_id') ?? '').trim(),
+              quantity: Number(fd.get('quantity') ?? 1),
+              state: String(fd.get('state') ?? 'damaged'),
+              ...(unitCreditCents !== null && Number.isFinite(unitCreditCents) ? { unit_credit_cents: unitCreditCents } : {}),
+            },
+          ],
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; vendor_return?: { id: string } };
+      if (!res.ok) throw new Error(data.error ?? 'Could not create vendor return.');
+      window.location.href = data.vendor_return?.id
+        ? `/admin/receiving/vendor-returns/${data.vendor_return.id}/`
+        : '/admin/receiving/vendor-returns/';
+    } catch (err) {
+      if (errEl) errEl.textContent = err instanceof Error ? err.message : 'Something went wrong.';
+      submitBtn.disabled = false;
+    }
+  });
+</script>

@@ -1,0 +1,464 @@
+---
+export const prerender = false;
+
+import BooksTabs from '@/components/admin/BooksTabs.astro';
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { money } from '@/lib/books';
+import { day } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import {
+  caseTypeLabel,
+  type CheckTenderRow,
+  type LedgerCaseRow,
+  type StuckSaleRow,
+} from '@/lib/operations';
+import '@/lib/ops-ui.css';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const tab = (Astro.url.searchParams.get('tab') ?? 'cases') as 'cases' | 'stuck' | 'checks';
+const caseFilter = (Astro.url.searchParams.get('status') ?? 'open') as 'open' | 'resolved' | 'all';
+
+let cases: LedgerCaseRow[] = [];
+let caseCounts = { open: 0, resolved: 0 };
+let stuckEvents: StuckSaleRow[] = [];
+let stuckCounts = { dead: 0, pending: 0 };
+let checks: CheckTenderRow[] = [];
+let checkCounts = { total: 0, bounced: 0, open_bounced: 0 };
+let problem = '';
+
+if (!medusaConfigured(env)) {
+  problem = 'not-connected';
+} else {
+  try {
+    const [caseRes, stuckRes, checkRes] = await Promise.all([
+      medusaJson<{ cases: LedgerCaseRow[]; counts: { open: number; resolved: number } }>(
+        env,
+        'operations/cases',
+        { search: caseFilter === 'all' ? '' : `?status=${caseFilter}` },
+      ),
+      medusaJson<{ events: StuckSaleRow[]; counts: { dead: number; pending: number } }>(env, 'operations/stuck-sales'),
+      medusaJson<{ checks: CheckTenderRow[]; counts: { total: number; bounced: number; open_bounced: number } }>(
+        env,
+        'operations/checks',
+      ),
+    ]);
+    cases = caseRes.cases ?? [];
+    caseCounts = caseRes.counts ?? caseCounts;
+    stuckEvents = stuckRes.events ?? [];
+    stuckCounts = stuckRes.counts ?? stuckCounts;
+    checks = checkRes.checks ?? [];
+    checkCounts = checkRes.counts ?? checkCounts;
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+---
+
+<AdminBase title="Cases & stuck sales">
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/sales-tax/"><Fragment set:html={svg('left', 16)} />Sales tax</a>
+      <h1>Books</h1>
+      <p class="muted">Resolve ledger exceptions, resend stuck register events, and record bounced checks or ACH returns.</p>
+    </div>
+    <div class="page-actions">
+      <a class="btn" href="/admin/sales-tax/customers/">Customers &amp; tax certificates</a>
+    </div>
+  </div>
+
+  <BooksTabs current="/admin/sales-tax/books/cases/" />
+
+  {
+    problem === 'not-connected' && (
+      <div class="notice">
+        <span>Cases and stuck sales run on Medusa. Set <code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>.</span>
+      </div>
+    )
+  }
+  {problem && problem !== 'not-connected' && <div class="notice"><span>Couldn’t load operations data: {problem}</span></div>}
+  <p class="form-error" id="ops-error" role="alert"></p>
+
+  {
+    !problem && (
+      <>
+        <div class="stats">
+          <div class:list={['stat', { 'stat-accent': caseCounts.open > 0 }]}>
+            <p class="stat-label">Open cases</p>
+            <p class="stat-value">{caseCounts.open}</p>
+            <p class="stat-note">{caseCounts.resolved} resolved</p>
+          </div>
+          <div class:list={['stat', { 'stat-accent': stuckCounts.dead > 0 }]}>
+            <p class="stat-label">Stuck register events</p>
+            <p class="stat-value">{stuckCounts.dead}</p>
+            <p class="stat-note">{stuckCounts.pending} pending retry</p>
+          </div>
+          <div class:list={['stat', { 'stat-accent': checkCounts.open_bounced > 0 }]}>
+            <p class="stat-label">Bounced checks &amp; ACH</p>
+            <p class="stat-value">{checkCounts.open_bounced}</p>
+            <p class="stat-note">{checkCounts.total} recent check tender{checkCounts.total === 1 ? '' : 's'}</p>
+          </div>
+        </div>
+
+        <nav class="views" aria-label="Operations queue">
+          <a href="/admin/sales-tax/books/cases/" class="view-chip" aria-current={tab === 'cases' ? 'page' : undefined}>
+            Cases <span class="view-count">{caseCounts.open}</span>
+          </a>
+          <a href="/admin/sales-tax/books/cases/?tab=stuck" class="view-chip" aria-current={tab === 'stuck' ? 'page' : undefined}>
+            Stuck sales <span class="view-count">{stuckCounts.dead + stuckCounts.pending}</span>
+          </a>
+          <a href="/admin/sales-tax/books/cases/?tab=checks" class="view-chip" aria-current={tab === 'checks' ? 'page' : undefined}>
+            Checks &amp; ACH <span class="view-count">{checkCounts.total}</span>
+          </a>
+        </nav>
+
+        {tab === 'cases' && (
+          <>
+            <div class="sub-filter">
+              <a href="/admin/sales-tax/books/cases/?tab=cases&status=open" class:list={['chip-sm', { active: caseFilter === 'open' }]}>Open ({caseCounts.open})</a>
+              <a href="/admin/sales-tax/books/cases/?tab=cases&status=resolved" class:list={['chip-sm', { active: caseFilter === 'resolved' }]}>Resolved ({caseCounts.resolved})</a>
+              <a href="/admin/sales-tax/books/cases/?tab=cases&status=all" class:list={['chip-sm', { active: caseFilter === 'all' }]}>All</a>
+            </div>
+            {cases.length === 0 ? (
+              <div class="card empty">
+                <h2>{caseFilter === 'open' ? 'No open cases' : 'No cases here'}</h2>
+                <p>Exceptions from register sales, drawers, stock counts, and bounced checks appear here when a person needs to look.</p>
+              </div>
+            ) : (
+              <ul class="ops-list">
+                {cases.map((c) => {
+                  const resInfo = (c.detail as { resolution?: { note?: string; by?: string; at?: string } } | null)?.resolution;
+                  return (
+                    <li class="card ops-row">
+                      <div class="ops-main">
+                        <div class="ops-title">
+                          <span>{caseTypeLabel(c.type)}</span>
+                          <span class={c.status === 'open' ? 'badge badge-pending' : 'badge badge-approved'}>
+                            {c.status === 'open' ? 'Open' : 'Resolved'}
+                          </span>
+                          <code class="ref">{c.reference}</code>
+                        </div>
+                        <p class="muted ops-sub">
+                          Opened {day(c.created_at)}
+                          {resInfo?.by ? ` · ${c.status === 'resolved' ? 'Resolved' : 'Updated'} by ${resInfo.by}` : ''}
+                          {resInfo?.note ? ` · "${resInfo.note}"` : ''}
+                        </p>
+                      </div>
+                      <div class="ops-right">
+                        {c.amount_cents !== 0 && (
+                          <div class="ops-amount">
+                            <span class="num">{money(c.amount_cents)}</span>
+                            <span class="muted">impact</span>
+                          </div>
+                        )}
+                        {c.status === 'open' ? (
+                          <button type="button" class="btn btn-primary" data-resolve-case={c.id} data-case-label={caseTypeLabel(c.type)}>
+                            Resolve
+                          </button>
+                        ) : (
+                          <button type="button" class="btn" data-reopen-case={c.id}>
+                            Reopen
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </>
+        )}
+
+        {tab === 'stuck' && (
+          stuckEvents.length === 0 ? (
+            <div class="card empty">
+              <h2>No stuck sales or register events</h2>
+              <p>Every event sent by the registers has finished posting to the ledger.</p>
+            </div>
+          ) : (
+            <ul class="ops-list">
+              {stuckEvents.map((ev) => (
+                <li class="card ops-row">
+                  <div class="ops-main">
+                    <div class="ops-title">
+                      <span>{ev.kind.replace(/_/g, ' ')}</span>
+                      <span class={ev.status === 'dead' ? 'badge badge-rejected' : 'badge badge-pending'}>
+                        {ev.status === 'dead' ? 'Dead (stopped)' : 'Pending'}
+                      </span>
+                      {ev.receipt_number && <strong>#{ev.receipt_number}</strong>}
+                      <code class="ref">{ev.client_event_id}</code>
+                    </div>
+                    <p class="muted ops-sub">
+                      Cursor: {ev.cursor} · Attempts: {ev.attempts} · Received {day(ev.created_at)}
+                    </p>
+                    {ev.last_error && <p class="err-msg">{ev.last_error}</p>}
+                  </div>
+                  <div class="ops-right">
+                    {ev.total_cents !== null && (
+                      <div class="ops-amount">
+                        <span class="num">{money(ev.total_cents)}</span>
+                        <span class="muted">sale total</span>
+                      </div>
+                    )}
+                    <button type="button" class="btn btn-primary" data-retry-event={ev.id}>
+                      Send again
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )
+        )}
+
+        {tab === 'checks' && (
+          checks.length === 0 ? (
+            <div class="card empty">
+              <h2>No check or ACH tenders yet</h2>
+              <p>Check and ACH payments rung at the register appear here so any returned payment can be reversed in one step.</p>
+            </div>
+          ) : (
+            <ul class="ops-list">
+              {checks.map((chk) => (
+                <li class="card ops-row">
+                  <div class="ops-main">
+                    <div class="ops-title">
+                      <strong>Receipt #{chk.receipt_number}</strong>
+                      {chk.bounced ? (
+                        <span class={chk.case_status === 'resolved' ? 'badge badge-approved' : 'badge badge-rejected'}>
+                          {chk.case_status === 'resolved' ? 'Bounced (resolved)' : 'Bounced'}
+                        </span>
+                      ) : (
+                        <span class="badge badge-approved">Cleared</span>
+                      )}
+                      {chk.customer_name && <span>{chk.customer_name}</span>}
+                      {chk.processor_ref && <span class="muted">Check #{chk.processor_ref}</span>}
+                    </div>
+                    <p class="muted ops-sub">
+                      Rung {day(chk.occurred_at)}
+                      {chk.bounced && chk.bounce_reason ? ` · ${chk.bounce_reason}` : ''}
+                      {chk.bounced && chk.bank_fee_cents > 0 ? ` · Bank fee ${money(chk.bank_fee_cents)}` : ''}
+                    </p>
+                  </div>
+                  <div class="ops-right">
+                    <div class="ops-amount">
+                      <span class="num">{money(chk.amount_cents)}</span>
+                      <span class="muted">check / ACH</span>
+                    </div>
+                    {!chk.bounced && (
+                      <button
+                        type="button"
+                        class="btn btn-danger"
+                        data-bounce-check={chk.tender_id}
+                        data-bounce-label={`Receipt #${chk.receipt_number} (${money(chk.amount_cents)})`}
+                      >
+                        Mark bounced
+                      </button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )
+        )}
+      </>
+    )
+  }
+
+  <dialog id="resolve-dialog" aria-labelledby="resolve-title">
+    <h2 id="resolve-title">Resolve case</h2>
+    <p class="muted" id="resolve-sub"></p>
+    <p class="form-error" id="resolve-err" role="alert"></p>
+    <form id="resolve-form" class="ops-form">
+      <input type="hidden" name="case_id" />
+      <label>
+        <span>Resolution note</span>
+        <textarea name="note" rows="3" placeholder="Explain how this was reconciled or paid back"></textarea>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="resolve-submit">Mark resolved</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="bounce-dialog" aria-labelledby="bounce-title">
+    <h2 id="bounce-title">Record bounced check or ACH</h2>
+    <p class="muted" id="bounce-sub">Reverses the check from checks on hand to suspense and opens a case to track collection.</p>
+    <p class="form-error" id="bounce-err" role="alert"></p>
+    <form id="bounce-form" class="ops-form">
+      <input type="hidden" name="tender_id" />
+      <label>
+        <span>Reason from bank</span>
+        <input name="reason" type="text" value="NSF - Returned unpaid by bank" maxlength="500" required />
+      </label>
+      <label>
+        <span>Bank return fee ($)</span>
+        <input name="bank_fee_dollars" type="number" min="0" step="0.01" value="0.00" />
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-danger" id="bounce-submit">Record bounced check</button>
+      </div>
+    </form>
+  </dialog>
+</AdminBase>
+
+<style>
+  .sub-filter { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+  .chip-sm {
+    display: inline-flex; align-items: center; padding: 0.3rem 0.75rem; border-radius: 999px;
+    font-size: 0.85rem; text-decoration: none; color: var(--ink-2); background: var(--sunk);
+  }
+  .chip-sm.active { background: var(--ink); color: var(--bg); font-weight: 600; }
+  .ops-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.75rem; }
+  .ops-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem; }
+  .ops-main { min-width: 240px; flex: 1; }
+  .ops-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-weight: 600; }
+  .ref { font-size: 0.8rem; color: var(--ink-2); font-weight: 400; }
+  .ops-sub { margin: 0.25rem 0 0; font-size: 0.875rem; }
+  .err-msg { margin: 0.35rem 0 0; font-size: 0.85rem; color: #b91c1c; font-family: ui-monospace, monospace; }
+  .ops-right { display: flex; align-items: center; gap: 1rem; }
+  .ops-amount { text-align: right; display: flex; flex-direction: column; }
+  .ops-amount .num { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ops-amount .muted { font-size: 0.75rem; }
+  .ops-form { display: grid; gap: 0.875rem; margin-top: 1rem; }
+  .ops-form label { display: grid; gap: 0.25rem; font-size: 0.875rem; font-weight: 500; }
+  .ops-form input, .ops-form textarea { width: 100%; }
+</style>
+
+<script>
+  const topErr = document.getElementById('ops-error') as HTMLElement | null;
+
+  // Resolve case modal
+  const resDialog = document.getElementById('resolve-dialog') as HTMLDialogElement | null;
+  const resForm = document.getElementById('resolve-form') as HTMLFormElement | null;
+  const resSub = document.getElementById('resolve-sub') as HTMLElement | null;
+  const resErr = document.getElementById('resolve-err') as HTMLElement | null;
+  const resSubmit = document.getElementById('resolve-submit') as HTMLButtonElement | null;
+
+  document.querySelectorAll<HTMLButtonElement>('[data-resolve-case]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!resForm || !resDialog) return;
+      (resForm.elements.namedItem('case_id') as HTMLInputElement).value = btn.dataset.resolveCase ?? '';
+      if (resSub) resSub.textContent = btn.dataset.caseLabel ?? '';
+      if (resErr) resErr.textContent = '';
+      resDialog.showModal();
+    });
+  });
+  resDialog?.querySelector('[data-close]')?.addEventListener('click', () => resDialog.close());
+
+  resForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!resForm || !resSubmit) return;
+    const fd = new FormData(resForm);
+    const id = String(fd.get('case_id') ?? '');
+    resSubmit.disabled = true;
+    if (resErr) resErr.textContent = '';
+    try {
+      const res = await fetch(`/api/admin/medusa/operations/cases/${encodeURIComponent(id)}/resolve/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'resolved', note: String(fd.get('note') ?? '').trim() || null }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not resolve case.');
+      window.location.reload();
+    } catch (err) {
+      if (resErr) resErr.textContent = err instanceof Error ? err.message : 'Something went wrong.';
+      resSubmit.disabled = false;
+    }
+  });
+
+  // Reopen case
+  document.querySelectorAll<HTMLButtonElement>('[data-reopen-case]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.reopenCase;
+      if (!id) return;
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/admin/medusa/operations/cases/${encodeURIComponent(id)}/resolve/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: 'open', note: 'Reopened in admin' }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) throw new Error(data.error ?? 'Could not reopen case.');
+        window.location.reload();
+      } catch (err) {
+        if (topErr) topErr.textContent = err instanceof Error ? err.message : 'Something went wrong.';
+        btn.disabled = false;
+      }
+    });
+  });
+
+  // Retry stuck sale / POS event
+  document.querySelectorAll<HTMLButtonElement>('[data-retry-event]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.retryEvent;
+      if (!id) return;
+      btn.disabled = true;
+      btn.textContent = 'Sending...';
+      if (topErr) topErr.textContent = '';
+      try {
+        const res = await fetch(`/api/admin/medusa/operations/stuck-sales/${encodeURIComponent(id)}/retry/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) throw new Error(data.error ?? 'Retry failed.');
+        window.location.reload();
+      } catch (err) {
+        if (topErr) topErr.textContent = err instanceof Error ? err.message : 'Retry failed.';
+        btn.disabled = false;
+        btn.textContent = 'Send again';
+      }
+    });
+  });
+
+  // Bounced check dialog
+  const bounceDialog = document.getElementById('bounce-dialog') as HTMLDialogElement | null;
+  const bounceForm = document.getElementById('bounce-form') as HTMLFormElement | null;
+  const bounceSub = document.getElementById('bounce-sub') as HTMLElement | null;
+  const bounceErr = document.getElementById('bounce-err') as HTMLElement | null;
+  const bounceSubmit = document.getElementById('bounce-submit') as HTMLButtonElement | null;
+
+  document.querySelectorAll<HTMLButtonElement>('[data-bounce-check]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!bounceForm || !bounceDialog) return;
+      (bounceForm.elements.namedItem('tender_id') as HTMLInputElement).value = btn.dataset.bounceCheck ?? '';
+      if (bounceSub) bounceSub.textContent = `${btn.dataset.bounceLabel ?? ''} will be reversed from checks on hand to suspense and opened as a case.`;
+      if (bounceErr) bounceErr.textContent = '';
+      bounceDialog.showModal();
+    });
+  });
+  bounceDialog?.querySelector('[data-close]')?.addEventListener('click', () => bounceDialog.close());
+
+  bounceForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!bounceForm || !bounceSubmit) return;
+    const fd = new FormData(bounceForm);
+    const id = String(fd.get('tender_id') ?? '');
+    bounceSubmit.disabled = true;
+    if (bounceErr) bounceErr.textContent = '';
+    try {
+      const res = await fetch(`/api/admin/medusa/operations/checks/${encodeURIComponent(id)}/bounce/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reason: String(fd.get('reason') ?? '').trim(),
+          bank_fee_cents: Math.round(Number(fd.get('bank_fee_dollars') ?? 0) * 100),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not record bounced check.');
+      window.location.reload();
+    } catch (err) {
+      if (bounceErr) bounceErr.textContent = err instanceof Error ? err.message : 'Something went wrong.';
+      bounceSubmit.disabled = false;
+    }
+  });
+</script>

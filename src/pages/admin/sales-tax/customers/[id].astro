@@ -1,0 +1,385 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { money } from '@/lib/books';
+import { day } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { CERT_KINDS, CERT_STATUS_BADGE, type AdminCustomerDetail } from '@/lib/operations';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const id = Astro.params.id ?? '';
+let detail: AdminCustomerDetail | null = null;
+let problem = medusaConfigured(env) ? '' : 'The admin isn’t connected to Medusa yet.';
+
+if (!problem) {
+  try {
+    detail = await medusaJson<AdminCustomerDetail>(env, `operations/customers/${encodeURIComponent(id)}`);
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    if (err.status === 404) return new Response('Customer not found', { status: 404 });
+    problem = err.message;
+  }
+}
+
+const fullName = detail
+  ? [detail.customer.first_name, detail.customer.last_name].filter(Boolean).join(' ').trim() ||
+    detail.customer.company_name ||
+    detail.customer.email ||
+    'Customer'
+  : 'Customer';
+const storeCreditCents = (detail?.balances ?? [])
+  .filter((b) => b.type === 'store_credit')
+  .reduce((s, b) => s + b.balance_cents, 0);
+---
+
+<AdminBase title={`${fullName} · Customer`}>
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/sales-tax/customers/"><Fragment set:html={svg('left', 16)} />Customers &amp; tax certificates</a>
+      <h1>{fullName}</h1>
+      {
+        detail && (
+          <p class="muted">
+            {[detail.customer.company_name, detail.customer.email, detail.customer.phone].filter(Boolean).join(' · ') || 'No contact info on file'}
+          </p>
+        )
+      }
+    </div>
+    {
+      detail && (
+        <div class="page-actions">
+          <button type="button" class="btn btn-primary" data-add-cert>
+            <Fragment set:html={svg('plus', 18)} />
+            Add tax certificate
+          </button>
+        </div>
+      )
+    }
+  </div>
+
+  {problem && <div class="notice"><span>{problem}</span></div>}
+  <p class="form-error" id="error" role="alert"></p>
+
+  {
+    detail && (
+      <>
+        <div class="stats">
+          <div class="stat">
+            <p class="stat-label">Lifetime spend</p>
+            <p class="stat-value">{money(detail.totals.spent_cents)}</p>
+            <p class="stat-note">{detail.totals.visits} visit{detail.totals.visits === 1 ? '' : 's'}</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Store credit</p>
+            <p class="stat-value">{money(storeCreditCents)}</p>
+            <p class="stat-note">available at counter</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Checkout gifts</p>
+            <p class="stat-value">{money(detail.totals.gifts_cents)}</p>
+            <p class="stat-note">round-ups and donations</p>
+          </div>
+        </div>
+
+        <section class="card section-card">
+          <div class="section-head">
+            <div>
+              <h2>Tax exemption certificates</h2>
+              <p class="muted">Every tax-exempt sale at the register references one of these active certificates for the Georgia ST-3 return.</p>
+            </div>
+          </div>
+
+          {detail.certificates.length === 0 ? (
+            <p class="muted">No tax certificates on file for this customer.</p>
+          ) : (
+            <ul class="cert-list">
+              {detail.certificates.map((cert) => {
+                const badge = CERT_STATUS_BADGE[cert.status];
+                return (
+                  <li class="cert-item">
+                    <div class="cert-main">
+                      <div class="ops-title">
+                        <strong>{CERT_KINDS[cert.kind] ?? cert.kind}</strong>
+                        <span class={badge.badge}>{badge.label}</span>
+                        <code>{cert.number}</code>
+                        <span class="muted">({cert.state})</span>
+                      </div>
+                      <p class="muted ops-sub">
+                        {cert.expires_on ? `Expires ${cert.expires_on}` : 'No expiration date'}
+                        {' · '}Captured {day(cert.captured_at)} by {cert.captured_by}
+                        {cert.revoked_at ? ` · Revoked ${day(cert.revoked_at)}` : ''}
+                      </p>
+                      {cert.photo_url && (
+                        <p class="photo-row">
+                          <a href={cert.photo_url} target="_blank" rel="noopener noreferrer">View certificate photo</a>
+                        </p>
+                      )}
+                    </div>
+                    <div class="cert-actions">
+                      {!cert.revoked_at && (
+                        <>
+                          <button
+                            type="button"
+                            class="btn"
+                            data-edit-cert={JSON.stringify({
+                              id: cert.id,
+                              kind: cert.kind,
+                              number: cert.number,
+                              state: cert.state,
+                              expires_on: cert.expires_on ?? '',
+                              photo_url: cert.photo_url ?? '',
+                            })}
+                          >
+                            Edit
+                          </button>
+                          <button type="button" class="btn btn-danger" data-revoke-cert={cert.id} data-customer={detail.customer.id}>
+                            Revoke
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        <section class="card section-card">
+          <h2>Staff notes</h2>
+          <form id="note-form" class="note-form" data-customer={detail.customer.id}>
+            <input name="note" type="text" placeholder="Add a note for staff (delivery preference, designer account, etc.)" required maxlength="2000" />
+            <button type="submit" class="btn btn-primary" id="note-btn">Add note</button>
+          </form>
+          {detail.notes.length === 0 ? (
+            <p class="muted">No staff notes yet.</p>
+          ) : (
+            <ul class="notes-list">
+              {detail.notes.map((n) => (
+                <li>
+                  <p>{n.note}</p>
+                  <span class="muted small">{day(n.noted_at)} · {n.staff_id}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section class="card section-card">
+          <h2>Recent purchases</h2>
+          {detail.purchases.length === 0 ? (
+            <p class="muted">No recorded purchases yet.</p>
+          ) : (
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Receipt</th>
+                    <th>Items</th>
+                    <th class="num">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {detail.purchases.slice(0, 20).map((p) => (
+                    <tr>
+                      <td>{day(p.occurred_at)}</td>
+                      <td><strong>#{p.receipt_number}</strong></td>
+                      <td>{p.lines.map((l) => `${l.quantity}x ${l.title}`).join(', ') || 'Order'}</td>
+                      <td class="num">
+                        {money(p.total_cents)}
+                        {p.refunded_cents > 0 && <div class="muted small">Refunded {money(p.refunded_cents)}</div>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </>
+    )
+  }
+
+  <dialog id="cert-dialog" aria-labelledby="cert-dialog-title">
+    <h2 id="cert-dialog-title">Add tax exemption certificate</h2>
+    <p class="muted">Enter the certificate details from the customer’s Georgia ST-5 or exemption form.</p>
+    <p class="form-error" id="cert-err" role="alert"></p>
+    <form id="cert-form" class="ops-form" data-customer={detail?.customer.id ?? ''}>
+      <input type="hidden" name="certificate_id" />
+      <div class="ops-grid-2">
+        <label>
+          <span>Exemption kind</span>
+          <select name="kind">
+            {Object.entries(CERT_KINDS).map(([k, label]) => <option value={k}>{label}</option>)}
+          </select>
+        </label>
+        <label>
+          <span>State (2 letters)</span>
+          <input name="state" type="text" value="GA" maxlength="2" pattern="[A-Za-z]{2}" required />
+        </label>
+      </div>
+      <div class="ops-grid-2">
+        <label>
+          <span>Certificate number</span>
+          <input name="number" type="text" required placeholder="e.g. 123-456789" maxlength="80" />
+        </label>
+        <label>
+          <span>Expiration date (optional)</span>
+          <input name="expires_on" type="date" />
+        </label>
+      </div>
+      <label>
+        <span>Certificate photo URL (optional https:// link)</span>
+        <input name="photo_url" type="url" placeholder="https://..." />
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="cert-submit">Save certificate</button>
+      </div>
+    </form>
+  </dialog>
+</AdminBase>
+
+<style>
+  .section-card { margin-top: 1rem; padding: 1.25rem; }
+  .section-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 0.75rem; }
+  .cert-list, .notes-list { list-style: none; padding: 0; margin: 0.75rem 0 0; display: grid; gap: 0.75rem; }
+  .cert-item {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem;
+    padding: 0.875rem 1rem; border: 1px solid var(--line); border-radius: 10px;
+  }
+  .ops-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .ops-sub { margin: 0.25rem 0 0; font-size: 0.875rem; }
+  .photo-row { margin: 0.35rem 0 0; font-size: 0.875rem; }
+  .cert-actions { display: flex; gap: 0.5rem; }
+  .note-form { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
+  .note-form input { flex: 1; }
+  .notes-list li { padding: 0.65rem 0; border-bottom: 1px solid var(--line); }
+  .notes-list li:last-child { border-bottom: none; }
+  .notes-list p { margin: 0 0 0.2rem; }
+  .small { font-size: 0.8rem; }
+  .table-wrap { overflow-x: auto; margin-top: 0.75rem; }
+  .data-table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
+  .data-table th, .data-table td { text-align: left; padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--line); }
+  .data-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .ops-form { display: grid; gap: 0.875rem; margin-top: 1rem; }
+  .ops-form label { display: grid; gap: 0.25rem; font-size: 0.875rem; font-weight: 500; }
+  .ops-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; }
+</style>
+
+<script>
+  const topErr = document.getElementById('error') as HTMLElement | null;
+  const certDialog = document.getElementById('cert-dialog') as HTMLDialogElement | null;
+  const certTitle = document.getElementById('cert-dialog-title') as HTMLElement | null;
+  const certForm = document.getElementById('cert-form') as HTMLFormElement | null;
+  const certErr = document.getElementById('cert-err') as HTMLElement | null;
+  const certSubmit = document.getElementById('cert-submit') as HTMLButtonElement | null;
+
+  document.querySelector('[data-add-cert]')?.addEventListener('click', () => {
+    if (!certForm || !certDialog) return;
+    certForm.reset();
+    (certForm.elements.namedItem('certificate_id') as HTMLInputElement).value = '';
+    (certForm.elements.namedItem('state') as HTMLInputElement).value = 'GA';
+    if (certTitle) certTitle.textContent = 'Add tax exemption certificate';
+    if (certErr) certErr.textContent = '';
+    certDialog.showModal();
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-edit-cert]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!certForm || !certDialog) return;
+      const item = JSON.parse(btn.dataset.editCert ?? '{}') as Record<string, string>;
+      (certForm.elements.namedItem('certificate_id') as HTMLInputElement).value = item.id ?? '';
+      (certForm.elements.namedItem('kind') as unknown as HTMLSelectElement).value = item.kind ?? 'resale';
+      (certForm.elements.namedItem('number') as HTMLInputElement).value = item.number ?? '';
+      (certForm.elements.namedItem('state') as HTMLInputElement).value = item.state ?? 'GA';
+      (certForm.elements.namedItem('expires_on') as HTMLInputElement).value = item.expires_on ?? '';
+      (certForm.elements.namedItem('photo_url') as HTMLInputElement).value = item.photo_url ?? '';
+      if (certTitle) certTitle.textContent = 'Edit tax exemption certificate';
+      if (certErr) certErr.textContent = '';
+      certDialog.showModal();
+    });
+  });
+
+  certDialog?.querySelector('[data-close]')?.addEventListener('click', () => certDialog.close());
+
+  certForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const customerId = certForm.dataset.customer;
+    if (!customerId || !certSubmit) return;
+    const fd = new FormData(certForm);
+    certSubmit.disabled = true;
+    if (certErr) certErr.textContent = '';
+    try {
+      const certId = String(fd.get('certificate_id') ?? '').trim();
+      const res = await fetch(`/api/admin/medusa/operations/customers/${encodeURIComponent(customerId)}/certificates/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(certId ? { certificate_id: certId } : {}),
+          kind: String(fd.get('kind') ?? 'resale'),
+          number: String(fd.get('number') ?? '').trim(),
+          state: String(fd.get('state') ?? 'GA').trim().toUpperCase(),
+          expires_on: String(fd.get('expires_on') ?? '').trim() || null,
+          photo_url: String(fd.get('photo_url') ?? '').trim() || null,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not save certificate.');
+      window.location.reload();
+    } catch (err) {
+      if (certErr) certErr.textContent = err instanceof Error ? err.message : 'Something went wrong.';
+      certSubmit.disabled = false;
+    }
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-revoke-cert]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const certId = btn.dataset.revokeCert;
+      const customerId = btn.dataset.customer;
+      if (!certId || !customerId || !window.confirm('Revoke this tax exemption certificate? Future sales will charge tax unless another active certificate is on file.')) return;
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/admin/medusa/operations/customers/${encodeURIComponent(customerId)}/certificates/${encodeURIComponent(certId)}/revoke/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) throw new Error(data.error ?? 'Could not revoke certificate.');
+        window.location.reload();
+      } catch (err) {
+        if (topErr) topErr.textContent = err instanceof Error ? err.message : 'Something went wrong.';
+        btn.disabled = false;
+      }
+    });
+  });
+
+  const noteForm = document.getElementById('note-form') as HTMLFormElement | null;
+  noteForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const customerId = noteForm.dataset.customer;
+    const btn = document.getElementById('note-btn') as HTMLButtonElement | null;
+    if (!customerId || !btn) return;
+    const fd = new FormData(noteForm);
+    btn.disabled = true;
+    try {
+      const res = await fetch(`/api/admin/medusa/operations/customers/${encodeURIComponent(customerId)}/notes/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: String(fd.get('note') ?? '').trim() }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not save note.');
+      window.location.reload();
+    } catch (err) {
+      if (topErr) topErr.textContent = err instanceof Error ? err.message : 'Something went wrong.';
+      btn.disabled = false;
+    }
+  });
+</script>

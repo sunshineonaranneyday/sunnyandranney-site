@@ -1,0 +1,249 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { day, money, type Vendor } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import {
+  VENDOR_RETURN_REASONS,
+  VENDOR_RETURN_STATUS,
+  rtvNumber,
+  type VendorReturnDetail,
+  type VendorReturnStatus,
+} from '@/lib/warehouse-ops';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const id = Astro.params.id ?? '';
+let rtv: VendorReturnDetail | null = null;
+let vendorName = '';
+let locationName = '';
+let problem = medusaConfigured(env) ? '' : 'The admin isn’t connected to Medusa yet.';
+
+if (!problem) {
+  try {
+    const [detailRes, vendorRes, locRes] = await Promise.all([
+      medusaJson<{ vendor_return: VendorReturnDetail }>(env, `warehouse/vendor-returns/${encodeURIComponent(id)}`),
+      medusaJson<{ vendors: Vendor[] }>(env, 'purchasing/vendors').catch(() => ({ vendors: [] })),
+      medusaJson<{ locations: Array<{ id: string; name: string }> }>(env, 'purchasing/locations').catch(() => ({ locations: [] })),
+    ]);
+    rtv = detailRes.vendor_return;
+    vendorName = vendorRes.vendors.find((v) => v.id === rtv?.vendor_id)?.name ?? rtv.vendor_id;
+    locationName = locRes.locations.find((l) => l.id === rtv?.location_id)?.name ?? rtv.location_id;
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    if (err.status === 404) return new Response('No such vendor return', { status: 404 });
+    problem = err.message;
+  }
+}
+
+const st = rtv ? VENDOR_RETURN_STATUS[rtv.status as VendorReturnStatus] ?? { label: rtv.status, badge: 'badge' } : null;
+---
+
+<AdminBase title={rtv ? `${rtvNumber(rtv.number)} · Vendor return` : 'Vendor return'}>
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/receiving/vendor-returns/"><Fragment set:html={svg('left', 16)} />Vendor returns</a>
+      {
+        rtv && st && (
+          <>
+            <h1>{rtvNumber(rtv.number)} · {vendorName}</h1>
+            <p class="status-line">
+              <span class={st.badge}>{st.label}</span>
+              <span class="muted">
+                {VENDOR_RETURN_REASONS[rtv.reason] ?? rtv.reason} · From {locationName}
+                {rtv.authorization ? ` · RMA ${rtv.authorization}` : ''}
+              </span>
+            </p>
+          </>
+        )
+      }
+    </div>
+  </div>
+
+  {problem && <div class="notice"><span>{problem}</span></div>}
+  <p class="form-error" id="error" role="alert"></p>
+
+  {
+    rtv && (
+      <>
+        <div class="stats">
+          <div class="stat">
+            <p class="stat-label">Expected credit</p>
+            <p class="stat-value">{money(rtv.expected_credit_cents)}</p>
+            <p class="stat-note">Cost out: {money(rtv.cost_cents)}</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Shipped</p>
+            <p class="stat-value">{rtv.shipped_at ? day(rtv.shipped_at) : 'Not shipped'}</p>
+            <p class="stat-note">{rtv.shipped_by ? `by ${rtv.shipped_by}` : 'waiting in draft'}</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Credit memo</p>
+            <p class="stat-value">{rtv.credited_cents !== null && rtv.credited_cents !== undefined ? money(rtv.credited_cents) : 'Pending'}</p>
+            <p class="stat-note">{rtv.credit_memo ? `#${rtv.credit_memo}` : 'not recorded yet'}</p>
+          </div>
+        </div>
+
+        {rtv.notes && (
+          <div class="card note-box">
+            <strong>Notes</strong>
+            <p>{rtv.notes}</p>
+          </div>
+        )}
+
+        <section class="card">
+          <h2>Items on this return</h2>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>State</th>
+                  <th class="num">Qty</th>
+                  <th class="num">Unit credit</th>
+                  <th class="num">Line total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rtv.lines.map((line) => (
+                  <tr>
+                    <td>
+                      <strong>{line.title}</strong>
+                      <div class="muted small">{line.variant_id}{line.unit_tracked ? ' · Piece-tracked' : ''}</div>
+                    </td>
+                    <td>{line.state}</td>
+                    <td class="num">{line.quantity}</td>
+                    <td class="num">{money(line.unit_credit_cents)}</td>
+                    <td class="num">{money(line.unit_credit_cents * line.quantity)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {rtv.status === 'draft' && (
+          <section class="card action-card">
+            <h2>Ship return to vendor</h2>
+            <p class="muted">Shipping removes these units from stock at average cost and posts a vendor credit receivable.</p>
+            <form id="ship-form" class="ops-form" data-id={rtv.id}>
+              <div class="ops-grid-2">
+                <label>
+                  <span>RMA / Authorization (optional)</span>
+                  <input name="authorization" type="text" value={rtv.authorization ?? ''} placeholder="RMA number" maxlength="100" />
+                </label>
+                <label>
+                  <span>Piece tag codes (optional, one per line for furniture)</span>
+                  <textarea name="codes" rows="2" placeholder="Scan or enter piece codes if unit-tracked"></textarea>
+                </label>
+              </div>
+              <div>
+                <button type="submit" class="btn btn-primary" id="ship-btn">Mark shipped</button>
+              </div>
+            </form>
+          </section>
+        )}
+
+        {rtv.status === 'shipped' && (
+          <section class="card action-card">
+            <h2>Record vendor credit memo</h2>
+            <p class="muted">If the vendor credited less than {money(rtv.expected_credit_cents)}, a short-credit case opens automatically.</p>
+            <form id="credit-form" class="ops-form" data-id={rtv.id}>
+              <div class="ops-grid-2">
+                <label>
+                  <span>Credit memo number</span>
+                  <input name="credit_memo" type="text" required placeholder="CM-4821" maxlength="100" />
+                </label>
+                <label>
+                  <span>Credited amount ($)</span>
+                  <input name="credited_dollars" type="number" min="0" step="0.01" required value={(rtv.expected_credit_cents / 100).toFixed(2)} />
+                </label>
+              </div>
+              <div>
+                <button type="submit" class="btn btn-primary" id="credit-btn">Record credit</button>
+              </div>
+            </form>
+          </section>
+        )}
+      </>
+    )
+  }
+</AdminBase>
+
+<style>
+  .status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.35rem; }
+  .note-box { padding: 1rem 1.25rem; margin-bottom: 1rem; }
+  .note-box p { margin: 0.25rem 0 0; }
+  .action-card { margin-top: 1rem; padding: 1.25rem; }
+  .table-wrap { overflow-x: auto; margin-top: 0.75rem; }
+  .data-table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
+  .data-table th, .data-table td { text-align: left; padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--line); }
+  .data-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .small { font-size: 0.8rem; }
+  .ops-form { display: grid; gap: 0.875rem; margin-top: 0.75rem; }
+  .ops-form label { display: grid; gap: 0.25rem; font-size: 0.875rem; font-weight: 500; }
+  .ops-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem; }
+</style>
+
+<script>
+  const errEl = document.getElementById('error') as HTMLElement | null;
+
+  const shipForm = document.getElementById('ship-form') as HTMLFormElement | null;
+  shipForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = shipForm.dataset.id;
+    const btn = document.getElementById('ship-btn') as HTMLButtonElement | null;
+    if (!id || !btn) return;
+    const fd = new FormData(shipForm);
+    const codesRaw = String(fd.get('codes') ?? '').trim();
+    const codes = codesRaw ? codesRaw.split(/\s+/).filter(Boolean) : undefined;
+    btn.disabled = true;
+    if (errEl) errEl.textContent = '';
+    try {
+      const res = await fetch(`/api/admin/medusa/warehouse/vendor-returns/${encodeURIComponent(id)}/ship/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          authorization: String(fd.get('authorization') ?? '').trim() || null,
+          ...(codes?.length ? { codes } : {}),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not mark shipped.');
+      window.location.reload();
+    } catch (err) {
+      if (errEl) errEl.textContent = err instanceof Error ? err.message : 'Something went wrong.';
+      btn.disabled = false;
+    }
+  });
+
+  const creditForm = document.getElementById('credit-form') as HTMLFormElement | null;
+  creditForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = creditForm.dataset.id;
+    const btn = document.getElementById('credit-btn') as HTMLButtonElement | null;
+    if (!id || !btn) return;
+    const fd = new FormData(creditForm);
+    btn.disabled = true;
+    if (errEl) errEl.textContent = '';
+    try {
+      const res = await fetch(`/api/admin/medusa/warehouse/vendor-returns/${encodeURIComponent(id)}/credit/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          credit_memo: String(fd.get('credit_memo') ?? '').trim(),
+          credited_cents: Math.round(Number(fd.get('credited_dollars') ?? 0) * 100),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not record credit.');
+      window.location.reload();
+    } catch (err) {
+      if (errEl) errEl.textContent = err instanceof Error ? err.message : 'Something went wrong.';
+      btn.disabled = false;
+    }
+  });
+</script>

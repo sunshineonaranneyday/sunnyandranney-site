@@ -75,6 +75,9 @@ const counts: Record<View, number> = {
             Order emails
             {emailReviewCount > 0 && <span class="badge badge-pending">{emailReviewCount}</span>}
           </a>
+          <a class="btn" href="/admin/buying/open-to-buy/">
+            Open-to-buy
+          </a>
           <a class="btn" href="/admin/receiving/">
             <Fragment set:html={svg('history', 18)} />
             Receive a delivery

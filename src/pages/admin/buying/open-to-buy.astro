@@ -1,0 +1,270 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { money, monthLabel, shiftMonth, storeToday } from '@/lib/books';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { otbUsedPercent, type OpenToBuyReport } from '@/lib/operations';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const today = storeToday();
+const currentMonth = today.slice(0, 7);
+const asked = Astro.url.searchParams.get('month') ?? currentMonth;
+const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked) ? asked : currentMonth;
+
+const monthOptions = Array.from({ length: 13 }, (_, idx) => shiftMonth(currentMonth, idx - 6));
+
+let report: OpenToBuyReport | null = null;
+let problem = '';
+
+if (!medusaConfigured(env)) {
+  problem = 'not-connected';
+} else {
+  try {
+    report = await medusaJson<OpenToBuyReport>(env, 'purchasing/open-to-buy', { search: `?month=${month}` });
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+
+const totals = report?.totals ?? {
+  budget_cents: 0,
+  received_cents: 0,
+  received_units: 0,
+  on_order_cents: 0,
+  on_order_units: 0,
+  remaining_cents: 0,
+};
+---
+
+<AdminBase title="Open-to-buy">
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/buying/"><Fragment set:html={svg('left', 16)} />Purchase orders</a>
+      <h1>Open-to-buy</h1>
+      <p class="muted">Monthly buying budget by department, less what arrived this month and what is already on open purchase orders.</p>
+    </div>
+    <form method="get" class="month-picker">
+      <label class="sr-only" for="otb-month">Month</label>
+      <select id="otb-month" name="month" onchange="this.form.submit()">
+        {monthOptions.map((m) => (
+          <option value={m} selected={m === month}>
+            {monthLabel(m)}{m === currentMonth ? ' (current)' : ''}
+          </option>
+        ))}
+      </select>
+    </form>
+  </div>
+
+  {
+    problem === 'not-connected' && (
+      <div class="notice">
+        <span>Open-to-buy runs on Medusa. Set <code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>.</span>
+      </div>
+    )
+  }
+  {problem && problem !== 'not-connected' && <div class="notice"><span>Couldn’t load open-to-buy: {problem}</span></div>}
+  <p class="form-error" id="otb-err" role="alert"></p>
+
+  {
+    report && (
+      <>
+        <div class="stats">
+          <div class="stat">
+            <p class="stat-label">Monthly budget</p>
+            <p class="stat-value">{money(totals.budget_cents)}</p>
+            <p class="stat-note">{monthLabel(report.month)}</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Received + on order</p>
+            <p class="stat-value">{money(totals.received_cents + totals.on_order_cents)}</p>
+            <p class="stat-note">
+              {money(totals.received_cents)} received · {money(totals.on_order_cents)} on order
+            </p>
+          </div>
+          <div class:list={['stat', { 'stat-accent': totals.remaining_cents < 0 }]}>
+            <p class="stat-label">Remaining open-to-buy</p>
+            <p class="stat-value">{money(totals.remaining_cents)}</p>
+            <p class="stat-note">{totals.remaining_cents < 0 ? 'Over monthly budget' : 'Available to spend'}</p>
+          </div>
+        </div>
+
+        <section class="card otb-card">
+          <form id="otb-form" data-month={report.month}>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Department</th>
+                    <th class="num">Budget ($)</th>
+                    <th class="num">Received</th>
+                    <th class="num">On order</th>
+                    <th class="num">Remaining</th>
+                    <th>Used</th>
+                  </tr>
+                </thead>
+                <tbody id="otb-rows">
+                  {report.departments.map((row) => {
+                    const pct = otbUsedPercent(row.budget_cents, row.received_cents, row.on_order_cents);
+                    const over = row.remaining_cents < 0;
+                    return (
+                      <tr>
+                        <td><strong>{row.department}</strong></td>
+                        <td class="num">
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            class="budget-input"
+                            data-dept={row.department}
+                            value={Math.round(row.budget_cents / 100)}
+                            aria-label={`${row.department} budget in dollars`}
+                          />
+                        </td>
+                        <td class="num">
+                          {money(row.received_cents)}
+                          <div class="muted small">{row.received_units} units</div>
+                        </td>
+                        <td class="num">
+                          {money(row.on_order_cents)}
+                          <div class="muted small">{row.on_order_units} units</div>
+                        </td>
+                        <td class:list={['num', { over }]}>{money(row.remaining_cents)}</td>
+                        <td class="bar-cell">
+                          <div class="bar-track" aria-label={`${pct}% used`}>
+                            <div class:list={['bar-fill', { over }]} style={`width:${pct}%`} />
+                          </div>
+                          <span class="muted small">{pct}%</span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr class="total-row">
+                    <td><strong>Total</strong></td>
+                    <td class="num"><strong>{money(totals.budget_cents)}</strong></td>
+                    <td class="num"><strong>{money(totals.received_cents)}</strong></td>
+                    <td class="num"><strong>{money(totals.on_order_cents)}</strong></td>
+                    <td class:list={['num', { over: totals.remaining_cents < 0 }]}><strong>{money(totals.remaining_cents)}</strong></td>
+                    <td></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            <div class="otb-footer">
+              <div class="add-dept">
+                <input type="text" id="new-dept-name" placeholder="Add department (e.g. Lighting)" maxlength="80" />
+                <input type="number" id="new-dept-dollars" min="0" step="1" placeholder="Budget ($)" />
+                <button type="button" class="btn" id="add-dept-btn">Add row</button>
+              </div>
+              <button type="submit" class="btn btn-primary" id="save-otb-btn">Save {monthLabel(report.month)} budgets</button>
+            </div>
+          </form>
+        </section>
+      </>
+    )
+  }
+</AdminBase>
+
+<style>
+  .month-picker select { min-height: 44px; font-weight: 600; }
+  .otb-card { padding: 1.25rem; }
+  .table-wrap { overflow-x: auto; }
+  .data-table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
+  .data-table th, .data-table td { text-align: left; padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  .data-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .budget-input { width: 110px; text-align: right; font-variant-numeric: tabular-nums; }
+  .small { font-size: 0.78rem; }
+  .over { color: #b91c1c; font-weight: 700; }
+  .bar-cell { min-width: 110px; }
+  .bar-track { height: 8px; background: var(--sunk); border-radius: 999px; overflow: hidden; margin-bottom: 0.2rem; }
+  .bar-fill { height: 100%; background: var(--ink); border-radius: 999px; }
+  .bar-fill.over { background: #b91c1c; }
+  .total-row td { border-top: 2px solid var(--line); border-bottom: none; padding-top: 0.85rem; }
+  .otb-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; margin-top: 1.25rem; }
+  .add-dept { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+  .add-dept input[type='number'] { width: 136px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+</style>
+
+<script>
+  const form = document.getElementById('otb-form') as HTMLFormElement | null;
+  const rowsBody = document.getElementById('otb-rows') as HTMLTableSectionElement | null;
+  const errEl = document.getElementById('otb-err') as HTMLElement | null;
+  const saveBtn = document.getElementById('save-otb-btn') as HTMLButtonElement | null;
+
+  document.getElementById('add-dept-btn')?.addEventListener('click', () => {
+    const nameInput = document.getElementById('new-dept-name') as HTMLInputElement | null;
+    const dollarsInput = document.getElementById('new-dept-dollars') as HTMLInputElement | null;
+    const dept = nameInput?.value.trim() ?? '';
+    const dollars = Number(dollarsInput?.value ?? 0);
+    if (!dept || !rowsBody) return;
+    const tr = document.createElement('tr');
+    const tdName = document.createElement('td');
+    const strong = document.createElement('strong');
+    strong.textContent = dept;
+    tdName.appendChild(strong);
+
+    const tdBudget = document.createElement('td');
+    tdBudget.className = 'num';
+    const inp = document.createElement('input');
+    inp.type = 'number';
+    inp.min = '0';
+    inp.step = '1';
+    inp.className = 'budget-input';
+    inp.dataset.dept = dept;
+    inp.value = String(Math.max(0, Math.round(dollars)));
+    tdBudget.appendChild(inp);
+
+    const tdRec = document.createElement('td');
+    tdRec.className = 'num';
+    tdRec.textContent = '$0.00';
+    const tdOrd = document.createElement('td');
+    tdOrd.className = 'num';
+    tdOrd.textContent = '$0.00';
+    const tdRem = document.createElement('td');
+    tdRem.className = 'num';
+    tdRem.textContent = `$${Math.max(0, Math.round(dollars)).toLocaleString()}.00`;
+    const tdBar = document.createElement('td');
+    tdBar.textContent = '0%';
+
+    for (const cell of [tdName, tdBudget, tdRec, tdOrd, tdRem, tdBar]) tr.appendChild(cell);
+    rowsBody.appendChild(tr);
+    if (nameInput) nameInput.value = '';
+    if (dollarsInput) dollarsInput.value = '';
+  });
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const month = form.dataset.month;
+    if (!month || !saveBtn) return;
+    const budgets: Record<string, number> = {};
+    form.querySelectorAll<HTMLInputElement>('input.budget-input').forEach((input) => {
+      const dept = input.dataset.dept?.trim();
+      if (!dept) return;
+      const dollars = Number(input.value || 0);
+      budgets[dept] = Math.max(0, Math.round(dollars * 100));
+    });
+    saveBtn.disabled = true;
+    if (errEl) errEl.textContent = '';
+    try {
+      const res = await fetch('/api/admin/medusa/purchasing/open-to-buy/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ month, budgets }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not save budgets.');
+      window.location.reload();
+    } catch (err) {
+      if (errEl) errEl.textContent = err instanceof Error ? err.message : 'Something went wrong.';
+      saveBtn.disabled = false;
+    }
+  });
+</script>

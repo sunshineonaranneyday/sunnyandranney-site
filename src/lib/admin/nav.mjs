@@ -155,6 +155,7 @@ export function navFor({ role, owner }) {
             found: [
               { href: '/admin/buying/to-buy/', label: 'What to buy' },
               { href: '/admin/buying/order-emails/', label: 'Order emails' },
+              { href: '/admin/buying/open-to-buy/', label: 'Open-to-buy' },
             ],
           },
           {
@@ -166,6 +167,9 @@ export function navFor({ role, owner }) {
             found: [
               { href: '/admin/receiving/transfers/', label: 'Transfers' },
               { href: '/admin/receiving/pickups/', label: 'Customer pickups' },
+              { href: '/admin/receiving/vendor-returns/', label: 'Vendor returns' },
+              { href: '/admin/receiving/claims/', label: 'Freight claims' },
+              { href: '/admin/receiving/counts/', label: 'Cycle counts' },
             ],
           },
           { href: '/admin/vendors/', label: 'Vendors', icon: 'vendors', cadence: 'rarely' },
@@ -195,8 +199,9 @@ export function navFor({ role, owner }) {
             icon: 'tax',
             cadence: 'monthly',
             // The bookkeeper's and the accountant's pages: the journal export, closing a month once
-            // its return is filed, and liabilities. Its tabs open the other two.
+            // its return is filed, liabilities, and cases & stuck sales. Its tabs open the rest.
             children: [{ href: '/admin/sales-tax/books/', label: 'Books' }],
+            found: [{ href: '/admin/sales-tax/customers/', label: 'Customers & tax certificates' }],
           },
         ],
       },

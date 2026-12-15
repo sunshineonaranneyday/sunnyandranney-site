@@ -1,0 +1,205 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { storeToday } from '@/lib/books';
+import { money } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { CLAIM_STATUS, claimNumber, type ClaimStatus, type FreightClaimDetail } from '@/lib/warehouse-ops';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const id = Astro.params.id ?? '';
+const today = storeToday();
+let claim: FreightClaimDetail | null = null;
+let problem = medusaConfigured(env) ? '' : 'The admin isn’t connected to Medusa yet.';
+
+if (!problem) {
+  try {
+    const res = await medusaJson<{ claim: FreightClaimDetail }>(env, `warehouse/claims/${encodeURIComponent(id)}`);
+    claim = res.claim;
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    if (err.status === 404) return new Response('No such freight claim', { status: 404 });
+    problem = err.message;
+  }
+}
+
+const st = claim ? CLAIM_STATUS[claim.status as ClaimStatus] ?? { label: claim.status, badge: 'badge' } : null;
+const canMove = claim && (claim.status === 'open' || claim.status === 'filed');
+---
+
+<AdminBase title={claim ? `${claimNumber(claim.number)} · Freight claim` : 'Freight claim'}>
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/receiving/claims/"><Fragment set:html={svg('left', 16)} />Freight claims</a>
+      {
+        claim && st && (
+          <>
+            <h1>{claimNumber(claim.number)} · {claim.carrier}</h1>
+            <p class="status-line">
+              <span class={st.badge}>{st.label}</span>
+              <span class="muted">
+                Delivered {claim.delivered_on}
+                {claim.carrier_reference ? ` · PRO ${claim.carrier_reference}` : ''}
+                {` · Receipt ${claim.receipt_id}`}
+              </span>
+            </p>
+          </>
+        )
+      }
+    </div>
+  </div>
+
+  {problem && <div class="notice"><span>{problem}</span></div>}
+  <p class="form-error" id="error" role="alert"></p>
+
+  {
+    claim && (
+      <>
+        <div class="stats">
+          <div class="stat">
+            <p class="stat-label">Claimed</p>
+            <p class="stat-value">{money(claim.claimed_cents)}</p>
+            <p class="stat-note">Notice by {claim.notice_by}</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Filing deadline</p>
+            <p class="stat-value">{claim.file_by}</p>
+            <p class="stat-note">{claim.filed_on ? `Filed ${claim.filed_on}` : 'Not filed yet'}</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Settlement</p>
+            <p class="stat-value">{claim.settled_cents !== null && claim.settled_cents !== undefined ? money(claim.settled_cents) : 'Pending'}</p>
+            <p class="stat-note">{claim.settled_on ? `Settled ${claim.settled_on}` : 'Awaiting carrier decision'}</p>
+          </div>
+        </div>
+
+        {claim.notes && (
+          <div class="card note-box">
+            <strong>Notes</strong>
+            <p>{claim.notes}</p>
+          </div>
+        )}
+
+        <section class="card">
+          <h2>Damaged lines</h2>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Receipt line</th>
+                  <th>Variant</th>
+                  <th class="num">Qty</th>
+                  <th class="num">Claimed value</th>
+                </tr>
+              </thead>
+              <tbody>
+                {claim.lines.map((line) => (
+                  <tr>
+                    <td><code>{line.receipt_line_id}</code></td>
+                    <td><code>{line.variant_id}</code></td>
+                    <td class="num">{line.quantity}</td>
+                    <td class="num">{money(line.value_cents)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {canMove && (
+          <section class="card action-card">
+            <h2>Update claim status</h2>
+            <p class="muted">Settling posts a carrier receivable against stock adjustments for the agreed payout.</p>
+            <form id="claim-move-form" class="ops-form" data-id={claim.id}>
+              <div class="ops-grid-3">
+                <label>
+                  <span>Action</span>
+                  <select name="action" id="claim-action">
+                    {claim.status === 'open' && <option value="file">Mark filed with carrier</option>}
+                    <option value="settle">Settle (carrier agreed to pay)</option>
+                    <option value="deny">Mark denied</option>
+                    <option value="withdraw">Withdraw claim</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Date</span>
+                  <input name="on" type="date" value={today} required />
+                </label>
+                <label id="settled-wrap">
+                  <span>Settled amount ($)</span>
+                  <input name="settled_dollars" type="number" min="0" step="0.01" value={(claim.claimed_cents / 100).toFixed(2)} />
+                </label>
+              </div>
+              <div>
+                <button type="submit" class="btn btn-primary" id="move-btn">Save update</button>
+              </div>
+            </form>
+          </section>
+        )}
+      </>
+    )
+  }
+</AdminBase>
+
+<style>
+  .status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.35rem; }
+  .note-box { padding: 1rem 1.25rem; margin-bottom: 1rem; }
+  .note-box p { margin: 0.25rem 0 0; }
+  .action-card { margin-top: 1rem; padding: 1.25rem; }
+  .table-wrap { overflow-x: auto; margin-top: 0.75rem; }
+  .data-table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
+  .data-table th, .data-table td { text-align: left; padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--line); }
+  .data-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .ops-form { display: grid; gap: 0.875rem; margin-top: 0.75rem; }
+  .ops-form label { display: grid; gap: 0.25rem; font-size: 0.875rem; font-weight: 500; }
+  .ops-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; }
+</style>
+
+<script>
+  const errEl = document.getElementById('error') as HTMLElement | null;
+  const actionEl = document.getElementById('claim-action') as HTMLSelectElement | null;
+  const settledWrap = document.getElementById('settled-wrap') as HTMLElement | null;
+  const form = document.getElementById('claim-move-form') as HTMLFormElement | null;
+
+  const toggleSettled = () => {
+    if (!actionEl || !settledWrap) return;
+    settledWrap.style.display = actionEl.value === 'settle' ? 'grid' : 'none';
+  };
+  toggleSettled();
+  actionEl?.addEventListener('change', toggleSettled);
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = form.dataset.id;
+    const btn = document.getElementById('move-btn') as HTMLButtonElement | null;
+    if (!id || !btn) return;
+    const fd = new FormData(form);
+    const action = String(fd.get('action') ?? '');
+    btn.disabled = true;
+    if (errEl) errEl.textContent = '';
+    try {
+      const payload: Record<string, unknown> = {
+        action,
+        on: String(fd.get('on') ?? ''),
+      };
+      if (action === 'settle') {
+        payload.settled_cents = Math.round(Number(fd.get('settled_dollars') ?? 0) * 100);
+      }
+      const res = await fetch(`/api/admin/medusa/warehouse/claims/${encodeURIComponent(id)}/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not update claim.');
+      window.location.reload();
+    } catch (err) {
+      if (errEl) errEl.textContent = err instanceof Error ? err.message : 'Something went wrong.';
+      btn.disabled = false;
+    }
+  });
+</script>
