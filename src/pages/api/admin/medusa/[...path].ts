@@ -42,7 +42,12 @@ export const ALL: APIRoute = async (context) => {
       })();
       return json({ error: message ?? `Medusa answered ${res.status}` }, res.status);
     }
-    return new Response(text, { status: res.status, headers: { 'Content-Type': type, 'Cache-Control': 'no-store' } });
+    // A download, like the journal export, keeps the file name Medusa gave it.
+    const disposition = res.headers.get('content-disposition');
+    return new Response(text, {
+      status: res.status,
+      headers: { 'Content-Type': type, 'Cache-Control': 'no-store', ...(disposition ? { 'Content-Disposition': disposition } : {}) },
+    });
   } catch (err) {
     if (err instanceof MedusaProblem) return json({ error: err.message }, err.status);
     throw err;
