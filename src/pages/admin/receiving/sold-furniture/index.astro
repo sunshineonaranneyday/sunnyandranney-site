@@ -5,6 +5,18 @@ import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
 import { oneOf } from '@/lib/operations';
+import {
+  eligibleGoneBuildings,
+  formatStoreDate,
+  openStatSummary,
+  pageRange,
+  soldFurnitureEmptyState,
+  soldFurnitureViewHref,
+  staffLabel,
+  statusBadge,
+  type CutoverConfig,
+  type SoldFurnitureStatus,
+} from '@/lib/sold-furniture';
 import '@/lib/ops-ui.css';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
@@ -24,19 +36,13 @@ interface SoldFurnitureItem {
   title: string;
   unit_index: number;
   sold_at: string;
-  status: 'open' | 'scanned_out' | 'pickup_opened' | 'gone_before_tagging' | 'refunded';
+  status: SoldFurnitureStatus;
   unit_number: number | null;
   pickup_id: string | null;
   pickup_number: number | null;
   resolved_at: string | null;
   resolved_by: string | null;
   notes: string | null;
-}
-
-interface CutoverConfig {
-  sold_furniture_since: string | null;
-  store_tagging_finished_at: string | null;
-  warehouse_tagging_finished_at: string | null;
 }
 
 interface LocationOption {
@@ -75,45 +81,15 @@ if (!problem) {
   }
 }
 
-const fmtDate = (iso: string | null) => {
-  if (!iso) return 'Not set';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-};
-
-const statusBadge = (s: SoldFurnitureItem['status']) => {
-  switch (s) {
-    case 'open':
-      return { label: 'Needs settlement', cls: 'badge badge-pending' };
-    case 'scanned_out':
-      return { label: 'Scanned out', cls: 'badge badge-approved' };
-    case 'pickup_opened':
-      return { label: 'Pickup opened', cls: 'badge badge-approved' };
-    case 'gone_before_tagging':
-      return { label: 'Gone before tagging', cls: 'badge' };
-    case 'refunded':
-      return { label: 'Refunded', cls: 'badge' };
-  }
-};
-
-const viewHref = (overrides: Record<string, string>) => {
-  const next = new URLSearchParams();
-  const merged = { status, q, offset: '', ...overrides };
-  for (const [k, v] of Object.entries(merged)) {
-    if (v && !(k === 'status' && v === 'open') && !(k === 'offset' && v === '0')) next.set(k, v);
-  }
-  const s = next.toString();
-  return s ? `/admin/receiving/sold-furniture/?${s}` : '/admin/receiving/sold-furniture/';
-};
-
+const viewHref = (overrides: Record<string, string>) => soldFurnitureViewHref({ status, q }, overrides);
 const settledCount = data
   ? data.summary.scanned_out + data.summary.pickup_opened + data.summary.gone_before_tagging + data.summary.refunded
   : 0;
-const pageStart = data && data.total > 0 ? offset + 1 : 0;
-const pageEnd = data ? Math.min(offset + data.items.length, data.total) : 0;
-const hasPrev = offset > 0;
-const hasNext = Boolean(data && offset + data.items.length < data.total);
+const openStat = data ? openStatSummary(data.summary.open, data.config.sold_furniture_since) : null;
+const emptyState = data
+  ? soldFurnitureEmptyState({ status, q, soldFurnitureSince: data.config.sold_furniture_since })
+  : null;
+const pager = data ? pageRange(offset, data.items.length, data.total, PAGE_SIZE) : null;
 ---
 
 <AdminBase title="Sold furniture">
@@ -133,13 +109,13 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
 
   {problem && <div class="notice"><span>{problem}</span></div>}
 
-  {data && (
+  {data && openStat && emptyState && pager && (
     <div id="sold-furniture-root">
       <div class="stats">
-        <div class:list={['stat', { 'stat-accent': data.summary.open > 0 }]}>
+        <div class:list={['stat', { 'stat-accent': openStat.accent }]}>
           <p class="stat-label">Open to settle</p>
-          <p class="stat-value">{data.summary.open}</p>
-          <p class="stat-note">{data.summary.open === 0 ? 'Opening count unlocked' : 'blocks opening count'}</p>
+          <p class="stat-value">{openStat.value}</p>
+          <p class="stat-note">{openStat.note}</p>
         </div>
         <div class="stat">
           <p class="stat-label">Scanned out</p>
@@ -175,7 +151,7 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
             <div class="lock-pill">
               <span class="muted small">Store tagging:</span>
               {data.config.store_tagging_finished_at ? (
-                <span class="badge badge-approved">Finished {fmtDate(data.config.store_tagging_finished_at)}</span>
+                <span class="badge badge-approved">Finished {formatStoreDate(data.config.store_tagging_finished_at)}</span>
               ) : (
                 <button type="button" class="btn btn-ghost btn-small" data-finish-tagging="store">
                   Mark store tagging finished
@@ -185,7 +161,7 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
             <div class="lock-pill">
               <span class="muted small">Warehouse tagging:</span>
               {data.config.warehouse_tagging_finished_at ? (
-                <span class="badge badge-approved">Finished {fmtDate(data.config.warehouse_tagging_finished_at)}</span>
+                <span class="badge badge-approved">Finished {formatStoreDate(data.config.warehouse_tagging_finished_at)}</span>
               ) : (
                 <button type="button" class="btn btn-ghost btn-small" data-finish-tagging="warehouse">
                   Mark warehouse tagging finished
@@ -226,14 +202,13 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
 
       {data.items.length === 0 ? (
         <div class="card empty-state">
-          <p><strong>{status === 'open' ? 'Every sold furniture piece is settled.' : 'No matching sold furniture lines.'}</strong></p>
-          <p class="muted small">
-            {!data.config.sold_furniture_since
-              ? 'Pick a cutoff date above and click Save & sync to load recent furniture sales.'
-              : status === 'open'
-                ? 'This list is clear and ready for an opening count.'
-                : 'Try switching views or clearing your search.'}
-          </p>
+          <p><strong>{emptyState.title}</strong></p>
+          <p class="muted small">{emptyState.body}</p>
+          {emptyState.showClearSearch && (
+            <p class="empty-action">
+              <a class="btn btn-secondary btn-small" href={viewHref({ q: '' })}>Clear search</a>
+            </p>
+          )}
         </div>
       ) : (
         <div class="card table-card">
@@ -251,11 +226,15 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
               <tbody>
                 {data.items.map((item) => {
                   const badge = statusBadge(item.status);
+                  const eligibleBuildings = item.status === 'open'
+                    ? eligibleGoneBuildings(item.sold_at, data.config)
+                    : [];
+                  const who = staffLabel(item.resolved_by);
                   return (
                     <tr>
                       <td>
                         <strong>{item.receipt_number}</strong>
-                        <div class="muted small">{fmtDate(item.sold_at)}</div>
+                        <div class="muted small">{formatStoreDate(item.sold_at)}</div>
                       </td>
                       <td>
                         <strong>{item.title}</strong>
@@ -273,8 +252,11 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
                             <a class="link" href="/admin/receiving/pickups/">Pickup #{item.pickup_number}</a>
                           </div>
                         )}
-                        {item.resolved_by && item.status !== 'open' && (
-                          <div class="muted small">by {item.resolved_by}</div>
+                        {who && item.status !== 'open' && (
+                          <div class="muted small">by {who}</div>
+                        )}
+                        {item.notes && item.status !== 'open' && (
+                          <div class="muted small">{item.notes}</div>
                         )}
                       </td>
                       <td>
@@ -296,17 +278,20 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
                             >
                               Open pickup
                             </button>
-                            <button
-                              type="button"
-                              class="btn btn-ghost btn-small"
-                              data-open-gone={item.id}
-                              data-item-label={`${item.receipt_number} · ${item.title}`}
-                            >
-                              Gone before tagging
-                            </button>
+                            {eligibleBuildings.length > 0 && (
+                              <button
+                                type="button"
+                                class="btn btn-ghost btn-small"
+                                data-open-gone={item.id}
+                                data-eligible-buildings={eligibleBuildings.join(',')}
+                                data-item-label={`${item.receipt_number} · ${item.title}`}
+                              >
+                                Gone before tagging
+                              </button>
+                            )}
                           </div>
                         ) : (
-                          <span class="muted small">{item.notes ?? 'Settled'}</span>
+                          <span class="muted small">Settled {formatStoreDate(item.resolved_at)}</span>
                         )}
                       </td>
                     </tr>
@@ -315,17 +300,17 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
               </tbody>
             </table>
           </div>
-          {(hasPrev || hasNext) && (
+          {(pager.hasPrev || pager.hasNext) && (
             <div class="table-foot">
-              <span class="muted small">Showing {pageStart}-{pageEnd} of {data.total}</span>
+              <span class="muted small">Showing {pager.start}-{pager.end} of {data.total}</span>
               <div class="pager-actions">
-                {hasPrev && (
-                  <a class="btn btn-secondary btn-small" href={viewHref({ offset: String(Math.max(0, offset - PAGE_SIZE)) })}>
+                {pager.hasPrev && (
+                  <a class="btn btn-secondary btn-small" href={viewHref({ offset: String(pager.prevOffset) })}>
                     Previous
                   </a>
                 )}
-                {hasNext && (
-                  <a class="btn btn-secondary btn-small" href={viewHref({ offset: String(offset + PAGE_SIZE) })}>
+                {pager.hasNext && (
+                  <a class="btn btn-secondary btn-small" href={viewHref({ offset: String(pager.nextOffset) })}>
                     Next
                   </a>
                 )}
@@ -345,8 +330,15 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
           <input type="hidden" id="scan-item-id" />
           <label class="field">
             <span>Furniture tag code</span>
-            <input id="scan-tag-code" type="text" required placeholder="Scan or type 21..." autocomplete="off" />
+            <div class="scan-input-row">
+              <input id="scan-tag-code" type="text" required placeholder="Scan with camera or type 21..." autocomplete="off" />
+              <button type="button" class="btn btn-secondary btn-small" data-camera-for="scan-tag-code">Camera</button>
+            </div>
           </label>
+          <div id="scan-camera-box" class="camera-box" hidden>
+            <video id="scan-camera-video" playsinline muted class="camera-video"></video>
+            <button type="button" class="btn btn-ghost btn-small" data-stop-camera>Stop camera</button>
+          </div>
           <p id="scan-dialog-error" class="form-error" role="alert"></p>
           <div class="dialog-actions">
             <button type="button" class="btn btn-ghost" data-close-dialog="scan-out-dialog">Cancel</button>
@@ -373,8 +365,15 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
           </label>
           <label class="field">
             <span>Piece tag code (optional if not tagged yet)</span>
-            <input id="pickup-tag-code" type="text" placeholder="Scan or type 21..." autocomplete="off" />
+            <div class="scan-input-row">
+              <input id="pickup-tag-code" type="text" placeholder="Scan with camera or type 21..." autocomplete="off" />
+              <button type="button" class="btn btn-secondary btn-small" data-camera-for="pickup-tag-code">Camera</button>
+            </div>
           </label>
+          <div id="pickup-camera-box" class="camera-box" hidden>
+            <video id="pickup-camera-video" playsinline muted class="camera-video"></video>
+            <button type="button" class="btn btn-ghost btn-small" data-stop-camera>Stop camera</button>
+          </div>
           <label class="field">
             <span>Notes (optional)</span>
             <input id="pickup-notes" type="text" placeholder="e.g., Customer picking up Friday" />
@@ -391,16 +390,13 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
         <h2 id="gone-dialog-title">Mark gone before tagging</h2>
         <p id="gone-dialog-sub" class="muted small dialog-sub"></p>
         <p class="muted small">
-          Only allowed for sales made before that building's tagging finished. Recorded under your name.
+          Only buildings whose tagging had not finished before this sale are shown. Recorded under your name.
         </p>
         <form id="mark-gone-form" class="dialog-form">
           <input type="hidden" id="gone-item-id" />
           <label class="field">
             <span>Building it left from</span>
-            <select id="gone-building" required>
-              <option value="warehouse">Warehouse</option>
-              <option value="store">Store</option>
-            </select>
+            <select id="gone-building" required></select>
           </label>
           <label class="field">
             <span>Note (optional)</span>
@@ -420,23 +416,101 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
 <script>
   import { refreshParts, toast } from '@/lib/admin/shell';
 
+  let activeStream: MediaStream | null = null;
+  let activeScanTimer: number | null = null;
+
+  function stopCamera() {
+    if (activeScanTimer !== null) {
+      window.clearInterval(activeScanTimer);
+      activeScanTimer = null;
+    }
+    if (activeStream) {
+      for (const track of activeStream.getTracks()) track.stop();
+      activeStream = null;
+    }
+    for (const id of ['scan-camera-box', 'pickup-camera-box']) {
+      const box = document.getElementById(id);
+      if (box) box.hidden = true;
+    }
+  }
+
+  async function startCameraFor(inputId: string) {
+    stopCamera();
+    const isScan = inputId === 'scan-tag-code';
+    const box = document.getElementById(isScan ? 'scan-camera-box' : 'pickup-camera-box');
+    const video = document.getElementById(isScan ? 'scan-camera-video' : 'pickup-camera-video') as HTMLVideoElement | null;
+    const errEl = document.getElementById(isScan ? 'scan-dialog-error' : 'pickup-dialog-error');
+    const input = document.getElementById(inputId) as HTMLInputElement | null;
+    if (!box || !video || !input) return;
+
+    const Detector = (window as unknown as { BarcodeDetector?: new (opts: { formats: string[] }) => { detect(v: HTMLVideoElement): Promise<Array<{ rawValue?: string }>> } }).BarcodeDetector;
+    if (!navigator.mediaDevices?.getUserMedia || !Detector) {
+      if (errEl) errEl.textContent = 'Camera barcode scanning is not available in this browser. Type the 21... code or use the Warehouse app.';
+      return;
+    }
+
+    if (errEl) errEl.textContent = '';
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      activeStream = stream;
+      video.srcObject = stream;
+      await video.play();
+      box.hidden = false;
+
+      const detector = new Detector({ formats: ['ean_13', 'code_128', 'qr_code'] });
+      activeScanTimer = window.setInterval(async () => {
+        if (!activeStream || video.readyState < 2) return;
+        try {
+          const found = await detector.detect(video);
+          const code = found[0]?.rawValue?.trim();
+          if (code) {
+            input.value = code;
+            stopCamera();
+            input.focus();
+          }
+        } catch {
+          // Ignore single-frame detection errors.
+        }
+      }, 250);
+    } catch {
+      stopCamera();
+      if (errEl) errEl.textContent = 'Could not open the camera. Check browser camera permission or type the tag code.';
+    }
+  }
+
   async function refreshList() {
+    stopCamera();
     const ok = await refreshParts('#sold-furniture-root');
     if (!ok) window.location.reload();
   }
+
+  document.addEventListener('close', () => stopCamera(), true);
 
   document.addEventListener('click', async (e) => {
     const target = e.target as HTMLElement | null;
     if (!target) return;
 
+    if (target.closest('[data-stop-camera]')) {
+      stopCamera();
+      return;
+    }
+
+    const camBtn = target.closest<HTMLButtonElement>('[data-camera-for]');
+    if (camBtn?.dataset.cameraFor) {
+      await startCameraFor(camBtn.dataset.cameraFor);
+      return;
+    }
+
     const closeId = target.closest<HTMLElement>('[data-close-dialog]')?.dataset.closeDialog;
     if (closeId) {
+      stopCamera();
       (document.getElementById(closeId) as HTMLDialogElement | null)?.close();
       return;
     }
 
     const scanBtn = target.closest<HTMLButtonElement>('[data-open-scan]');
     if (scanBtn) {
+      stopCamera();
       const dlg = document.getElementById('scan-out-dialog') as HTMLDialogElement | null;
       (document.getElementById('scan-item-id') as HTMLInputElement).value = scanBtn.dataset.openScan ?? '';
       (document.getElementById('scan-dialog-sub') as HTMLElement).textContent = scanBtn.dataset.itemLabel ?? '';
@@ -449,6 +523,7 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
 
     const pickupBtn = target.closest<HTMLButtonElement>('[data-open-pickup]');
     if (pickupBtn) {
+      stopCamera();
       const dlg = document.getElementById('open-pickup-dialog') as HTMLDialogElement | null;
       (document.getElementById('pickup-item-id') as HTMLInputElement).value = pickupBtn.dataset.openPickup ?? '';
       (document.getElementById('pickup-dialog-sub') as HTMLElement).textContent = pickupBtn.dataset.itemLabel ?? '';
@@ -461,11 +536,23 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
 
     const goneBtn = target.closest<HTMLButtonElement>('[data-open-gone]');
     if (goneBtn) {
+      stopCamera();
       const dlg = document.getElementById('mark-gone-dialog') as HTMLDialogElement | null;
       (document.getElementById('gone-item-id') as HTMLInputElement).value = goneBtn.dataset.openGone ?? '';
       (document.getElementById('gone-dialog-sub') as HTMLElement).textContent = goneBtn.dataset.itemLabel ?? '';
       (document.getElementById('gone-notes') as HTMLInputElement).value = '';
       (document.getElementById('gone-dialog-error') as HTMLElement).textContent = '';
+      const select = document.getElementById('gone-building') as HTMLSelectElement | null;
+      if (select) {
+        const eligible = (goneBtn.dataset.eligibleBuildings ?? '').split(',').filter(Boolean);
+        select.replaceChildren();
+        for (const b of eligible) {
+          const opt = document.createElement('option');
+          opt.value = b;
+          opt.textContent = b === 'store' ? 'Store' : 'Warehouse';
+          select.appendChild(opt);
+        }
+      }
       dlg?.showModal();
       return;
     }
@@ -544,6 +631,7 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
         });
         const body = (await res.json().catch(() => null)) as { unit_number?: number; error?: string } | null;
         if (!res.ok) throw new Error(body?.error ?? `Scan out failed (${res.status})`);
+        stopCamera();
         (document.getElementById('scan-out-dialog') as HTMLDialogElement | null)?.close();
         toast(`Piece #${body?.unit_number ?? ''} scanned out.`);
         await refreshList();
@@ -558,7 +646,7 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
     if (form.id === 'open-pickup-form') {
       e.preventDefault();
       const id = (document.getElementById('pickup-item-id') as HTMLInputElement).value;
-      const locationId = (document.getElementById('pickup-location-id') as HTMLSelectElement).value;
+      const locationId = (document.getElementById('pickup-location-id') as HTMLSelectElement | null)?.value ?? '';
       const tagCode = (document.getElementById('pickup-tag-code') as HTMLInputElement).value.trim();
       const notes = (document.getElementById('pickup-notes') as HTMLInputElement).value.trim();
       const errEl = document.getElementById('pickup-dialog-error');
@@ -573,6 +661,7 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
         });
         const body = (await res.json().catch(() => null)) as { pickup_number?: number; error?: string } | null;
         if (!res.ok) throw new Error(body?.error ?? `Could not open pickup (${res.status})`);
+        stopCamera();
         (document.getElementById('open-pickup-dialog') as HTMLDialogElement | null)?.close();
         toast(`Customer pickup #${body?.pickup_number ?? ''} opened.`);
         await refreshList();
@@ -587,7 +676,7 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
     if (form.id === 'mark-gone-form') {
       e.preventDefault();
       const id = (document.getElementById('gone-item-id') as HTMLInputElement).value;
-      const building = (document.getElementById('gone-building') as HTMLSelectElement).value;
+      const building = (document.getElementById('gone-building') as HTMLSelectElement | null)?.value ?? '';
       const notes = (document.getElementById('gone-notes') as HTMLInputElement).value.trim();
       const errEl = document.getElementById('gone-dialog-error');
       const btn = document.getElementById('gone-submit-btn') as HTMLButtonElement | null;
@@ -631,11 +720,17 @@ const hasNext = Boolean(data && offset + data.items.length < data.total);
   .pager-actions { display: flex; gap: 0.5rem; }
   .row-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
   .empty-state { text-align: center; padding: 2rem 1rem; }
+  .empty-action { margin-top: 0.75rem; }
   dialog { width: min(500px, calc(100vw - 2rem)); }
   .dialog-sub { font-weight: 600; color: var(--ink); margin: 0.25rem 0 0.5rem; }
   .dialog-form { display: flex; flex-direction: column; gap: 0.75rem; margin-top: 0.75rem; }
   .dialog-form label.field { display: flex; flex-direction: column; gap: 0.3rem; text-transform: none; letter-spacing: normal; }
   .dialog-form label.field > span { font-size: 0.75rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .scan-input-row { display: flex; gap: 0.5rem; align-items: center; }
+  .scan-input-row input { flex: 1 1 auto; }
+  .camera-box { display: flex; flex-direction: column; gap: 0.5rem; align-items: flex-start; }
+  .camera-box[hidden] { display: none; }
+  .camera-video { width: 100%; max-height: 220px; border-radius: 10px; background: #111; object-fit: cover; }
   .link { color: var(--sky); font-weight: 600; text-decoration: none; }
   @media (hover: hover) {
     .link:hover { text-decoration: underline; }
