@@ -1,0 +1,231 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import BooksTabs from '@/components/admin/BooksTabs.astro';
+import { dayLabel, exportHref, exportPeriod, monthChoices, money, periodWords, storeToday } from '@/lib/books';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const today = storeToday();
+const period = exportPeriod(Astro.url.searchParams, today);
+const choices = monthChoices(today);
+
+interface Summary {
+  entries: number;
+  debit_cents: number;
+  credit_cents: number;
+  balances: boolean;
+  months_off: string[];
+}
+
+let summary: Summary | null = null;
+let closedThrough: string | null = null;
+// Whether the books' close could be read. When it can't, the page says so instead of guessing Open.
+let closedKnown = false;
+let problem = '';
+if (!medusaConfigured(env)) {
+  problem = 'not-connected';
+} else if (period.ok) {
+  try {
+    const search = `?${new URLSearchParams({ from: period.from, to: period.to, format: 'summary' })}`;
+    const [found, periods] = await Promise.all([
+      medusaJson<Summary>(env, 'reports/journal-export', { search }),
+      medusaJson<{ closed_through: string | null }>(env, 'reports/periods').catch(() => null),
+    ]);
+    summary = found;
+    closedKnown = periods !== null;
+    closedThrough = periods?.closed_through ?? null;
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+
+const words = period.ok ? periodWords(period.from, period.to) : '';
+const closed = Boolean(period.ok && closedThrough && closedThrough >= period.to);
+const runsPastToday = period.ok && period.to >= today;
+---
+
+<AdminBase title="Journal export">
+  <div class="page-header">
+    <div>
+      <h1>Books</h1>
+      <p class="muted">For the bookkeeper and the accountant. Every sale, return and stock change posts an entry here, and every entry balances.</p>
+    </div>
+  </div>
+
+  <BooksTabs current="/admin/sales-tax/books/" />
+
+  <section class="card">
+    <h2>Journal export</h2>
+    <p class="muted intro">Every entry for a period, as a file for the accounting program. Once a month is closed, its file never changes.</p>
+
+    <form method="get" class="filters pick" id="pick">
+      {
+        period.by === 'month' ? (
+          <div class="field">
+            <label for="pick-month">Month</label>
+            <select id="pick-month" name="month" data-auto-submit>
+              {choices.map((choice) => (
+                <option value={choice.month} selected={choice.month === period.month}>
+                  {choice.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <>
+            <input type="hidden" name="by" value="dates" />
+            <div class="field">
+              <label for="pick-from">First day</label>
+              <input id="pick-from" name="from" type="date" value={period.from} max={today} required />
+            </div>
+            <div class="field">
+              <label for="pick-to">Last day</label>
+              <input id="pick-to" name="to" type="date" value={period.to} required />
+            </div>
+          </>
+        )
+      }
+      <button type="submit" class="btn">Show</button>
+    </form>
+    <p class="switch">
+      {period.by === 'month' ? <a href="/admin/sales-tax/books/?by=dates">Pick dates instead</a> : <a href="/admin/sales-tax/books/">Pick a month instead</a>}
+    </p>
+  </section>
+
+  {
+    problem === 'not-connected' && (
+      <div class="notice">
+        <span>The books need the Medusa connection (<code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>).</span>
+      </div>
+    )
+  }
+  {problem && problem !== 'not-connected' && <div class="notice"><span>The books couldn’t be read just now: {problem}</span></div>}
+  {!period.ok && <div class="notice" role="alert"><span>{period.problem}</span></div>}
+
+  {
+    summary && period.ok && (
+      <section class="card result" aria-live="polite">
+        <div class="result-head">
+          <h2>{words}</h2>
+          {summary.balances ? <span class="badge badge-approved">Balances</span> : <span class="badge badge-alert">Doesn’t balance</span>}
+          {closedKnown && (closed ? <span class="badge">Closed</span> : <span class="badge badge-open">Open</span>)}
+        </div>
+
+        <div class="stats">
+          <div class="stat">
+            <p class="stat-label">Entries</p>
+            <p class="stat-value num">{summary.entries.toLocaleString('en-US')}</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Debits</p>
+            <p class="stat-value num">{money(summary.debit_cents)}</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Credits</p>
+            <p class="stat-value num">{money(summary.credit_cents)}</p>
+          </div>
+        </div>
+
+        {summary.balances ? (
+          <>
+            {summary.entries === 0 && <p class="muted empty-note">No entries for {words}. The file has the column names and no lines.</p>}
+            <div class="downloads">
+              <a class="btn btn-primary" href={exportHref(period.from, period.to, 'csv')} download data-download>
+                Download CSV
+              </a>
+              <a class="btn" href={exportHref(period.from, period.to, 'json')} download data-download>
+                Download JSON
+              </a>
+            </div>
+            <p class="form-error" id="download-error" role="alert"></p>
+            <p class="muted foot">
+              CSV opens in Excel or Google Sheets. JSON is for software that reads it. Each line has the day it counts, the entry’s reference and kind, the account, and the debit or credit.
+            </p>
+          </>
+        ) : (
+          <div class="notice" role="alert">
+            <span>
+              <strong>{words} doesn’t balance, so it can’t be exported.</strong> Debits and credits differ by {money(Math.abs(summary.debit_cents - summary.credit_cents))}
+              {summary.months_off.length > 1 && <> in {summary.months_off.length} months</>}.
+            </span>
+          </div>
+        )}
+
+        {
+          !closedKnown ? (
+            <p class="muted foot">Couldn’t check whether this period is closed. Reload the page in a minute.</p>
+          ) : closed ? (
+            <p class="muted foot">The books are closed through {dayLabel(closedThrough!)}, so this file won’t change.</p>
+          ) : runsPastToday ? (
+            <p class="muted foot">This period isn’t over, so the file will grow as the store sells.</p>
+          ) : (
+            <p class="muted foot">This period is still open. A register that syncs late can still add to it until it’s closed. <a href="/admin/sales-tax/books/close/">Close a month</a></p>
+          )
+        }
+      </section>
+    )
+  }
+</AdminBase>
+
+<script>
+  import { downloadName } from '@/lib/books';
+
+  // A download is fetched first, so a refusal or a timeout shows here instead of saving as the file.
+  const downloadError = document.getElementById('download-error');
+  document.querySelectorAll<HTMLAnchorElement>('[data-download]').forEach((link) => {
+    link.addEventListener('click', async (event) => {
+      event.preventDefault();
+      if (link.getAttribute('aria-disabled') === 'true') return;
+      const label = link.textContent;
+      link.setAttribute('aria-disabled', 'true');
+      link.textContent = 'Preparing file...';
+      if (downloadError) downloadError.textContent = '';
+      try {
+        const res = await fetch(link.href);
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as { error?: string } | null;
+          throw new Error(body?.error ?? `The file couldn’t be made (${res.status}). Try again in a minute.`);
+        }
+        const url = URL.createObjectURL(await res.blob());
+        const save = document.createElement('a');
+        save.href = url;
+        save.download = downloadName(res.headers.get('content-disposition'), 'journal');
+        document.body.appendChild(save);
+        save.click();
+        save.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      } catch (err) {
+        if (downloadError) downloadError.textContent = err instanceof Error ? err.message : 'The file couldn’t be made.';
+      } finally {
+        link.removeAttribute('aria-disabled');
+        link.textContent = label;
+      }
+    });
+  });
+
+  // Picking a month shows it straight away; the Show button is there for keyboards and no script.
+  const month = document.querySelector('[data-auto-submit]') as HTMLSelectElement | null;
+  month?.addEventListener('change', () => month.form?.requestSubmit());
+</script>
+
+<style>
+  .card h2 { margin-bottom: 0.25rem; }
+  .intro { margin-bottom: 1rem; }
+  .pick .field { flex: 0 1 240px; }
+  .switch { margin-top: 0.75rem; font-size: 0.9375rem; }
+  .result-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-bottom: 1rem; }
+  .result-head h2 { margin: 0 0.25rem 0 0; }
+  .result .stats { margin-bottom: 1rem; }
+  .empty-note { margin-bottom: 0.75rem; }
+  .downloads { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .foot { margin-top: 0.75rem; font-size: 0.9375rem; }
+  @media (max-width: 640px) {
+    .pick .field { flex: 1 1 100%; }
+    .downloads .btn { flex: 1 1 100%; }
+  }
+</style>

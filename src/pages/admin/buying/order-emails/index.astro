@@ -8,6 +8,9 @@ import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin'
 import {
   KIND_LABEL,
   emailBadgeInfo,
+  emailCanMakePo,
+  emailMadePo,
+  emailNewItems,
   emailHasDateChange,
   emailMissingCatalogCount,
   emailPoMismatchCount,
@@ -184,6 +187,37 @@ const itemMismatches = summary.item_mismatches ?? 0;
               const poMismatches = emailPoMismatchCount(item);
               const badge = emailBadgeInfo(item);
               const missingPoLines = item.missing_po_lines ?? [];
+              const canMakePo = emailCanMakePo(item);
+              const madePo = emailMadePo(item);
+              const plan = item.po_plan;
+              const newItems = madePo ? emailNewItems(item) : [];
+              const makePo = canMakePo && plan && (
+                <div class="make-po">
+                  {plan.asks_ships_to && (
+                    <select aria-label="Where this order is delivered" data-ships-to={item.id} required>
+                      <option value="">Delivered to...</option>
+                      <option value="warehouse">The warehouse</option>
+                      <option value="store">The store</option>
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    class:list={['btn', 'btn-small', item.matched_po ? 'btn-ghost' : 'btn-primary']}
+                    data-make-po={item.id}
+                    data-new-po={plan.asks_new_po ? 'true' : undefined}
+                  >
+                    {plan.asks_new_po ? 'It’s a new order: make its PO' : 'Make the PO from this email'}
+                  </button>
+                  {!item.matched_po && item.vendor_id && (
+                    <a
+                      class="btn btn-ghost btn-small"
+                      href={`/admin/buying/new/?vendor=${encodeURIComponent(item.vendor_id)}&from_email=${encodeURIComponent(item.id)}`}
+                    >
+                      Start one by hand
+                    </a>
+                  )}
+                </div>
+              );
 
               return (
                 <article class="card email-card" id={`email-${item.id}`}>
@@ -232,13 +266,13 @@ const itemMismatches = summary.item_mismatches ?? 0;
                       </dd>
                     </div>
                     <div>
-                      <dt>Matched PO</dt>
+                      <dt>{madePo ? 'Made PO' : 'Matched PO'}</dt>
                       <dd>
                         {item.matched_po ? (
                           <>
                             <a class="po-link" href={`/admin/buying/${item.matched_po.id}/`}>{item.matched_po.display_number}</a>
                             <span class="sub block">
-                              Current ETA: {item.matched_po.expected_on ? day(item.matched_po.expected_on) : 'None set'}
+                              {madePo ? 'Made from this email. ' : ''}Current ETA: {item.matched_po.expected_on ? day(item.matched_po.expected_on) : 'None set'}
                             </span>
                           </>
                         ) : (
@@ -253,6 +287,10 @@ const itemMismatches = summary.item_mismatches ?? 0;
                       </div>
                     )}
                   </dl>
+
+                  {item.status === 'needs_review' && plan?.waits_because && (
+                    <p class="waits"><Fragment set:html={svg('alert', 16)} /><span>Not made into a PO by itself. {plan.waits_because}.</span></p>
+                  )}
 
                   {(item.items.length > 0 || missingPoLines.length > 0) && (
                     <div class="items-box">
@@ -308,6 +346,27 @@ const itemMismatches = summary.item_mismatches ?? 0;
                     </div>
                   )}
 
+                  {item.status === 'needs_review' && newItems.length > 0 && item.matched_po && (
+                    <div class="new-items">
+                      <p>
+                        {newItems.length === 1 ? '1 item isn’t' : `${newItems.length} items aren’t`} in the catalog, so {newItems.length === 1 ? 'it isn’t' : 'they aren’t'} on {item.matched_po.display_number} yet:
+                      </p>
+                      <ul>
+                        {newItems.map((line) => (
+                          <li>
+                            {line.sku && <code>{line.sku}</code>}
+                            {line.title ? ` ${line.title}` : ''}
+                            {line.quantity != null ? ` × ${line.quantity}` : ''}
+                            {line.unit_cost_cents != null ? ` at ${money(line.unit_cost_cents)}` : ''}
+                          </li>
+                        ))}
+                      </ul>
+                      <p class="sub">
+                        Once the nightly import brings {newItems.length === 1 ? 'it' : 'them'} in as {newItems.length === 1 ? 'a product' : 'products'}, add {newItems.length === 1 ? 'it' : 'them'} to <a class="po-link" href={`/admin/buying/${item.matched_po.id}/`}>{item.matched_po.display_number}</a> and mark this email verified.
+                      </p>
+                    </div>
+                  )}
+
                   {item.status === 'needs_review' && (
                     <div class="review-bar">
                       {item.matched_po ? (
@@ -315,7 +374,11 @@ const itemMismatches = summary.item_mismatches ?? 0;
                           {poMismatches > 0 && (
                             <label class="diff-check">
                               <input type="checkbox" data-confirm-diffs={item.id} />
-                              <span>I reviewed the {poMismatches === 1 ? 'item difference' : `${poMismatches} item differences`} against {item.matched_po.display_number}</span>
+                              <span>
+                                {newItems.length > 0
+                                  ? `The new ${newItems.length === 1 ? 'item is' : 'items are'} on ${item.matched_po.display_number}`
+                                  : `I reviewed the ${poMismatches === 1 ? 'item difference' : `${poMismatches} item differences`} against ${item.matched_po.display_number}`}
+                              </span>
                             </label>
                           )}
                           <button
@@ -325,12 +388,19 @@ const itemMismatches = summary.item_mismatches ?? 0;
                             data-po-id={item.matched_po.id}
                             disabled={poMismatches > 0}
                           >
-                            {dateChanged ? `Apply delivery date to ${item.matched_po.display_number}` : `Confirm match to ${item.matched_po.display_number}`}
+                            {newItems.length > 0
+                              ? 'Mark verified'
+                              : dateChanged
+                                ? `Apply delivery date to ${item.matched_po.display_number}`
+                                : `Confirm match to ${item.matched_po.display_number}`}
                           </button>
+                          {makePo}
                         </div>
                       ) : (
                         <>
-                          {item.vendor_id ? (
+                          {canMakePo ? (
+                            makePo
+                          ) : item.vendor_id ? (
                             <a
                               class="btn btn-primary btn-small"
                               href={`/admin/buying/new/?vendor=${encodeURIComponent(item.vendor_id)}&from_email=${encodeURIComponent(item.id)}`}
@@ -369,6 +439,7 @@ const itemMismatches = summary.item_mismatches ?? 0;
                       )}
                     </div>
                   )}
+                  <p class="form-error card-error" data-card-error={item.id} role="alert"></p>
                 </article>
               );
             })}
@@ -508,6 +579,53 @@ const itemMismatches = summary.item_mismatches ?? 0;
       return;
     }
 
+    const makeBtn = target.closest<HTMLButtonElement>('[data-make-po]');
+    if (makeBtn && !makeBtn.disabled) {
+      const emailId = makeBtn.dataset.makePo;
+      if (!emailId) return;
+      const cardError = document.querySelector<HTMLElement>(`[data-card-error="${emailId}"]`);
+      const say = (words: string) => {
+        if (cardError) cardError.textContent = words;
+        else setError(words);
+      };
+      const shipsSelect = document.querySelector(`[data-ships-to="${emailId}"]`) as HTMLSelectElement | null;
+      if (shipsSelect && !shipsSelect.value) {
+        say('Choose where it’s delivered first.');
+        shipsSelect.focus();
+        return;
+      }
+      say('');
+      makeBtn.disabled = true;
+      const prev = makeBtn.textContent;
+      makeBtn.textContent = 'Making the PO...';
+      try {
+        const res = await fetch(`/api/admin/medusa/purchasing/order-emails/${encodeURIComponent(emailId)}/make-po/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...(makeBtn.dataset.newPo ? { new_po: true } : {}),
+            ...(shipsSelect ? { ships_to: shipsSelect.value } : {}),
+          }),
+        });
+        const body = (await res.json().catch(() => null)) as { error?: string; purchase_order_id?: string; not_in_system?: number } | null;
+        if (!res.ok || !body?.purchase_order_id) {
+          throw new Error(body?.error ? `${body.error}.` : `Could not make the PO (${res.status}).`);
+        }
+        // With items left to add, stay on the email, which lists them; otherwise open the new PO.
+        if (body.not_in_system) {
+          window.location.hash = `email-${emailId}`;
+          window.location.reload();
+        } else {
+          window.location.href = `/admin/buying/${encodeURIComponent(body.purchase_order_id)}/`;
+        }
+      } catch (err) {
+        makeBtn.disabled = false;
+        makeBtn.textContent = prev;
+        say(err instanceof Error ? err.message : 'Could not make the PO.');
+      }
+      return;
+    }
+
     const ignoreBtn = target.closest<HTMLButtonElement>('[data-ignore-email]');
     if (ignoreBtn && !ignoreBtn.disabled) {
       const emailId = ignoreBtn.dataset.ignoreEmail;
@@ -631,6 +749,14 @@ const itemMismatches = summary.item_mismatches ?? 0;
     cursor: pointer; min-height: 44px; text-transform: none; letter-spacing: normal; font-weight: 500;
   }
   .diff-check input { width: 18px; height: 18px; flex: none; }
+  .waits { display: flex; gap: 0.5rem; align-items: flex-start; margin: 0.75rem 0 0; color: var(--admin-muted, #6b6359); font-size: 0.9rem; }
+  .waits :global(svg) { flex: none; margin-top: 0.15rem; }
+  .new-items { margin-top: 1rem; padding: 0.9rem 1rem; border-radius: 12px; background: #fff8db; }
+  .new-items p { margin: 0; }
+  .new-items ul { margin: 0.5rem 0; padding-left: 1.1rem; }
+  .card-error:empty { display: none; }
+  .make-po select { min-height: 2.25rem; }
+  .make-po { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
   .link-existing, .assign-vendor { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; flex: 1 1 260px; min-width: 0; }
   .link-existing select, .assign-vendor select { flex: 1 1 200px; min-width: 0; }
   .load-more { display: flex; justify-content: center; padding-top: 0.5rem; }

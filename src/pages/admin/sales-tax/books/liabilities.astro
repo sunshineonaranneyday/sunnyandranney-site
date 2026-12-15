@@ -1,0 +1,161 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import BooksTabs from '@/components/admin/BooksTabs.astro';
+import { dayLabel, liabilityDay, liabilityRows, money, shortDay, storeToday, type Liability } from '@/lib/books';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const today = storeToday();
+const { on, problem: dayProblem } = liabilityDay(Astro.url.searchParams, today);
+
+type Balance = { as_of: string; liabilities: Liability[] };
+const balance = (asOf: string) => medusaJson<Balance>(env, 'reports/balance', { search: `?as_of=${asOf}` });
+
+let now: ReturnType<typeof liabilityRows> | null = null;
+let then: ReturnType<typeof liabilityRows> | null = null;
+let problem = '';
+if (!medusaConfigured(env)) {
+  problem = 'not-connected';
+} else {
+  try {
+    const [current, earlier] = await Promise.all([balance(today), on ? balance(on) : Promise.resolve(null)]);
+    now = liabilityRows(current.liabilities);
+    then = earlier ? liabilityRows(earlier.liabilities) : null;
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+
+const total = (rows: ReturnType<typeof liabilityRows>) => rows.reduce((sum, row) => sum + row.cents, 0);
+const holders = (type: string, n: number) =>
+  type === 'gift_card' ? `${n.toLocaleString('en-US')} ${n === 1 ? 'card' : 'cards'}` : type === 'store_credit' ? `${n.toLocaleString('en-US')} ${n === 1 ? 'customer' : 'customers'}` : `${n.toLocaleString('en-US')} ${n === 1 ? 'line' : 'lines'}`;
+const thenWords = on ? `${shortDay(on)}, ${on.slice(0, 4)}` : '';
+const change = (cents: number) => (cents === 0 ? 'No change' : `${cents > 0 ? '+' : ''}${money(cents)}`);
+---
+
+<AdminBase title="Liabilities">
+  <div class="page-header">
+    <div>
+      <h1>Books</h1>
+      <p class="muted">For the bookkeeper and the accountant. Every sale, return and stock change posts an entry here, and every entry balances.</p>
+    </div>
+  </div>
+
+  <BooksTabs current="/admin/sales-tax/books/liabilities/" />
+
+  {
+    problem === 'not-connected' && (
+      <div class="notice">
+        <span>The books need the Medusa connection (<code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>).</span>
+      </div>
+    )
+  }
+  {problem && problem !== 'not-connected' && <div class="notice"><span>The books couldn’t be read just now: {problem}</span></div>}
+
+  {
+    now && (
+      <>
+        <section class="card">
+          <h2>Owed today</h2>
+          <p class="muted intro">What the store owes customers as of {dayLabel(today)}: money already paid in, still to be spent or picked up.</p>
+          <div class="stats owed">
+            {now.map((row) => (
+              <div class="stat">
+                <p class="stat-label">{row.label}</p>
+                <p class="stat-value num">{money(row.cents)}</p>
+                <p class="stat-note">
+                  {row.cents === 0 && row.accounts === 0 ? row.note : `${row.note}, ${holders(row.type, row.accounts)}`}
+                </p>
+              </div>
+            ))}
+          </div>
+          <p class="total">
+            Total: <strong class="num">{money(total(now))}</strong>
+          </p>
+        </section>
+
+        <section class="card">
+          <h2>On another day</h2>
+          <p class="muted intro">For a month end or the day of a return: what was owed at the close of that day.</p>
+          <form method="get" class="filters">
+            <div class="field">
+              <label for="on-day">Day</label>
+              <input id="on-day" name="on" type="date" value={on ?? ''} max={today} required />
+            </div>
+            <button type="submit" class="btn">Show</button>
+          </form>
+          {dayProblem && <p class="form-error" role="alert">{dayProblem}</p>}
+
+          {
+            then && on && (
+              <div class="table-scroll compare">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Owed</th>
+                      <th scope="col" class="right">{thenWords}</th>
+                      <th scope="col" class="right">Today</th>
+                      <th scope="col" class="right">Change</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {then.map((row, i) => (
+                      <tr>
+                        <td class="c-label">{row.label}</td>
+                        <td class="right num" data-label={thenWords}>{money(row.cents)}</td>
+                        <td class="right num" data-label="Today">{money(now![i].cents)}</td>
+                        <td class="right num muted" data-label="Change">{change(now![i].cents - row.cents)}</td>
+                      </tr>
+                    ))}
+                    <tr class="sum">
+                      <td class="c-label">Total</td>
+                      <td class="right num" data-label={thenWords}>{money(total(then))}</td>
+                      <td class="right num" data-label="Today">{money(total(now))}</td>
+                      <td class="right num muted" data-label="Change">{change(total(now) - total(then))}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )
+          }
+        </section>
+
+        <div class="notice notice-info">
+          <span>
+            <strong>Balances from the old system are included.</strong> Each gift card and store credit balance carried over was opened in the books on the day it was brought over, so it counts from that day on. A day before that shows none of them.
+          </span>
+        </div>
+      </>
+    )
+  }
+</AdminBase>
+
+<style>
+  section h2 { margin-bottom: 0.25rem; }
+  .intro { margin-bottom: 1rem; }
+  .owed { margin-bottom: 0.75rem; }
+  .total { color: var(--ink-2); }
+  .filters .field { flex: 0 1 240px; }
+  .compare { margin-top: 1.25rem; }
+  .right { text-align: right; }
+  td, th { white-space: nowrap; }
+  .sum td { font-weight: 700; border-bottom: 0; }
+  @media (max-width: 640px) {
+    .filters .field { flex: 1 1 100%; }
+  }
+  /* A phone lists each kind as a block: its name, then the day, today and the change, each named. */
+  @media (max-width: 560px) {
+    .compare thead tr { display: block; padding: 0; border: 0; }
+    .compare th { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; padding: 0; border: 0; }
+    .compare tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.25rem 0.75rem; padding: 0.75rem 0; border-bottom: 1px solid var(--line); }
+    .compare tr.sum { border-bottom: 0; }
+    .compare td { display: block; padding: 0; border: 0; text-align: left; white-space: normal; }
+    .compare .c-label { grid-column: 1 / -1; font-weight: 600; }
+    .compare td[data-label]::before { content: attr(data-label); display: block; font-size: 0.75rem; font-weight: 600; color: var(--ink-3); }
+  }
+</style>

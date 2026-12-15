@@ -81,6 +81,7 @@ const orderEmailsReview = orderEmailSummary?.needs_review ?? 0;
 const orderEmailsMissingPo = orderEmailSummary?.missing_po ?? 0;
 const orderEmailsDateUpdates = orderEmailSummary?.date_updates ?? 0;
 const orderEmailsMismatches = orderEmailSummary?.item_mismatches ?? 0;
+const orderEmailsNewItems = orderEmailSummary?.new_items_to_add ?? 0;
 const emailDays = Math.round((Date.parse(emailSend) - Date.parse(todayDate)) / 86400000);
 const emailWhen =
   emailDays < 0 ? 'Its Tuesday has passed, but it can still go out by Saturday' : emailDays === 0 ? 'It usually goes out today' : emailDays === 1 ? 'It usually goes out tomorrow' : `It usually goes out in ${emailDays} days`;
@@ -303,6 +304,9 @@ interface Missed {
                 orderEmailsMismatches > 0
                   ? (orderEmailsMismatches === 1 ? '1 with item differences' : `${orderEmailsMismatches} with item differences`)
                   : null,
+                orderEmailsNewItems > 0
+                  ? (orderEmailsNewItems === 1 ? '1 with new items to add' : `${orderEmailsNewItems} with new items to add`)
+                  : null,
                 orderEmailsDateUpdates > 0
                   ? (orderEmailsDateUpdates === 1 ? '1 with a delivery date update' : `${orderEmailsDateUpdates} with delivery date updates`)
                   : null,
@@ -324,7 +328,7 @@ interface Missed {
             {websiteLate.length > 0 ? (
               <>
                 <h3>{websiteLate.length === 1 ? 'A piece in stock isn’t on the website' : `${websiteLate.length} pieces in stock aren’t on the website`}</h3>
-                <p>{websiteLate.slice(0, 3).map((m, i) => <>{i > 0 && ', '}<a href={`https://admin.shopify.com/store/sunnyandranney/products?query=${encodeURIComponent(m.handle)}`} target="_blank" rel="noopener">{m.title}</a></>)}{websiteLate.length > 3 ? ` and ${websiteLate.length - 3} more. ` : '. '}The website puts Active pieces on by itself; one that stays off needs a look in Shopify.</p>
+                <p>{websiteLate.slice(0, 3).map((m, i) => <>{i > 0 && ', '}{m.title}</>)}{websiteLate.length > 3 ? ` and ${websiteLate.length - 3} more. ` : '. '}The website puts Active pieces on by itself, so one that stays off needs its status set to Active.</p>
               </>
             ) : (
               <>

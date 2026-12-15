@@ -25,7 +25,7 @@ const { tone, words } = Astro.props;
   }
   .badge.printer-state::before { flex: none; translate: 0 -0.125rem; }
   /* A tint, not a fill: the neutral badge keeps its shape on a white card and on a sunk row alike. */
-  .printer-state[data-tone='new'], .printer-state[data-tone='unknown'] { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+  .printer-state[data-tone='new'], .printer-state[data-tone='unknown'], .printer-state[data-tone='register'] { background: color-mix(in srgb, var(--ink) 6%, transparent); }
   /* Connecting breathes: it's on its way. A problem holds still: someone needs to go to the printer. */
   .printer-state[data-tone='connecting']::before { animation: breathe 1.6s var(--ease) infinite; }
   @keyframes breathe { 50% { opacity: 0.35; } }

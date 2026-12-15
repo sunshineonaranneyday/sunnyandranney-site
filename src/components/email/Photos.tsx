@@ -6,6 +6,7 @@ import { insertAt, moveTo, spotWords, swapAt } from '@/lib/sunny-side/collage.mj
 import { Email } from '@/lib/sunny-side/email.mjs';
 import { COLLAGE_MAX, DEFAULT_HERO } from '@/lib/sunny-side/parts.mjs';
 import { ALT_DEFAULT, ALT_MAX, PHOTO_MAX_SIDE, withFocus } from '@/lib/sunny-side/photo-store.mjs';
+import { shrinkPhoto } from '@/lib/shrink-photo';
 import { type Landed, useCollageDrag } from './drag';
 import { FocusPicker, objectPosition, wholePhoto } from './FocusPicker';
 import { LayoutChoices } from './Layouts';
@@ -19,27 +20,6 @@ import { X } from './Sale';
  * point on a developer's machine (objectPosition, which places a crop as the resizing does).
  */
 export const photoThumb = (photo: Pick<Photo, 'id' | 'focus'>, w: number, h: number, local: boolean) => (local ? photoPath(photo.id) : Email.photo(withFocus(`photo:${photo.id}`, photo.focus), w, h));
-
-/** Shrinks a photo in the browser to a JPEG at most PHOTO_MAX_SIDE across, turned the way it was taken. */
-async function shrink(file: File): Promise<{ blob: Blob; w: number; h: number }> {
-  let bmp: ImageBitmap;
-  try {
-    bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
-  } catch {
-    throw new Error(`${file.name} is in a format this browser can’t open. On an iPhone, pick it in Safari; on a computer, save it as a JPEG first.`);
-  }
-  const k = Math.min(1, PHOTO_MAX_SIDE / Math.max(bmp.width, bmp.height));
-  const w = Math.round(bmp.width * k);
-  const h = Math.round(bmp.height * k);
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  canvas.getContext('2d')!.drawImage(bmp, 0, 0, w, h);
-  bmp.close();
-  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.85));
-  if (!blob) throw new Error(`${file.name} couldn’t be made ready to upload.`);
-  return { blob, w, h };
-}
 
 type Layout = NonNullable<ReturnType<typeof layoutFor>>;
 /** A spot on a side under this, in pixels on the page, has no room for both 44px buttons. */
@@ -341,7 +321,7 @@ export function Photos({ photos, setPhotos, parts, setParts, error, local }: Pro
     setUploading({ done: 0, of: list.length });
     for (const [k, file] of list.entries()) {
       try {
-        const { blob, w, h } = await shrink(file);
+        const { blob, w, h } = await shrinkPhoto(file, PHOTO_MAX_SIDE);
         const form = new FormData();
         form.append('photo', blob, 'photo.jpg');
         form.append('w', String(w));

@@ -19,4 +19,5 @@ test('where the register’s gifts go is the owner’s own route, and nothing el
 test('emailing an order outlasts the 15 seconds Medusa gives the mail service', () => {
   for (const path of ['purchasing/orders/po_01ABC/email', 'purchasing/orders/po_01ABC/email/']) assert.equal(patience(path), 30_000);
   for (const path of ['purchasing/orders/po_01ABC', 'purchasing/orders/po_01ABC/email/preview/']) assert.equal(patience(path), 15_000);
+  for (const path of ['purchasing/store-buys', 'purchasing/store-buys/']) assert.equal(patience(path), 60_000);
 });

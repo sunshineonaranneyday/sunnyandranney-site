@@ -36,10 +36,12 @@ export const MEDUSA_PATH = /^(purchasing|warehouse|labels|reports|printers)(\/[A
 export const OWNER_MEDUSA_PATH = /^giving\/zeffy\/?$/;
 
 /**
- * How long Medusa gets. Emailing an order waits up to 15 seconds for the mail service, so
+ * How long Medusa gets. A store buy hosts its photos and, until the flip, makes the product in
+ * Shopify before it's received, so it gets longer. Emailing an order waits up to 15 seconds for the mail service, so
  * asking for less than that plus Medusa's own work would give up on emails that went.
  */
-export const patience = (path: string) => (/^purchasing\/orders\/[^/]+\/email\/?$/.test(path) ? 30_000 : 15_000);
+export const patience = (path: string) =>
+  /^purchasing\/store-buys\/?$/.test(path) ? 60_000 : /^purchasing\/orders\/[^/]+\/email\/?$/.test(path) ? 30_000 : 15_000;
 
 export async function medusaFetch(
   env: MedusaEnv,
