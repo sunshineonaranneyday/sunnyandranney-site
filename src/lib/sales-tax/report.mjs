@@ -28,11 +28,15 @@ const ADDRESS = STORE_ADDRESS;
 
 // ─── The emails ──────────────────────────────────────────────────────
 
+/** Use tax isn't in the sales report: the month's page adds it from the store's stock records */
+export const USE_TAX_LINE = 'Plus any use tax on stock the store took for itself or gave away, which the page adds.';
+
 /** The one number that matters, with the date and what filing on time keeps */
 function amountPanel(r, due) {
   return panel(
     `${label('To pay')}<p style="margin:0 0 6px;font-family:${SANS};font-size:34px;line-height:40px;font-weight:700;color:${C.ink};font-variant-numeric:tabular-nums;">${esc(money(r.pay))}</p>` +
-      `<p style="margin:0 0 8px;font-family:${SANS};font-size:15px;line-height:22px;color:${C.ink};">by ${esc(due.words)}. Filed and paid by then, the store keeps ${esc(money(r.comp))} of the tax as vendor’s compensation.</p>`,
+      `<p style="margin:0 0 8px;font-family:${SANS};font-size:15px;line-height:22px;color:${C.ink};">by ${esc(due.words)}. Filed and paid by then, the store keeps ${esc(money(r.comp))} of the tax as vendor’s compensation.</p>` +
+      `<p style="margin:0 0 8px;font-family:${SANS};font-size:15px;line-height:22px;color:${C.ink};">${esc(USE_TAX_LINE)}</p>`,
     { accent: true },
   );
 }
@@ -66,7 +70,7 @@ export function readyEmail(f, { link, replyName = '' }) {
   const text = [
     intro,
     '',
-    `To pay: ${money(r.pay)} by ${due.words}. Filed and paid by then, the store keeps ${money(r.comp)} of the tax as vendor’s compensation.`,
+    `To pay: ${money(r.pay)} by ${due.words}. Filed and paid by then, the store keeps ${money(r.comp)} of the tax as vendor’s compensation. ${USE_TAX_LINE}`,
     ...(f.notes.length ? ['', `Check first: ${f.notes.length === 1 ? 'one thing' : `${f.notes.length} things`} to check in the store’s sales report before filing, at the top of the page.`] : []),
     '',
     `Open ${short}’s numbers: ${link}`,
@@ -88,7 +92,7 @@ export function reminderEmail(f, { link, daysLeft, replyName = '' }) {
   const intro = `Georgia’s sales tax return for ${short} is due ${due.words}, ${when}, and it isn’t marked filed in the store admin.`;
   const footnote = `Already filed? Mark it filed on the page with the Georgia Tax Center’s confirmation number, so the admin shows it. ${signIn} ${replyLine(replyName)}`;
   const html = shell({ title: subject, preheader, heading: `${short} isn’t marked filed yet`, intro, body: amountPanel(r, due) + button(link, `Open ${short}’s numbers`), footnote, address: ADDRESS });
-  const text = [intro, '', `To pay: ${money(r.pay)} by ${due.words}. Filed and paid by then, the store keeps ${money(r.comp)} of the tax as vendor’s compensation.`, '', `Open ${short}’s numbers: ${link}`, '', footnote].join('\n');
+  const text = [intro, '', `To pay: ${money(r.pay)} by ${due.words}. Filed and paid by then, the store keeps ${money(r.comp)} of the tax as vendor’s compensation. ${USE_TAX_LINE}`, '', `Open ${short}’s numbers: ${link}`, '', footnote].join('\n');
   return { subject, html, text };
 }
 
