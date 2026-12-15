@@ -297,15 +297,31 @@ export function tieOutBadge(day: Pick<TieOutDay, 'status' | 'off_cents'>): { lab
 export const differenceWords = (d: TieOutDifference) =>
   `${figureLabel(d.what)}: ${money(d.ours)} here, ${money(d.theirs)} on the old register’s report`;
 
-/** What's known about a day's figures, in a sentence. */
-export function reasonWords(reason: TieOutReason): string {
-  if (reason.kind === 'gifts') {
+/** What's known about a day's figures, in a sentence. Null for a kind this page doesn't know yet, which it leaves out. */
+export function reasonWords(reason: TieOutReason | { kind: string }): string | null {
+  if (reason.kind === 'gifts' && 'cents' in reason) {
     return `Includes ${money(reason.cents)} of gifts sold as products, which the old register’s report counts as sales.`;
   }
-  return `Order ${reason.receipt_number} had ${money(reason.cents)} added later, with ${money(reason.tax_cents)} tax. It counts here on ${shortDay(reason.counted_on)}, the night the import first saw it, so the old register’s report can have it a day earlier.`;
+  if (reason.kind === 'added_later' && 'receipt_number' in reason) {
+    return `Order ${reason.receipt_number} had ${money(reason.cents)} added later, with ${money(reason.tax_cents)} tax. It counts here on ${shortDay(reason.counted_on)}, the night the import first saw it, so the old register’s report can have it a day earlier.`;
+  }
+  return null;
 }
 
-/** How the week reads at the top of the page. */
+/** The days a nightly check covers: the 7 before today, newest first, one row each, whatever order Medusa sent. */
+export function tieOutWeek(days: TieOutDay[], today: string): TieOutDay[] {
+  const first = shiftDay(today, -7);
+  const byDay = new Map(days.filter((d) => d.day >= first && d.day < today).map((d) => [d.day, d]));
+  return [...byDay.values()].sort((a, b) => b.day.localeCompare(a.day));
+}
+
+const shiftDay = (day: string, by: number) => {
+  const d = new Date(`${day}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + by);
+  return d.toISOString().slice(0, 10);
+};
+
+/** How the week reads at the top of the page: `days` is tieOutWeek's, the same list the table shows. */
 export function tieOutSummary(days: TieOutDay[]): { matched: number; explained: number; off: number; openCases: number; checkedAt: string | null } {
   const count = (status: TieOutDay['status']) => days.filter((d) => d.status === status).length;
   const latest = days.reduce<string | null>((at, d) => (!at || d.checked_at > at ? d.checked_at : at), null);

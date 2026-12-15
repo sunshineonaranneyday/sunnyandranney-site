@@ -13,6 +13,16 @@ import {
   monthChoices,
   money,
   periodWords,
+  BOOKS_PAGES,
+  differenceWords,
+  figureLabel,
+  journalFileHref,
+  journalFileState,
+  reasonWords,
+  tieOutBadge,
+  tieOutSummary,
+  tieOutWeek,
+  weekdayLabel,
 } from './books.ts';
 
 const TODAY = '2026-12-14';
@@ -135,18 +145,6 @@ test('the liabilities day is today or earlier', () => {
   assert.equal(liabilityDay(q('on=nope'), TODAY).problem, 'Pick a day.');
 });
 
-import {
-  BOOKS_PAGES,
-  differenceWords,
-  figureLabel,
-  journalFileHref,
-  journalFileState,
-  reasonWords,
-  tieOutBadge,
-  tieOutSummary,
-  weekdayLabel,
-} from './books.ts';
-
 test('the Books tabs end with the tie-out', () => {
   assert.deepEqual(BOOKS_PAGES.map((p) => p.label), ['Journal export', 'Close a month', 'Liabilities', 'Tie-out']);
   assert.equal(BOOKS_PAGES[3].href, '/admin/sales-tax/books/tie-out/');
@@ -213,4 +211,15 @@ test('the tie-out’s words leave out the old register’s name', () => {
     differenceWords({ what: 'tender:other', ours: 0, theirs: 1, off_cents: -1 }),
   ].join(' ');
   assert.doesNotMatch(words, /Shopify/);
+});
+
+test('a kind of reason the page doesn’t know yet is left out, never printed half-filled', () => {
+  assert.equal(reasonWords({ kind: 'refund_moved', cents: 5 }), null);
+});
+
+test('the week is the 7 days before today, newest first, whatever Medusa sends', () => {
+  const day = (d) => ({ day: d, status: 'matched', checked_at: '', case: null });
+  const sent = ['2026-12-10', '2026-12-14', '2026-12-07', '2026-12-15', '2026-12-08', '2026-12-01'].map(day);
+  assert.deepEqual(tieOutWeek(sent, '2026-12-15').map((d) => d.day), ['2026-12-14', '2026-12-10', '2026-12-08']);
+  assert.deepEqual(tieOutWeek([], '2026-12-15'), []);
 });

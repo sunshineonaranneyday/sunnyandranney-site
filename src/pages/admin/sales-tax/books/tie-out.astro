@@ -11,6 +11,8 @@ import {
   reasonWords,
   tieOutBadge,
   tieOutSummary,
+  tieOutWeek,
+  storeToday,
   weekdayLabel,
   type JournalFile,
   type TieOutDay,
@@ -22,26 +24,30 @@ if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized'
 const env = Astro.locals.runtime.env;
 let days: TieOutDay[] | null = null;
 let files: JournalFile[] | null = null;
-let problem = '';
+let notConnected = false;
+// Each list is read on its own, and says on its own when it can't be, where it would show.
+let tieProblem = '';
+let filesProblem = '';
 if (!medusaConfigured(env)) {
-  problem = 'not-connected';
+  notConnected = true;
 } else {
-  // Each list is read on its own, so one that can't be read still leaves the other.
   const [tie, made] = await Promise.allSettled([
     medusaJson<{ days: TieOutDay[] }>(env, 'reports/tie-out'),
     medusaJson<{ files: JournalFile[] }>(env, 'reports/journal-files'),
   ]);
-  for (const result of [tie, made]) {
-    if (result.status === 'rejected') {
-      if (!(result.reason instanceof MedusaProblem)) throw result.reason;
-      problem ||= result.reason.message;
-    }
-  }
+  const why = (result: PromiseSettledResult<unknown>) => {
+    if (result.status === 'fulfilled') return '';
+    if (!(result.reason instanceof MedusaProblem)) throw result.reason;
+    return result.reason.message;
+  };
+  tieProblem = why(tie);
+  filesProblem = why(made);
   days = tie.status === 'fulfilled' ? tie.value.days : null;
   files = made.status === 'fulfilled' ? made.value.files : null;
 }
 
-const week = days?.slice(0, 7) ?? [];
+// The table and the summary show the same days: the 7 before today, newest first.
+const week = tieOutWeek(days ?? [], storeToday());
 const summary = tieOutSummary(week);
 const weekWords =
   [summary.explained && `${summary.explained} explained`, summary.off && `${summary.off} off`].filter(Boolean).join(', ') || 'Every day ties out';
@@ -59,24 +65,24 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
   <BooksTabs current="/admin/sales-tax/books/tie-out/" />
 
   {
-    problem === 'not-connected' && (
+    notConnected && (
       <div class="notice">
         <span>The books need the Medusa connection (<code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>).</span>
       </div>
     )
   }
-  {problem && problem !== 'not-connected' && <div class="notice"><span>The books couldn’t be read just now: {problem}</span></div>}
+  {tieProblem && <div class="notice"><span>The daily tie-out couldn’t be read just now: {tieProblem}</span></div>}
 
   {
     days && (
       <section class="card">
         <h2>Daily tie-out</h2>
         <p class="muted intro">
-          Each night, the last 7 days of sales, tax and payments here are checked against the old register’s own sales report. A day that doesn’t match opens a case
-          for the owner, with the difference.
+          Each night, the last 7 days of sales, tax and payments here are checked against the old register’s own sales report. A day that’s off opens a case with the
+          difference, and it stays open until the day matches. A day the known reasons fully account for is marked explained, with the reasons.
         </p>
 
-        {days.length === 0 ? (
+        {week.length === 0 ? (
           <p class="muted empty">Nothing checked yet. The first check runs after the nightly import.</p>
         ) : (
           <>
@@ -84,19 +90,19 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
               <div class="status-item">
                 <p class="status-label">Last 7 days</p>
                 <p class="status-value">
-                  {summary.matched} of {week.length} match
+                  {summary.matched} of {week.length} {week.length === 1 ? 'day matches' : 'days match'}
                 </p>
                 <p class="muted">{weekWords}</p>
               </div>
               <div class="status-item">
                 <p class="status-label">Open cases</p>
                 <p class="status-value">{summary.openCases}</p>
-                <p class="muted">{summary.openCases ? 'One for each day that doesn’t match' : 'Nothing to look at'}</p>
+                <p class="muted">{summary.openCases ? 'Each day above that’s off' : 'Nothing to look at'}</p>
               </div>
               <div class="status-item">
                 <p class="status-label">Last checked</p>
                 <p class="status-value">{summary.checkedAt ? checkedAt.format(new Date(summary.checkedAt)) : 'Not yet'}</p>
-                <p class="muted">Each day is checked again every night for a week</p>
+                <p class="muted">{week[0] ? `${weekdayLabel(week[0].day)} checked ${week[0].checks === 1 ? 'once' : `${week[0].checks} times`}` : ''}</p>
               </div>
             </div>
 
@@ -111,8 +117,9 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
                   </tr>
                 </thead>
                 <tbody>
-                  {days.map((d) => {
+                  {week.map((d) => {
                     const badge = tieOutBadge(d);
+                    const reasons = d.reasons.map(reasonWords).filter((words): words is string => Boolean(words));
                     return (
                       <tr>
                         <td class="d-day">{weekdayLabel(d.day)}</td>
@@ -134,10 +141,10 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
                               ))}
                             </ul>
                           )}
-                          {d.reasons.length > 0 && (
+                          {reasons.length > 0 && (
                             <ul class="lines reasons">
-                              {d.reasons.map((reason) => (
-                                <li>{reasonWords(reason)}</li>
+                              {reasons.map((words) => (
+                                <li>{words}</li>
                               ))}
                             </ul>
                           )}
@@ -157,6 +164,8 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
       </section>
     )
   }
+
+  {filesProblem && <div class="notice"><span>The daily journal files couldn’t be read just now: {filesProblem}</span></div>}
 
   {
     files && (
@@ -199,6 +208,7 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
                         </td>
                         <td class="right f-action">
                           {f.status === 'ready' && (
+                            <>
                             <span class="downloads">
                               <a class="btn btn-small" href={journalFileHref(f.day, 'csv')} download data-download>
                                 CSV
@@ -207,6 +217,8 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
                                 JSON
                               </a>
                             </span>
+                            <p class="form-error row-error" role="alert" data-download-error></p>
+                            </>
                           )}
                         </td>
                       </tr>
@@ -215,7 +227,6 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
                 </tbody>
               </table>
             </div>
-            <p class="form-error" id="download-error" role="alert"></p>
             <p class="muted foot">
               The last 60 days. For a month or any other dates in one file, use <a href="/admin/sales-tax/books/">Journal export</a>.
             </p>
@@ -227,40 +238,10 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
 </AdminBase>
 
 <script>
-  import { downloadName } from '@/lib/books';
+  import { wireDownloads } from '@/lib/books-downloads';
 
-  // A download is fetched first, so a refusal or a timeout shows here instead of saving as the file.
-  const downloadError = document.getElementById('download-error');
-  document.querySelectorAll<HTMLAnchorElement>('[data-download]').forEach((link) => {
-    link.addEventListener('click', async (event) => {
-      event.preventDefault();
-      if (link.getAttribute('aria-disabled') === 'true') return;
-      const label = link.textContent;
-      link.setAttribute('aria-disabled', 'true');
-      link.textContent = '...';
-      if (downloadError) downloadError.textContent = '';
-      try {
-        const res = await fetch(link.href);
-        if (!res.ok) {
-          const body = (await res.json().catch(() => null)) as { error?: string } | null;
-          throw new Error(body?.error ?? `The file couldn’t be downloaded (${res.status}). Try again in a minute.`);
-        }
-        const url = URL.createObjectURL(await res.blob());
-        const save = document.createElement('a');
-        save.href = url;
-        save.download = downloadName(res.headers.get('content-disposition'), 'journal');
-        document.body.appendChild(save);
-        save.click();
-        save.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      } catch (err) {
-        if (downloadError) downloadError.textContent = err instanceof Error ? err.message : 'The file couldn’t be downloaded.';
-      } finally {
-        link.removeAttribute('aria-disabled');
-        link.textContent = label;
-      }
-    });
-  });
+  // A failed download says why in its own row, beside the button pressed.
+  wireDownloads({ busyLabel: null, errorFor: (link) => link.closest('td')?.querySelector<HTMLElement>('[data-download-error]') ?? null });
 </script>
 
 <style>
@@ -282,6 +263,10 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
   .reasons { color: var(--ink-3); }
   .d-result { min-width: 18rem; }
   .downloads { display: inline-flex; gap: 0.375rem; }
+  .downloads .btn { min-width: 4.25rem; justify-content: center; }
+  .downloads .btn[aria-busy='true'] { opacity: 0.6; cursor: progress; }
+  .row-error { margin-top: 0.375rem; white-space: normal; text-align: right; max-width: 22rem; margin-left: auto; }
+  .row-error:empty { display: none; }
   .cell-word { display: none; }
   /* A phone lists each day as a block: the day and its badge, then its numbers, then what differs. */
   @media (max-width: 560px) {
