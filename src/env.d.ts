@@ -30,6 +30,8 @@ declare namespace Cloudflare {
     GUSTO_MCP_CLIENT_ID?: string;
     GUSTO_MCP_CLIENT_SECRET?: string;
     GUSTO_TOKEN_KEY?: string;
+    /** Seals vendors' dealer portal passwords in D1 (src/lib/vendor-logins.mjs): 32 random bytes in base64. */
+    VENDOR_LOGIN_KEY?: string;
     /** The Medusa backend the buying and warehouse pages call, and its secret admin key. */
     MEDUSA_BACKEND_URL?: string;
     MEDUSA_ADMIN_KEY?: string;
