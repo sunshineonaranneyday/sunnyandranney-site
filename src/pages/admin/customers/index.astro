@@ -2,17 +2,22 @@
 export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
-import { svg } from '@/lib/admin-ui';
 import { money } from '@/lib/books';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
-import { CERT_KINDS, CERT_STATUS_BADGE, type CustomerSummaryRow } from '@/lib/operations';
+import {
+  CERT_KINDS,
+  CERT_STATUS_BADGE,
+  formatPhone,
+  oneOf,
+  type CustomerSummaryRow,
+} from '@/lib/operations';
 import '@/lib/ops-ui.css';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
 const env = Astro.locals.runtime.env;
 const q = (Astro.url.searchParams.get('q') ?? '').trim();
-const filter = (Astro.url.searchParams.get('filter') ?? 'all') as 'all' | 'exempt' | 'expiring';
+const filter = oneOf(Astro.url.searchParams.get('filter'), ['all', 'exempt', 'expiring'] as const, 'all');
 
 let customers: CustomerSummaryRow[] = [];
 let totalMatched = 0;
@@ -42,10 +47,9 @@ if (!medusaConfigured(env)) {
 }
 ---
 
-<AdminBase title="Customers & tax certificates">
+<AdminBase title="Customers">
   <div class="page-header">
     <div>
-      <a class="back" href="/admin/sales-tax/"><Fragment set:html={svg('left', 16)} />Sales tax</a>
       <h1>Customers &amp; tax certificates</h1>
       <p class="muted">Look up customer records, manage Georgia resale and nonprofit exemption certificates, and check store credit balances.</p>
     </div>
@@ -85,17 +89,17 @@ if (!medusaConfigured(env)) {
           <input type="hidden" name="filter" value={filter} />
           <input type="search" name="q" value={q} placeholder="Search name, company, email, phone, or certificate #" aria-label="Search customers" />
           <button type="submit" class="btn btn-primary">Search</button>
-          {q && <a class="btn" href={filter === 'all' ? '/admin/sales-tax/customers/' : `/admin/sales-tax/customers/?filter=${filter}`}>Clear</a>}
+          {q && <a class="btn" href={filter === 'all' ? '/admin/customers/' : `/admin/customers/?filter=${filter}`}>Clear</a>}
         </form>
 
         <nav class="views" aria-label="Filter customers">
-          <a href={`/admin/sales-tax/customers/${q ? `?q=${encodeURIComponent(q)}` : ''}`} class="view-chip" aria-current={filter === 'all' ? 'page' : undefined}>
+          <a href={`/admin/customers/${q ? `?q=${encodeURIComponent(q)}` : ''}`} class="view-chip" aria-current={filter === 'all' ? 'page' : undefined}>
             All <span class="view-count">{summary.total}</span>
           </a>
-          <a href={`/admin/sales-tax/customers/?filter=exempt${q ? `&q=${encodeURIComponent(q)}` : ''}`} class="view-chip" aria-current={filter === 'exempt' ? 'page' : undefined}>
+          <a href={`/admin/customers/?filter=exempt${q ? `&q=${encodeURIComponent(q)}` : ''}`} class="view-chip" aria-current={filter === 'exempt' ? 'page' : undefined}>
             Tax exempt <span class="view-count">{summary.exempt}</span>
           </a>
-          <a href={`/admin/sales-tax/customers/?filter=expiring${q ? `&q=${encodeURIComponent(q)}` : ''}`} class="view-chip" aria-current={filter === 'expiring' ? 'page' : undefined}>
+          <a href={`/admin/customers/?filter=expiring${q ? `&q=${encodeURIComponent(q)}` : ''}`} class="view-chip" aria-current={filter === 'expiring' ? 'page' : undefined}>
             Expiring soon <span class="view-count">{summary.expiring_soon}</span>
           </a>
         </nav>
@@ -117,7 +121,7 @@ if (!medusaConfigured(env)) {
                   <li class="card ops-row">
                     <div class="ops-main">
                       <div class="ops-title">
-                        <a href={`/admin/sales-tax/customers/${c.id}/`} class="ops-link">{c.name}</a>
+                        <a href={`/admin/customers/${c.id}/`} class="ops-link">{c.name}</a>
                         {c.company_name && c.company_name !== c.name && <span class="muted">{c.company_name}</span>}
                         {badge && c.certificate && (
                           <span class={badge.badge}>
@@ -126,7 +130,7 @@ if (!medusaConfigured(env)) {
                         )}
                       </div>
                       <p class="muted ops-sub">
-                        {[c.email, c.phone].filter(Boolean).join(' · ') || 'No email or phone on file'}
+                        {[c.email, formatPhone(c.phone)].filter(Boolean).join(' · ') || 'No email or phone on file'}
                         {c.certificate ? ` · Cert #${c.certificate.number} (${c.certificate.state})${c.certificate.expires_on ? `, expires ${c.certificate.expires_on}` : ''}` : ''}
                       </p>
                     </div>
@@ -137,7 +141,7 @@ if (!medusaConfigured(env)) {
                           <span class="muted">store credit</span>
                         </div>
                       )}
-                      <a class="btn" href={`/admin/sales-tax/customers/${c.id}/`}>Open</a>
+                      <a class="btn" href={`/admin/customers/${c.id}/`}>Open</a>
                     </div>
                   </li>
                 );
@@ -154,15 +158,4 @@ if (!medusaConfigured(env)) {
   .search-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
   .search-bar input[type='search'] { flex: 1; min-width: 220px; }
   .result-note { margin: 0 0 0.75rem; font-size: 0.875rem; }
-  .ops-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.75rem; }
-  .ops-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem; }
-  .ops-main { min-width: 240px; flex: 1; }
-  .ops-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-weight: 600; }
-  .ops-link { color: var(--ink); text-decoration: none; font-size: 1.05rem; }
-  .ops-link:hover { text-decoration: underline; }
-  .ops-sub { margin: 0.25rem 0 0; font-size: 0.875rem; }
-  .ops-right { display: flex; align-items: center; gap: 1rem; }
-  .ops-amount { text-align: right; display: flex; flex-direction: column; }
-  .ops-amount .num { font-weight: 600; font-variant-numeric: tabular-nums; }
-  .ops-amount .muted { font-size: 0.75rem; }
 </style>

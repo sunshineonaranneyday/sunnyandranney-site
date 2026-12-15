@@ -4,9 +4,16 @@ export const prerender = false;
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { storeToday } from '@/lib/books';
-import { money } from '@/lib/buying';
+import { day, daysUntil, money } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
-import { CLAIM_STATUS, claimNumber, type ClaimStatus, type FreightClaimDetail } from '@/lib/warehouse-ops';
+import '@/lib/ops-ui.css';
+import {
+  CLAIM_STATUS,
+  claimNumber,
+  deadlineWords,
+  type ClaimStatus,
+  type FreightClaimDetail,
+} from '@/lib/warehouse-ops';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -42,9 +49,17 @@ const canMove = claim && (claim.status === 'open' || claim.status === 'filed');
             <p class="status-line">
               <span class={st.badge}>{st.label}</span>
               <span class="muted">
-                Delivered {claim.delivered_on}
-                {claim.carrier_reference ? ` · PRO ${claim.carrier_reference}` : ''}
-                {` · Receipt ${claim.receipt_id}`}
+                Delivered {day(claim.delivered_on)}
+                {claim.carrier_reference ? ` · ${/^(PRO|BOL)/i.test(claim.carrier_reference) ? claim.carrier_reference : `PRO ${claim.carrier_reference}`}` : ''}
+                {claim.vendor_name ? ` · ${claim.vendor_name}` : ''}
+                {claim.purchase_order_id && (
+                  <>
+                    {' · '}
+                    <a href={`/admin/receiving/${claim.purchase_order_id}/`}>
+                      {claim.po_display_number ?? 'View delivery'}
+                    </a>
+                  </>
+                )}
               </span>
             </p>
           </>
@@ -54,26 +69,25 @@ const canMove = claim && (claim.status === 'open' || claim.status === 'filed');
   </div>
 
   {problem && <div class="notice"><span>{problem}</span></div>}
-  <p class="form-error" id="error" role="alert"></p>
 
   {
     claim && (
-      <>
+      <div id="claim-detail">
         <div class="stats">
           <div class="stat">
             <p class="stat-label">Claimed</p>
             <p class="stat-value">{money(claim.claimed_cents)}</p>
-            <p class="stat-note">Notice by {claim.notice_by}</p>
+            <p class="stat-note">Notice by {day(claim.notice_by)} ({deadlineWords(daysUntil(claim.notice_by))})</p>
           </div>
           <div class="stat">
             <p class="stat-label">Filing deadline</p>
-            <p class="stat-value">{claim.file_by}</p>
-            <p class="stat-note">{claim.filed_on ? `Filed ${claim.filed_on}` : 'Not filed yet'}</p>
+            <p class="stat-value">{day(claim.file_by)}</p>
+            <p class="stat-note">{claim.filed_on ? `Filed ${day(claim.filed_on)}` : deadlineWords(daysUntil(claim.file_by))}</p>
           </div>
           <div class="stat">
             <p class="stat-label">Settlement</p>
             <p class="stat-value">{claim.settled_cents !== null && claim.settled_cents !== undefined ? money(claim.settled_cents) : 'Pending'}</p>
-            <p class="stat-note">{claim.settled_on ? `Settled ${claim.settled_on}` : 'Awaiting carrier decision'}</p>
+            <p class="stat-note">{claim.settled_on ? `Settled ${day(claim.settled_on)}` : 'Awaiting carrier decision'}</p>
           </div>
         </div>
 
@@ -84,14 +98,13 @@ const canMove = claim && (claim.status === 'open' || claim.status === 'filed');
           </div>
         )}
 
-        <section class="card">
-          <h2>Damaged lines</h2>
-          <div class="table-wrap">
-            <table class="data-table">
+        <section class="card section-card">
+          <h2>Damaged items</h2>
+          <div class="table-scroll">
+            <table>
               <thead>
                 <tr>
-                  <th>Receipt line</th>
-                  <th>Variant</th>
+                  <th>Item</th>
                   <th class="num">Qty</th>
                   <th class="num">Claimed value</th>
                 </tr>
@@ -99,8 +112,10 @@ const canMove = claim && (claim.status === 'open' || claim.status === 'filed');
               <tbody>
                 {claim.lines.map((line) => (
                   <tr>
-                    <td><code>{line.receipt_line_id}</code></td>
-                    <td><code>{line.variant_id}</code></td>
+                    <td>
+                      <strong>{line.title ?? line.variant_id}</strong>
+                      {line.sku && <div class="muted small">{line.sku}</div>}
+                    </td>
                     <td class="num">{line.quantity}</td>
                     <td class="num">{money(line.value_cents)}</td>
                   </tr>
@@ -114,25 +129,26 @@ const canMove = claim && (claim.status === 'open' || claim.status === 'filed');
           <section class="card action-card">
             <h2>Update claim status</h2>
             <p class="muted">Settling posts a carrier receivable against stock adjustments for the agreed payout.</p>
+            <p class="form-error" id="move-error" role="alert"></p>
             <form id="claim-move-form" class="ops-form" data-id={claim.id}>
               <div class="ops-grid-3">
-                <label>
-                  <span>Action</span>
+                <div class="field">
+                  <label for="claim-action">Action</label>
                   <select name="action" id="claim-action">
                     {claim.status === 'open' && <option value="file">Mark filed with carrier</option>}
                     <option value="settle">Settle (carrier agreed to pay)</option>
                     <option value="deny">Mark denied</option>
                     <option value="withdraw">Withdraw claim</option>
                   </select>
-                </label>
-                <label>
-                  <span>Date</span>
-                  <input name="on" type="date" value={today} required />
-                </label>
-                <label id="settled-wrap">
-                  <span>Settled amount ($)</span>
-                  <input name="settled_dollars" type="number" min="0" step="0.01" value={(claim.claimed_cents / 100).toFixed(2)} />
-                </label>
+                </div>
+                <div class="field">
+                  <label for="claim-on">Date</label>
+                  <input id="claim-on" name="on" type="date" value={today} required />
+                </div>
+                <div class="field" id="settled-wrap">
+                  <label for="claim-settled">Settled amount ($)</label>
+                  <input id="claim-settled" name="settled_dollars" type="number" min="0" step="0.01" value={(claim.claimed_cents / 100).toFixed(2)} />
+                </div>
               </div>
               <div>
                 <button type="submit" class="btn btn-primary" id="move-btn">Save update</button>
@@ -140,42 +156,32 @@ const canMove = claim && (claim.status === 'open' || claim.status === 'filed');
             </form>
           </section>
         )}
-      </>
+      </div>
     )
   }
 </AdminBase>
 
-<style>
-  .status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.35rem; }
-  .note-box { padding: 1rem 1.25rem; margin-bottom: 1rem; }
-  .note-box p { margin: 0.25rem 0 0; }
-  .action-card { margin-top: 1rem; padding: 1.25rem; }
-  .table-wrap { overflow-x: auto; margin-top: 0.75rem; }
-  .data-table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
-  .data-table th, .data-table td { text-align: left; padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--line); }
-  .data-table .num { text-align: right; font-variant-numeric: tabular-nums; }
-  .ops-form { display: grid; gap: 0.875rem; margin-top: 0.75rem; }
-  .ops-form label { display: grid; gap: 0.25rem; font-size: 0.875rem; font-weight: 500; }
-  .ops-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; }
-</style>
-
 <script>
-  const errEl = document.getElementById('error') as HTMLElement | null;
-  const actionEl = document.getElementById('claim-action') as HTMLSelectElement | null;
-  const settledWrap = document.getElementById('settled-wrap') as HTMLElement | null;
-  const form = document.getElementById('claim-move-form') as HTMLFormElement | null;
+  import { refreshParts, toast } from '@/lib/admin/shell';
 
-  const toggleSettled = () => {
+  function syncSettled() {
+    const actionEl = document.getElementById('claim-action') as HTMLSelectElement | null;
+    const settledWrap = document.getElementById('settled-wrap') as HTMLElement | null;
     if (!actionEl || !settledWrap) return;
-    settledWrap.style.display = actionEl.value === 'settle' ? 'grid' : 'none';
-  };
-  toggleSettled();
-  actionEl?.addEventListener('change', toggleSettled);
+    settledWrap.hidden = actionEl.value !== 'settle';
+  }
+  syncSettled();
+  document.addEventListener('change', (e) => {
+    if ((e.target as HTMLElement | null)?.id === 'claim-action') syncSettled();
+  });
 
-  form?.addEventListener('submit', async (e) => {
+  document.addEventListener('submit', async (e) => {
+    const form = (e.target as HTMLElement | null)?.closest<HTMLFormElement>('#claim-move-form');
+    if (!form) return;
     e.preventDefault();
     const id = form.dataset.id;
-    const btn = document.getElementById('move-btn') as HTMLButtonElement | null;
+    const btn = form.querySelector<HTMLButtonElement>('#move-btn');
+    const errEl = document.getElementById('move-error');
     if (!id || !btn) return;
     const fd = new FormData(form);
     const action = String(fd.get('action') ?? '');
@@ -196,9 +202,13 @@ const canMove = claim && (claim.status === 'open' || claim.status === 'filed');
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? 'Could not update claim.');
-      window.location.reload();
+      toast('Freight claim updated.');
+      await refreshParts('.page-header', '#claim-detail');
+      syncSettled();
     } catch (err) {
-      if (errEl) errEl.textContent = err instanceof Error ? err.message : 'Something went wrong.';
+      const msg = err instanceof Error ? err.message : 'Something went wrong.';
+      if (errEl) errEl.textContent = msg;
+      toast(msg, 'error');
       btn.disabled = false;
     }
   });

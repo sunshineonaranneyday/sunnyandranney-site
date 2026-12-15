@@ -5,6 +5,9 @@ import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { money, type Vendor } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { oneOf } from '@/lib/operations';
+import '@/lib/ops-ui.css';
+import type { WarehouseStockItem } from '@/lib/transfers';
 import {
   VENDOR_RETURN_REASONS,
   VENDOR_RETURN_STATUS,
@@ -12,7 +15,6 @@ import {
   type VendorReturnRow,
   type VendorReturnStatus,
 } from '@/lib/warehouse-ops';
-import '@/lib/ops-ui.css';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -25,27 +27,35 @@ const VIEWS = {
   all: { label: 'All', status: '' },
 } as const;
 type View = keyof typeof VIEWS;
-const view = (Astro.url.searchParams.get('view') ?? 'open') as View;
-const current = VIEWS[view] ?? VIEWS.open;
+const view = oneOf(Astro.url.searchParams.get('view'), Object.keys(VIEWS) as View[], 'open');
+const current = VIEWS[view];
 
 let allReturns: VendorReturnRow[] = [];
 let returns: VendorReturnRow[] = [];
 let vendors: Vendor[] = [];
 let locations: Array<{ id: string; name: string }> = [];
+let stockItems: Array<{ variant_id: string; title: string; sku: string | null; vendor_name: string | null }> = [];
 let problem = '';
 
 if (!medusaConfigured(env)) {
   problem = 'not-connected';
 } else {
   try {
-    const [rtvRes, vendorRes, locRes] = await Promise.all([
+    const [rtvRes, vendorRes, locRes, stockRes] = await Promise.all([
       medusaJson<{ vendor_returns: VendorReturnRow[] }>(env, 'warehouse/vendor-returns'),
       medusaJson<{ vendors: Vendor[] }>(env, 'purchasing/vendors'),
       medusaJson<{ locations: Array<{ id: string; name: string }> }>(env, 'purchasing/locations'),
+      medusaJson<{ items: WarehouseStockItem[] }>(env, 'warehouse/stock').catch(() => ({ items: [] })),
     ]);
     allReturns = rtvRes.vendor_returns ?? [];
     vendors = (vendorRes.vendors ?? []).filter((v) => v.active).sort((a, b) => a.name.localeCompare(b.name));
     locations = locRes.locations ?? [];
+    stockItems = (stockRes.items ?? []).map((item) => ({
+      variant_id: item.variant_id,
+      title: item.title,
+      sku: item.sku ?? item.vendor_sku ?? null,
+      vendor_name: item.vendor_name ?? null,
+    }));
     returns = current.status ? allReturns.filter((r) => current.status.split(',').includes(r.status)) : allReturns;
   } catch (err) {
     if (!(err instanceof MedusaProblem)) throw err;
@@ -173,94 +183,195 @@ const counts: Record<View, number> = {
 
   <dialog id="new-rtv-dialog" aria-labelledby="new-rtv-title">
     <h2 id="new-rtv-title">Start a vendor return</h2>
-    <p class="muted">Create a draft return, then ship it once the vendor gives an RMA number.</p>
+    <p class="muted">Pick the vendor and search items by title or SKU. You can add several items to one return.</p>
     <p class="form-error" id="rtv-error" role="alert"></p>
     <form id="new-rtv-form" class="ops-form">
-      <label>
-        <span>Vendor</span>
-        <select name="vendor_id" required>
-          <option value="">Choose a vendor</option>
-          {vendors.map((v) => <option value={v.id}>{v.name}</option>)}
-        </select>
-      </label>
-      <label>
-        <span>Building</span>
-        <select name="location_id" required>
-          {locations.map((l) => <option value={l.id}>{l.name}</option>)}
-        </select>
-      </label>
       <div class="ops-grid-2">
-        <label>
-          <span>Reason</span>
-          <select name="reason">
+        <div class="field">
+          <label for="rtv-vendor">Vendor</label>
+          <select id="rtv-vendor" name="vendor_id" required>
+            <option value="">Choose a vendor</option>
+            {vendors.map((v) => <option value={v.id}>{v.name}</option>)}
+          </select>
+        </div>
+        <div class="field">
+          <label for="rtv-loc">Building</label>
+          <select id="rtv-loc" name="location_id" required>
+            {locations.map((l) => <option value={l.id}>{l.name}</option>)}
+          </select>
+        </div>
+      </div>
+      <div class="ops-grid-2">
+        <div class="field">
+          <label for="rtv-reason">Reason</label>
+          <select id="rtv-reason" name="reason">
             {Object.entries(VENDOR_RETURN_REASONS).map(([k, label]) => <option value={k}>{label}</option>)}
           </select>
-        </label>
-        <label>
-          <span>RMA / Authorization (optional)</span>
-          <input name="authorization" type="text" placeholder="RMA-1042" maxlength="100" />
-        </label>
+        </div>
+        <div class="field">
+          <label for="rtv-rma">RMA / Authorization (optional)</label>
+          <input id="rtv-rma" name="authorization" type="text" placeholder="RMA-1042" maxlength="100" />
+        </div>
       </div>
-      <div class="ops-grid-3">
-        <label>
-          <span>Variant ID</span>
-          <input name="variant_id" type="text" required placeholder="variant_01..." />
-        </label>
-        <label>
-          <span>Qty</span>
-          <input name="quantity" type="number" min="1" value="1" required />
-        </label>
-        <label>
-          <span>Stock state</span>
-          <select name="state">
-            <option value="damaged">Damaged</option>
-            <option value="available">Available</option>
-            <option value="quarantined">Quarantined</option>
-          </select>
-        </label>
+
+      <div class="field">
+        <label for="rtv-item-search">Add items to return (search by title or SKU)</label>
+        <input id="rtv-item-search" type="search" placeholder="Type product name or SKU..." autocomplete="off" />
+        <ul class="picker-results" id="rtv-search-results"></ul>
       </div>
-      <label>
-        <span>Expected credit per unit ($, optional)</span>
-        <input name="unit_credit_dollars" type="number" min="0" step="0.01" placeholder="Leave blank to use average cost" />
-      </label>
-      <label>
-        <span>Notes (optional)</span>
-        <textarea name="notes" rows="2" placeholder="Describe damage, defect, or vendor contact"></textarea>
-      </label>
+
+      <ul class="picked-lines" id="rtv-picked-lines"></ul>
+
+      <div class="field">
+        <label for="rtv-notes">Notes (optional)</label>
+        <textarea id="rtv-notes" name="notes" rows="2" placeholder="Describe damage, defect, or vendor contact"></textarea>
+      </div>
       <div class="dialog-actions">
         <button type="button" class="btn btn-ghost" data-close>Cancel</button>
         <button type="submit" class="btn btn-primary" id="rtv-submit">Create draft</button>
       </div>
     </form>
   </dialog>
+  <script type="application/json" id="rtv-stock-data" is:inline set:html={JSON.stringify(stockItems)} />
 </AdminBase>
 
-<style>
-  .ops-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.75rem; }
-  .ops-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem; }
-  .ops-main { min-width: 240px; flex: 1; }
-  .ops-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-weight: 600; }
-  .ops-link { color: var(--ink); text-decoration: none; font-size: 1.05rem; }
-  .ops-link:hover { text-decoration: underline; }
-  .ops-sub { margin: 0.25rem 0 0; font-size: 0.875rem; }
-  .ops-right { display: flex; align-items: center; gap: 1rem; }
-  .ops-amount { text-align: right; display: flex; flex-direction: column; }
-  .ops-amount .num { font-weight: 600; font-variant-numeric: tabular-nums; }
-  .ops-amount .muted { font-size: 0.75rem; }
-  .ops-form { display: grid; gap: 0.875rem; margin-top: 1rem; }
-  .ops-form label { display: grid; gap: 0.25rem; font-size: 0.875rem; font-weight: 500; }
-  .ops-form input, .ops-form select, .ops-form textarea { width: 100%; }
-  .ops-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; }
-  .ops-grid-3 { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 0.75rem; }
-</style>
-
 <script>
+  import { toast } from '@/lib/admin/shell';
+  import { buildVendorReturnBody, type VendorReturnReason } from '@/lib/warehouse-ops';
+
+  type StockItem = { variant_id: string; title: string; sku: string | null; vendor_name: string | null };
+  type PickedLine = { variant_id: string; title: string; sku: string | null; quantity: number; state: string; unit_credit_dollars: string };
+
+  const catalog: StockItem[] = JSON.parse(document.getElementById('rtv-stock-data')?.textContent ?? '[]');
   const dialog = document.getElementById('new-rtv-dialog') as HTMLDialogElement | null;
   const form = document.getElementById('new-rtv-form') as HTMLFormElement | null;
   const errEl = document.getElementById('rtv-error') as HTMLElement | null;
   const submitBtn = document.getElementById('rtv-submit') as HTMLButtonElement | null;
+  const searchInput = document.getElementById('rtv-item-search') as HTMLInputElement | null;
+  const resultsList = document.getElementById('rtv-search-results') as HTMLUListElement | null;
+  const pickedList = document.getElementById('rtv-picked-lines') as HTMLUListElement | null;
+  let picked: PickedLine[] = [];
+
+  function renderPicked() {
+    if (!pickedList) return;
+    pickedList.replaceChildren();
+    for (const line of picked) {
+      const li = document.createElement('li');
+      li.className = 'picked-line';
+
+      const info = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = line.title;
+      info.appendChild(title);
+      if (line.sku) {
+        const sku = document.createElement('div');
+        sku.className = 'muted small';
+        sku.textContent = line.sku;
+        info.appendChild(sku);
+      }
+
+      const controls = document.createElement('div');
+      controls.className = 'picked-controls';
+
+      const qty = document.createElement('input');
+      qty.type = 'number';
+      qty.min = '1';
+      qty.value = String(line.quantity);
+      qty.setAttribute('aria-label', `Quantity for ${line.title}`);
+      qty.addEventListener('input', () => {
+        line.quantity = Math.max(1, Math.trunc(Number(qty.value) || 1));
+      });
+
+      const stateSel = document.createElement('select');
+      stateSel.setAttribute('aria-label', `Stock state for ${line.title}`);
+      for (const [val, label] of [['damaged', 'Damaged'], ['available', 'Available'], ['quarantined', 'Quarantined']]) {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = label;
+        opt.selected = val === line.state;
+        stateSel.appendChild(opt);
+      }
+      stateSel.addEventListener('change', () => {
+        line.state = stateSel.value;
+      });
+
+      const credit = document.createElement('input');
+      credit.type = 'number';
+      credit.min = '0';
+      credit.step = '0.01';
+      credit.placeholder = 'Unit credit $';
+      credit.value = line.unit_credit_dollars;
+      credit.setAttribute('aria-label', `Expected unit credit for ${line.title}`);
+      credit.addEventListener('input', () => {
+        line.unit_credit_dollars = credit.value;
+      });
+
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'btn btn-ghost btn-small';
+      rm.textContent = 'Remove';
+      rm.addEventListener('click', () => {
+        picked = picked.filter((p) => p.variant_id !== line.variant_id);
+        renderPicked();
+      });
+
+      controls.appendChild(qty);
+      controls.appendChild(stateSel);
+      controls.appendChild(credit);
+      controls.appendChild(rm);
+      li.appendChild(info);
+      li.appendChild(controls);
+      pickedList.appendChild(li);
+    }
+  }
+
+  function renderResults(query: string) {
+    if (!resultsList) return;
+    resultsList.replaceChildren();
+    const q = query.trim().toLowerCase();
+    if (!q) return;
+    const matches = catalog
+      .filter((item) => {
+        if (picked.some((p) => p.variant_id === item.variant_id)) return false;
+        return `${item.title} ${item.sku ?? ''} ${item.vendor_name ?? ''}`.toLowerCase().includes(q);
+      })
+      .slice(0, 12);
+    for (const item of matches) {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const left = document.createElement('span');
+      left.textContent = item.title;
+      const right = document.createElement('span');
+      right.className = 'muted small';
+      right.textContent = item.sku ?? '';
+      btn.appendChild(left);
+      btn.appendChild(right);
+      btn.addEventListener('click', () => {
+        picked.push({
+          variant_id: item.variant_id,
+          title: item.title,
+          sku: item.sku,
+          quantity: 1,
+          state: 'damaged',
+          unit_credit_dollars: '',
+        });
+        if (searchInput) searchInput.value = '';
+        resultsList.replaceChildren();
+        renderPicked();
+      });
+      li.appendChild(btn);
+      resultsList.appendChild(li);
+    }
+  }
+
+  searchInput?.addEventListener('input', () => renderResults(searchInput.value));
 
   document.querySelector('[data-new-rtv]')?.addEventListener('click', () => {
+    form?.reset();
+    picked = [];
+    renderPicked();
+    if (resultsList) resultsList.replaceChildren();
     if (errEl) errEl.textContent = '';
     dialog?.showModal();
   });
@@ -269,31 +380,36 @@ const counts: Record<View, number> = {
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!form || !submitBtn) return;
+    if (picked.length === 0) {
+      const msg = 'Add at least one item to return.';
+      if (errEl) errEl.textContent = msg;
+      toast(msg, 'error');
+      return;
+    }
     const fd = new FormData(form);
-    const unitCreditRaw = String(fd.get('unit_credit_dollars') ?? '').trim();
-    const unitCreditCents = unitCreditRaw ? Math.round(Number(unitCreditRaw) * 100) : null;
     submitBtn.disabled = true;
     if (errEl) errEl.textContent = '';
     try {
+      const payload = buildVendorReturnBody({
+        clientId: `adm_rtv_${crypto.randomUUID()}`,
+        vendorId: String(fd.get('vendor_id') ?? ''),
+        locationId: String(fd.get('location_id') ?? ''),
+        reason: String(fd.get('reason') ?? 'damaged') as VendorReturnReason,
+        authorization: String(fd.get('authorization') ?? '').trim() || null,
+        notes: String(fd.get('notes') ?? '').trim() || null,
+        lines: picked.map((line) => ({
+          variant_id: line.variant_id,
+          quantity: line.quantity,
+          state: line.state,
+          unit_credit_cents: line.unit_credit_dollars.trim()
+            ? Math.round(Number(line.unit_credit_dollars) * 100)
+            : null,
+        })),
+      });
       const res = await fetch('/api/admin/medusa/warehouse/vendor-returns/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          client_id: `adm_rtv_${crypto.randomUUID()}`,
-          vendor_id: String(fd.get('vendor_id') ?? ''),
-          location_id: String(fd.get('location_id') ?? ''),
-          reason: String(fd.get('reason') ?? 'damaged'),
-          authorization: String(fd.get('authorization') ?? '').trim() || null,
-          notes: String(fd.get('notes') ?? '').trim() || null,
-          lines: [
-            {
-              variant_id: String(fd.get('variant_id') ?? '').trim(),
-              quantity: Number(fd.get('quantity') ?? 1),
-              state: String(fd.get('state') ?? 'damaged'),
-              ...(unitCreditCents !== null && Number.isFinite(unitCreditCents) ? { unit_credit_cents: unitCreditCents } : {}),
-            },
-          ],
-        }),
+        body: JSON.stringify(payload),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string; vendor_return?: { id: string } };
       if (!res.ok) throw new Error(data.error ?? 'Could not create vendor return.');
@@ -301,7 +417,9 @@ const counts: Record<View, number> = {
         ? `/admin/receiving/vendor-returns/${data.vendor_return.id}/`
         : '/admin/receiving/vendor-returns/';
     } catch (err) {
-      if (errEl) errEl.textContent = err instanceof Error ? err.message : 'Something went wrong.';
+      const msg = err instanceof Error ? err.message : 'Something went wrong.';
+      if (errEl) errEl.textContent = msg;
+      toast(msg, 'error');
       submitBtn.disabled = false;
     }
   });

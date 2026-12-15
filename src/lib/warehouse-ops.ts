@@ -83,12 +83,35 @@ export interface FreightClaimLine {
   claim_id: string;
   receipt_line_id: string;
   variant_id: string;
+  title?: string;
+  sku?: string | null;
   quantity: number;
   value_cents: number;
 }
 
 export interface FreightClaimDetail extends FreightClaimRow {
+  purchase_order_id?: string | null;
+  po_display_number?: string | null;
+  vendor_name?: string | null;
+  receipt_reference?: string | null;
   lines: FreightClaimLine[];
+}
+
+export interface DamagedReceiptSummary {
+  receipt_id: string;
+  purchase_order_id: string | null;
+  po_display_number: string | null;
+  vendor_name: string | null;
+  reference: string | null;
+  delivered_on: string;
+  lines: Array<{
+    receipt_line_id: string;
+    variant_id: string;
+    title: string;
+    sku: string | null;
+    damaged: number;
+    unit_cost_cents: number;
+  }>;
 }
 
 export const CLAIM_STATUS: Record<ClaimStatus, { label: string; badge: string }> = {
@@ -123,6 +146,8 @@ export interface StockCountRow {
 
 export interface CountReviewLine {
   variant_id: string;
+  title?: string;
+  sku?: string | null;
   expected: number;
   counted: number;
   round1: number;
@@ -169,10 +194,75 @@ export function accuracyPercent(bps: number | null | undefined): string {
   return `${(bps / 100).toFixed(1)}%`;
 }
 
-export function daysUntilDay(targetDay: string | null | undefined, todayIso: string): number | null {
-  if (!targetDay) return null;
-  const a = Date.parse(`${targetDay.slice(0, 10)}T12:00:00Z`);
-  const b = Date.parse(`${todayIso.slice(0, 10)}T12:00:00Z`);
-  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
-  return Math.round((a - b) / 86_400_000);
+/** Human-readable countdown for a claim deadline. */
+export function deadlineWords(daysLeft: number | null): string {
+  if (daysLeft === null) return '';
+  if (daysLeft < 0) return `${Math.abs(daysLeft)} day${Math.abs(daysLeft) === 1 ? '' : 's'} overdue`;
+  if (daysLeft === 0) return 'Due today';
+  if (daysLeft === 1) return 'Due tomorrow';
+  return `${daysLeft} days left`;
+}
+
+/** Build the payload for POST /admin/warehouse/vendor-returns. */
+export function buildVendorReturnBody(input: {
+  clientId: string;
+  vendorId: string;
+  locationId: string;
+  reason: VendorReturnReason;
+  authorization?: string | null;
+  notes?: string | null;
+  lines: Array<{
+    variant_id: string;
+    quantity: number;
+    state: string;
+    unit_credit_cents?: number | null;
+  }>;
+}) {
+  return {
+    client_id: input.clientId,
+    vendor_id: input.vendorId,
+    location_id: input.locationId,
+    reason: input.reason,
+    authorization: input.authorization?.trim() || null,
+    notes: input.notes?.trim() || null,
+    lines: input.lines
+      .filter((l) => l.variant_id && l.quantity > 0)
+      .map((l) => ({
+        variant_id: l.variant_id,
+        quantity: Math.trunc(l.quantity),
+        state: l.state || 'damaged',
+        ...(l.unit_credit_cents !== undefined && l.unit_credit_cents !== null
+          ? { unit_credit_cents: Math.max(0, Math.trunc(l.unit_credit_cents)) }
+          : {}),
+      })),
+  };
+}
+
+/** Build the payload for POST /admin/warehouse/claims. */
+export function buildFreightClaimBody(input: {
+  clientId: string;
+  receiptId: string;
+  carrier: string;
+  carrierReference?: string | null;
+  deliveredOn?: string | null;
+  notes?: string | null;
+  lines: Array<{ receipt_line_id: string; quantity: number; value_cents?: number | null }>;
+}) {
+  return {
+    client_id: input.clientId,
+    receipt_id: input.receiptId,
+    carrier: input.carrier.trim(),
+    carrier_reference: input.carrierReference?.trim() || null,
+    delivered_on: input.deliveredOn?.trim() || null,
+    notes: input.notes?.trim() || null,
+    lines: input.lines
+      .filter((l) => l.receipt_line_id && l.quantity > 0)
+      .map((l) => ({
+        receipt_line_id: l.receipt_line_id,
+        quantity: Math.trunc(l.quantity),
+        ...(l.value_cents !== undefined && l.value_cents !== null
+          ? { value_cents: Math.max(0, Math.trunc(l.value_cents)) }
+          : {}),
+      })),
+  };
 }

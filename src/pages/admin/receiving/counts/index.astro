@@ -5,6 +5,8 @@ import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { day } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { oneOf } from '@/lib/operations';
+import '@/lib/ops-ui.css';
 import {
   COUNT_PURPOSE,
   COUNT_STATUS,
@@ -14,7 +16,6 @@ import {
   type CountStatus,
   type StockCountRow,
 } from '@/lib/warehouse-ops';
-import '@/lib/ops-ui.css';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -25,8 +26,8 @@ const VIEWS = {
   all: { label: 'All', status: '' },
 } as const;
 type View = keyof typeof VIEWS;
-const view = (Astro.url.searchParams.get('view') ?? 'open') as View;
-const current = VIEWS[view] ?? VIEWS.open;
+const view = oneOf(Astro.url.searchParams.get('view'), Object.keys(VIEWS) as View[], 'open');
+const current = VIEWS[view];
 
 let allCounts: StockCountRow[] = [];
 let countsList: StockCountRow[] = [];
@@ -169,25 +170,25 @@ const tabCounts: Record<View, number> = {
     <p class="form-error" id="count-error" role="alert"></p>
     <form id="new-count-form" class="ops-form">
       <div class="ops-grid-2">
-        <label>
-          <span>Building</span>
-          <select name="location_id" required>
+        <div class="field">
+          <label for="cnt-loc">Building</label>
+          <select id="cnt-loc" name="location_id" required>
             {locations.map((l) => <option value={l.id}>{l.name}</option>)}
           </select>
-        </label>
-        <label>
-          <span>Count type</span>
-          <select name="purpose">
+        </div>
+        <div class="field">
+          <label for="cnt-purpose">Count type</label>
+          <select id="cnt-purpose" name="purpose">
             <option value="cycle">Cycle count</option>
             <option value="full">Full building count</option>
             <option value="opening">Opening count</option>
           </select>
-        </label>
+        </div>
       </div>
-      <label>
-        <span>Notes (optional)</span>
-        <textarea name="notes" rows="2" placeholder="Aisle A-C furniture, or quarterly gift count"></textarea>
-      </label>
+      <div class="field">
+        <label for="cnt-notes">Notes (optional)</label>
+        <textarea id="cnt-notes" name="notes" rows="2" placeholder="Aisle A-C furniture, or quarterly gift count"></textarea>
+      </div>
       <div class="dialog-actions">
         <button type="button" class="btn btn-ghost" data-close>Cancel</button>
         <button type="submit" class="btn btn-primary" id="count-submit">Start count</button>
@@ -196,25 +197,9 @@ const tabCounts: Record<View, number> = {
   </dialog>
 </AdminBase>
 
-<style>
-  .ops-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.75rem; }
-  .ops-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem; }
-  .ops-main { min-width: 240px; flex: 1; }
-  .ops-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-weight: 600; }
-  .ops-link { color: var(--ink); text-decoration: none; font-size: 1.05rem; }
-  .ops-link:hover { text-decoration: underline; }
-  .ops-sub { margin: 0.25rem 0 0; font-size: 0.875rem; }
-  .ops-right { display: flex; align-items: center; gap: 1rem; }
-  .ops-amount { text-align: right; display: flex; flex-direction: column; }
-  .ops-amount .num { font-weight: 600; font-variant-numeric: tabular-nums; }
-  .ops-amount .muted { font-size: 0.75rem; }
-  .ops-form { display: grid; gap: 0.875rem; margin-top: 1rem; }
-  .ops-form label { display: grid; gap: 0.25rem; font-size: 0.875rem; font-weight: 500; }
-  .ops-form input, .ops-form select, .ops-form textarea { width: 100%; }
-  .ops-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; }
-</style>
-
 <script>
+  import { toast } from '@/lib/admin/shell';
+
   const dialog = document.getElementById('new-count-dialog') as HTMLDialogElement | null;
   const form = document.getElementById('new-count-form') as HTMLFormElement | null;
   const errEl = document.getElementById('count-error') as HTMLElement | null;
@@ -247,7 +232,9 @@ const tabCounts: Record<View, number> = {
       if (!res.ok) throw new Error(data.error ?? 'Could not start count.');
       window.location.href = data.count?.id ? `/admin/receiving/counts/${data.count.id}/` : '/admin/receiving/counts/';
     } catch (err) {
-      if (errEl) errEl.textContent = err instanceof Error ? err.message : 'Something went wrong.';
+      const msg = err instanceof Error ? err.message : 'Something went wrong.';
+      if (errEl) errEl.textContent = msg;
+      toast(msg, 'error');
       submitBtn.disabled = false;
     }
   });

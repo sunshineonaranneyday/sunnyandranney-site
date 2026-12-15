@@ -16,6 +16,7 @@ export interface StuckSaleRow {
   kind: string;
   client_event_id: string;
   device_id: string;
+  device_name?: string;
   status: 'dead' | 'pending' | 'done';
   cursor: string;
   attempts: number;
@@ -74,8 +75,51 @@ export const CASE_TYPE_LABELS: Record<string, string> = {
   card_refund: 'Card refund failed',
 };
 
+export const POS_EVENT_LABELS: Record<string, string> = {
+  sale: 'Register sale',
+  return: 'Register return',
+  shift_open: 'Drawer open',
+  cash_movement: 'Cash paid in/out',
+  shift_close: 'Drawer close',
+  approval_lockout: 'Approval lockout',
+  customer_change: 'Customer update',
+  customer_note: 'Customer note',
+  tax_certificate: 'Tax certificate',
+  giving_handoff: 'Donation handoff',
+  receipt: 'Receipt request',
+  pickup_handover: 'Pickup handover',
+};
+
+export const BANK_RETURN_REASONS = [
+  'Insufficient funds (NSF)',
+  'Account closed',
+  'Stop payment',
+  'Unable to locate account',
+  'Authorization revoked (ACH)',
+  'Other bank return',
+] as const;
+
 export function caseTypeLabel(type: string): string {
   return CASE_TYPE_LABELS[type] ?? type.replace(/_/g, ' ');
+}
+
+export function eventKindLabel(kind: string): string {
+  return POS_EVENT_LABELS[kind] ?? kind.replace(/_/g, ' ');
+}
+
+export function isBouncedCheckCase(c: Pick<LedgerCaseRow, 'type' | 'reference'>): boolean {
+  return c.type === 'tender_mismatch' && c.reference.startsWith('bounced_check:');
+}
+
+/** Formats E.164 US phone numbers like +14045550192 as (404) 555-0192. */
+export function formatPhone(phone: string | null | undefined): string {
+  if (!phone) return '';
+  const digits = phone.replace(/\D/g, '');
+  const ten = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+  if (ten.length === 10) {
+    return `(${ten.slice(0, 3)}) ${ten.slice(3, 6)}-${ten.slice(6)}`;
+  }
+  return phone;
 }
 
 export type CertificateStatus = 'active' | 'expiring' | 'expired' | 'revoked';
@@ -109,6 +153,8 @@ export interface TaxCertificateDetail {
   expires_on: string | null;
   captured_by: string;
   captured_at: string;
+  updated_by?: string | null;
+  revoked_by?: string | null;
   revoked_at: string | null;
   photo_url: string | null;
   status: CertificateStatus;
@@ -175,6 +221,8 @@ export interface OpenToBuyDepartment {
   received_units: number;
   on_order_cents: number;
   on_order_units: number;
+  overdue_cents?: number;
+  overdue_units?: number;
   remaining_cents: number;
 }
 
@@ -189,6 +237,8 @@ export interface OpenToBuyReport {
     received_units: number;
     on_order_cents: number;
     on_order_units: number;
+    overdue_cents?: number;
+    overdue_units?: number;
     remaining_cents: number;
   };
 }
@@ -196,4 +246,8 @@ export interface OpenToBuyReport {
 export function otbUsedPercent(budgetCents: number, receivedCents: number, onOrderCents: number): number {
   if (budgetCents <= 0) return receivedCents + onOrderCents > 0 ? 100 : 0;
   return Math.min(100, Math.round(((receivedCents + onOrderCents) / budgetCents) * 100));
+}
+
+export function oneOf<T extends string>(value: string | null, allowed: readonly T[], fallback: T): T {
+  return value && (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
 }

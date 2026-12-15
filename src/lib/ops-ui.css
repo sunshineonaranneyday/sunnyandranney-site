@@ -1,3 +1,17 @@
+/* Shared layout and control styles for Admin operations and warehouse screens. */
+
+.page-header > div:first-child {
+  flex: 1 1 320px;
+}
+
+.status-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+
 .views {
   display: flex;
   flex-wrap: wrap;
@@ -30,4 +44,222 @@
   font-size: 0.8125rem;
   opacity: 0.72;
   font-variant-numeric: tabular-nums;
+}
+
+.sub-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.chip-sm {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  text-decoration: none;
+  color: var(--ink-2);
+  background: var(--sunk);
+}
+
+.chip-sm.active {
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+.ops-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.ops-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+}
+
+.ops-main {
+  min-width: 240px;
+  flex: 1;
+}
+
+.ops-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.ops-link {
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 1.05rem;
+}
+
+@media (hover: hover) {
+  .ops-link:hover {
+    text-decoration: underline;
+  }
+}
+
+.ops-sub {
+  margin: 0.25rem 0 0;
+  font-size: 0.875rem;
+}
+
+.ops-right {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.ops-amount {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+}
+
+.ops-amount .num {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ops-amount .muted {
+  font-size: 0.75rem;
+}
+
+.ops-form {
+  display: grid;
+  gap: 0.875rem;
+  margin-top: 0.875rem;
+}
+
+.ops-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.75rem;
+}
+
+.ops-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.75rem;
+}
+
+.action-card,
+.section-card {
+  margin-top: 1rem;
+  padding: 1.25rem;
+}
+
+.note-box {
+  padding: 1rem 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.note-box p {
+  margin: 0.25rem 0 0;
+}
+
+.urgent {
+  color: var(--clay);
+  font-weight: 600;
+}
+
+.err-msg {
+  margin: 0.35rem 0 0;
+  font-size: 0.85rem;
+  color: var(--red);
+}
+
+.small {
+  font-size: 0.8rem;
+}
+
+.picker-results {
+  list-style: none;
+  padding: 0;
+  margin: 0.35rem 0 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+.picker-results:empty {
+  display: none;
+}
+
+.picker-results button {
+  width: 100%;
+  text-align: left;
+  padding: 0.55rem 0.75rem;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.picker-results li:last-child button {
+  border-bottom: none;
+}
+
+@media (hover: hover) {
+  .picker-results button:hover {
+    background: var(--sunk);
+  }
+}
+
+.picked-lines {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.picked-line {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sunk);
+}
+
+.picked-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.picked-controls input[type='number'] {
+  width: 84px;
+}
+
+@media (max-width: 480px) {
+  .ops-grid-2,
+  .ops-grid-3 {
+    grid-template-columns: 1fr;
+  }
 }
