@@ -173,40 +173,9 @@ const runsPastToday = period.ok && period.to >= today;
 </AdminBase>
 
 <script>
-  import { downloadName } from '@/lib/books';
+  import { wireDownloads } from '@/lib/books-downloads';
 
-  // A download is fetched first, so a refusal or a timeout shows here instead of saving as the file.
-  const downloadError = document.getElementById('download-error');
-  document.querySelectorAll<HTMLAnchorElement>('[data-download]').forEach((link) => {
-    link.addEventListener('click', async (event) => {
-      event.preventDefault();
-      if (link.getAttribute('aria-disabled') === 'true') return;
-      const label = link.textContent;
-      link.setAttribute('aria-disabled', 'true');
-      link.textContent = 'Preparing file...';
-      if (downloadError) downloadError.textContent = '';
-      try {
-        const res = await fetch(link.href);
-        if (!res.ok) {
-          const body = (await res.json().catch(() => null)) as { error?: string } | null;
-          throw new Error(body?.error ?? `The file couldn’t be made (${res.status}). Try again in a minute.`);
-        }
-        const url = URL.createObjectURL(await res.blob());
-        const save = document.createElement('a');
-        save.href = url;
-        save.download = downloadName(res.headers.get('content-disposition'), 'journal');
-        document.body.appendChild(save);
-        save.click();
-        save.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      } catch (err) {
-        if (downloadError) downloadError.textContent = err instanceof Error ? err.message : 'The file couldn’t be made.';
-      } finally {
-        link.removeAttribute('aria-disabled');
-        link.textContent = label;
-      }
-    });
-  });
+  wireDownloads({ busyLabel: 'Preparing file...', errorFor: () => document.getElementById('download-error') });
 
   // Picking a month shows it straight away; the Show button is there for keyboards and no script.
   const month = document.querySelector('[data-auto-submit]') as HTMLSelectElement | null;

@@ -4,11 +4,12 @@
  * and how liabilities read. Medusa holds the books; these only read its answers.
  */
 
-/** The four Books pages, in the order their tabs show. */
+/** The Books pages, in the order their tabs show. */
 export const BOOKS_PAGES = [
   { href: '/admin/sales-tax/books/', label: 'Journal export' },
   { href: '/admin/sales-tax/books/close/', label: 'Close a month' },
   { href: '/admin/sales-tax/books/liabilities/', label: 'Liabilities' },
+  { href: '/admin/sales-tax/books/tie-out/', label: 'Tie-out' },
   { href: '/admin/sales-tax/books/cases/', label: 'Cases & stuck sales' },
 ] as const;
 
@@ -218,4 +219,129 @@ export function liabilityDay(params: URLSearchParams, today: string): { on: stri
   if (!isDay(asked)) return { on: null, problem: 'Pick a day.' };
   if (asked > today) return { on: null, problem: 'Pick today or a day before it.' };
   return { on: asked, problem: null };
+}
+
+/*
+ * The Tie-out page: each night Medusa checks the past week's sales, tax and payments in the
+ * reports against the old register's own sales report (`GET /admin/reports/tie-out`), and
+ * each morning keeps the day before's journal file (`GET /admin/reports/journal-files`).
+ */
+
+export type TieOutFigures = { net_sales_cents: number; tax_cents: number; tenders: Record<string, number> };
+
+export interface TieOutDifference {
+  /** `net_sales`, `tax`, or `tender:<type>`. */
+  what: string;
+  ours: number;
+  theirs: number;
+  off_cents: number;
+}
+
+export type TieOutReason =
+  | { kind: 'gifts'; cents: number }
+  | { kind: 'added_later'; receipt_number: string; counted_on: string; cents: number; tax_cents: number };
+
+export interface TieOutDay {
+  day: string;
+  status: 'matched' | 'explained' | 'off';
+  off_cents: number;
+  ours: TieOutFigures & { gifts_cents: number };
+  theirs: TieOutFigures;
+  differences: TieOutDifference[];
+  reasons: TieOutReason[];
+  checks: number;
+  checked_at: string;
+  case: { id: string; status: 'open' | 'resolved' } | null;
+}
+
+export interface JournalFile {
+  day: string;
+  status: 'ready' | 'refused';
+  lines: number;
+  debit_cents: number;
+  credit_cents: number;
+  closed: boolean;
+  reason: string | null;
+  built_at: string;
+}
+
+const TENDER_NAMES: Record<string, string> = {
+  card: 'Card payments',
+  cash: 'Cash',
+  check: 'Checks',
+  gift_card: 'Gift card payments',
+  store_credit: 'Store credit used',
+  other: 'Other payments',
+};
+
+/** What a figure the tie-out checks is called on the page. */
+export function figureLabel(what: string): string {
+  if (what === 'net_sales') return 'Net sales';
+  if (what === 'tax') return 'Tax';
+  const tender = what.replace(/^tender:/, '');
+  const words = tender.replace(/_/g, ' ');
+  return TENDER_NAMES[tender] ?? `${words.charAt(0).toUpperCase()}${words.slice(1)} payments`;
+}
+
+/** "Mon, Dec 14". */
+export const weekdayLabel = (day: string) =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+/** The day's badge: matches, explained or off, by how much. */
+export function tieOutBadge(day: Pick<TieOutDay, 'status' | 'off_cents'>): { label: string; tone: 'approved' | 'pending' | 'alert' } {
+  if (day.status === 'matched') return { label: 'Matches', tone: 'approved' };
+  const by = money(Math.abs(day.off_cents));
+  return day.status === 'explained' ? { label: `Explained, ${by}`, tone: 'pending' } : { label: `Off by ${by}`, tone: 'alert' };
+}
+
+/** "Net sales: $0.00 here, $10.00 on the old register's report". */
+export const differenceWords = (d: TieOutDifference) =>
+  `${figureLabel(d.what)}: ${money(d.ours)} here, ${money(d.theirs)} on the old register’s report`;
+
+/** What's known about a day's figures, in a sentence. Null for a kind this page doesn't know yet, which it leaves out. */
+export function reasonWords(reason: TieOutReason | { kind: string }): string | null {
+  if (reason.kind === 'gifts' && 'cents' in reason) {
+    return `Includes ${money(reason.cents)} of gifts sold as products, which the old register’s report counts as sales.`;
+  }
+  if (reason.kind === 'added_later' && 'receipt_number' in reason) {
+    return `Order ${reason.receipt_number} had ${money(reason.cents)} added later, with ${money(reason.tax_cents)} tax. It counts here on ${shortDay(reason.counted_on)}, the night the import first saw it, so the old register’s report can have it a day earlier.`;
+  }
+  return null;
+}
+
+/** The days a nightly check covers: the 7 before today, newest first, one row each, whatever order Medusa sent. */
+export function tieOutWeek(days: TieOutDay[], today: string): TieOutDay[] {
+  const first = shiftDay(today, -7);
+  const byDay = new Map(days.filter((d) => d.day >= first && d.day < today).map((d) => [d.day, d]));
+  return [...byDay.values()].sort((a, b) => b.day.localeCompare(a.day));
+}
+
+const shiftDay = (day: string, by: number) => {
+  const d = new Date(`${day}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + by);
+  return d.toISOString().slice(0, 10);
+};
+
+/** How the week reads at the top of the page: `days` is tieOutWeek's, the same list the table shows. */
+export function tieOutSummary(days: TieOutDay[]): { matched: number; explained: number; off: number; openCases: number; checkedAt: string | null } {
+  const count = (status: TieOutDay['status']) => days.filter((d) => d.status === status).length;
+  const latest = days.reduce<string | null>((at, d) => (!at || d.checked_at > at ? d.checked_at : at), null);
+  return {
+    matched: count('matched'),
+    explained: count('explained'),
+    off: count('off'),
+    openCases: days.filter((d) => d.case?.status === 'open').length,
+    checkedAt: latest,
+  };
+}
+
+/** Where the browser downloads one morning's journal file: the admin's own line to Medusa. */
+export const journalFileHref = (day: string, format: 'csv' | 'json') =>
+  `/api/admin/medusa/reports/journal-files/${day}/?${new URLSearchParams({ format })}`;
+
+/** A file's state: closed and final, open and may still change, or no file because it doesn't balance. */
+export function journalFileState(file: JournalFile): { label: string; tone: '' | 'open' | 'alert'; note: string } {
+  if (file.status === 'refused') return { label: 'Doesn’t balance', tone: 'alert', note: file.reason ? sentence(file.reason) : '' };
+  if (file.closed) return { label: 'Closed', tone: '', note: 'This file won’t change.' };
+  return { label: 'Open', tone: 'open', note: 'Made again if a register syncs late.' };
 }
