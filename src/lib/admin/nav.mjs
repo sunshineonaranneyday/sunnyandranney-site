@@ -189,7 +189,15 @@ export function navFor({ role, owner }) {
             cadence: 'biweekly',
             children: owner ? [{ href: '/admin/payroll/gusto/', label: 'Gusto connection' }] : undefined,
           },
-          { href: '/admin/sales-tax/', label: 'Sales tax', icon: 'tax', cadence: 'monthly' },
+          {
+            href: '/admin/sales-tax/',
+            label: 'Sales tax',
+            icon: 'tax',
+            cadence: 'monthly',
+            // The bookkeeper's and the accountant's pages: the journal export, closing a month once
+            // its return is filed, and liabilities. Its tabs open the other two.
+            children: [{ href: '/admin/sales-tax/books/', label: 'Books' }],
+          },
         ],
       },
     ],
