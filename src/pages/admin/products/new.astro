@@ -1,0 +1,36 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import ProductEditor from '@/components/admin/ProductEditor.astro';
+import type { AdminCatalogMeta } from '@/lib/catalog';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import '@/lib/ops-ui.css';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+let meta: AdminCatalogMeta = { vendors: [], collections: [], product_types: [], sales_channels: [] };
+let problem = medusaConfigured(env) ? '' : 'The admin is not connected to Medusa yet.';
+
+if (!problem) {
+  try {
+    meta = await medusaJson<AdminCatalogMeta>(env, 'catalog/meta');
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+---
+
+<AdminBase title="New product">
+  <div class="page-header">
+    <div>
+      <p class="crumb"><a href="/admin/products/">Products</a></p>
+      <h1>New product</h1>
+      <p class="muted">Add an item straight into Medusa, with its price, tax class, vendor, photos, and website visibility.</p>
+    </div>
+  </div>
+
+  {problem ? <div class="notice"><span>{problem}</span></div> : <ProductEditor mode="create" meta={meta} />}
+</AdminBase>

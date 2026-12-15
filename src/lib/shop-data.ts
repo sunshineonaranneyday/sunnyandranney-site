@@ -5,6 +5,8 @@
  */
 import { getCollectionsStatic } from '@/lib/settings';
 import type { Product } from '@/lib/shopify';
+import { getCollectionByHandle } from '@/lib/storefront';
+import { isMedusaCatalogEnabled } from '@/lib/medusa-store';
 
 export interface ShopData {
   products: Product[];
@@ -23,7 +25,6 @@ export async function fetchShopData(): Promise<ShopData> {
   const collectionTitles: Record<string, string> = {};
 
   try {
-    const shopify = await import('@/lib/shopify');
     const collectionSettings = await getCollectionsStatic();
     const enabledHandles = collectionSettings
       ?.filter(c => c.enabled)
@@ -33,7 +34,7 @@ export async function fetchShopData(): Promise<ShopData> {
 
     if (enabledHandles.length > 0) {
       const results = await Promise.all(
-        enabledHandles.map(handle => shopify.getCollectionByHandle(handle))
+        enabledHandles.map(handle => getCollectionByHandle(handle))
       );
 
       const seen = new Set<string>();
@@ -57,16 +58,15 @@ export async function fetchShopData(): Promise<ShopData> {
     hasShopify = products.length > 0;
 
     // Fetch staff picks collection for badge display
-    const staffPicksCollection = await shopify.getCollectionByHandle('staff-picks');
+    const staffPicksCollection = await getCollectionByHandle('staff-picks');
     if (staffPicksCollection) {
       for (const p of staffPicksCollection.products) {
         staffPickHandles.add(p.handle);
       }
     }
   } catch (e) {
-    console.error('[shop] Shopify fetch failed:', e instanceof Error ? e.message : e);
-    console.error('[shop] Token present:', !!import.meta.env.PUBLIC_SHOPIFY_STOREFRONT_TOKEN);
-    console.error('[shop] Domain:', import.meta.env.PUBLIC_SHOPIFY_STORE_DOMAIN || '(missing, using default)');
+    const source = isMedusaCatalogEnabled() ? 'Medusa' : 'Shopify';
+    console.error(`[shop] ${source} fetch failed:`, e instanceof Error ? e.message : e);
   }
 
   // Build subcategory map

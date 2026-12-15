@@ -62,6 +62,7 @@ export const ICONS = {
   hours: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
   clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
   staff: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  products: '<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/>',
   buying: '<path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/>',
   receive: '<line x1="16.5" y1="9.4" x2="7.5" y2="4.21"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
   vendors: '<rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>',
@@ -147,6 +148,7 @@ export function navFor({ role, owner }) {
       {
         heading: 'Stock',
         links: [
+          { href: '/admin/products/', label: 'Products', icon: 'products', cadence: 'daily' },
           {
             href: '/admin/buying/',
             label: 'Purchase orders',
@@ -240,8 +242,8 @@ export function currentHref(path, links) {
  * change to the logo, search or footer needs it measured again.
  */
 export const SIDEBAR = {
-  /** One link with a mouse. Shopify's admin uses 30. */
-  row: 30,
+  /** One link with a mouse. Compact enough that all sections fit a 13-inch laptop without scrolling. */
+  row: 28,
   /**
    * One link on a touch screen (the phone's slide-in menu, an iPad in
    * landscape), Apple's minimum target. The list can scroll there, so the shell

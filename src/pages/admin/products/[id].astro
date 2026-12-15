@@ -1,0 +1,60 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import ProductEditor from '@/components/admin/ProductEditor.astro';
+import type { AdminCatalogMeta, AdminProductDetail } from '@/lib/catalog';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import '@/lib/ops-ui.css';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const id = Astro.params.id ?? '';
+const env = Astro.locals.runtime.env;
+
+let product: AdminProductDetail | null = null;
+let meta: AdminCatalogMeta = { vendors: [], collections: [], product_types: [], sales_channels: [] };
+let problem = medusaConfigured(env) ? '' : 'The admin is not connected to Medusa yet.';
+
+if (!problem && id) {
+  try {
+    const [prodRes, metaRes] = await Promise.all([
+      medusaJson<{ product: AdminProductDetail }>(env, `catalog/products/${encodeURIComponent(id)}`),
+      medusaJson<AdminCatalogMeta>(env, 'catalog/meta'),
+    ]);
+    product = prodRes.product;
+    meta = metaRes;
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+---
+
+<AdminBase title={product ? product.title : 'Product'}>
+  <div class="page-header">
+    <div>
+      <p class="crumb"><a href="/admin/products/">Products</a></p>
+      <h1>{product ? product.title : 'Product'}</h1>
+      {product && (
+        <p class="muted">
+          /shop/{product.handle}/
+          {product.website && product.status === 'published' && (
+            <>
+              {' · '}
+              <a href={`/shop/${encodeURIComponent(product.handle)}/`} target="_blank" rel="noopener">View on website</a>
+            </>
+          )}
+        </p>
+      )}
+    </div>
+  </div>
+
+  {problem ? (
+    <div class="notice"><span>{problem}</span></div>
+  ) : product ? (
+    <ProductEditor mode="edit" product={product} meta={meta} />
+  ) : (
+    <div class="notice"><span>Product not found.</span></div>
+  )}
+</AdminBase>

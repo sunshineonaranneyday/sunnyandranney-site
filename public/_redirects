@@ -9,3 +9,20 @@
 
 # Old event pages (catch-all for events-benefiting-* variants)
 /events-benefiting-*  /about/  301
+
+# Old Shopify storefront routes -> Medusa storefront routes
+/products/*  /shop/:splat/  301
+/collections/all  /shop/  301
+/collections  /shop/  301
+/collections/*  /shop/?collection=:splat  301
+/cart  /checkout/  301
+/account/login  /account/  301
+/account/register  /account/  301
+/pages/about-us  /about/  301
+/pages/contact-us  /visit/  301
+/pages/contact  /visit/  301
+/pages/return-policy  /return-policy/  301
+/pages/events  /events/  301
+/policies/privacy-policy  /privacy/  301
+/policies/refund-policy  /return-policy/  301
+/policies/terms-of-service  /terms/  301

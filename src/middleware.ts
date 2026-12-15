@@ -2,6 +2,23 @@ import { defineMiddleware } from 'astro:middleware';
 import { authenticate } from '@/lib/admin-auth';
 import { ADMIN_CSP } from '@/lib/admin-csp.mjs';
 import { adminHostRedirect, frontDoor, frontDoorPath, inScope } from '@/lib/admin-host.mjs';
+import { isMedusaCatalogEnabled, medusaStoreFetch, type MedusaStoreEnv } from '@/lib/medusa-store';
+import { resolveLegacyRedirect } from '@/lib/redirects';
+
+let redirectMapCache: { at: number; map: Record<string, string> } | null = null;
+async function loadHandleRedirects(env: MedusaStoreEnv): Promise<Record<string, string>> {
+  if (!isMedusaCatalogEnabled(env)) return {};
+  if (redirectMapCache && Date.now() - redirectMapCache.at < 5 * 60_000) return redirectMapCache.map;
+  try {
+    const res = await medusaStoreFetch(env, 'catalog/redirects', { timeoutMs: 3_000 });
+    if (!res.ok) return redirectMapCache?.map ?? {};
+    const data = (await res.json()) as { redirects?: Record<string, string> };
+    redirectMapCache = { at: Date.now(), map: data.redirects ?? {} };
+    return redirectMapCache.map;
+  } catch {
+    return redirectMapCache?.map ?? {};
+  }
+}
 
 // Admin paths are matched case-insensitively and with repeated slashes made one (frontDoorPath), so
 // a route can't be reached around this check by changing the URL's case. Handlers also check the role.
@@ -39,6 +56,13 @@ export const onRequest = defineMiddleware(async (context, next) => {
   // The email address serves the weekly email and nothing else: not the store's own calls either.
   const door = frontDoor(host, path);
   if (door === 'refuse') return deny(isApi, 403, 'Not authorized');
+  if (door === 'public' && (context.request.method === 'GET' || context.request.method === 'HEAD') && !isApi) {
+    const env = (context.locals.runtime?.env ?? {}) as MedusaStoreEnv;
+    const needsHandleMap = /^\/(?:collections\/[^/]+\/)?products\//i.test(path);
+    const handleMap = needsHandleMap ? await loadHandleRedirects(env) : {};
+    const target = resolveLegacyRedirect(path, handleMap);
+    if (target) return context.redirect(target, 301);
+  }
   if (door === 'public') return next();
 
   const identity = await authenticate(context.request, context.locals.runtime?.env ?? {});

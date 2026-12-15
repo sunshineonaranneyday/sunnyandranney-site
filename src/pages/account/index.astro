@@ -1,0 +1,283 @@
+---
+export const prerender = false;
+
+import Base from '@/layouts/Base.astro';
+
+const rawNext = Astro.url.searchParams.get('next') ?? '';
+const nextUrl = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : '';
+---
+
+<Base
+  title="Your Account | Sunny & Ranney"
+  description="Sign in with a 6-digit email code to check your Sunny & Ranney orders and store credit."
+  noindex={true}
+  hideEmailCapture={true}
+>
+  <section class="acct-shell" data-next={nextUrl}>
+    <h1>Your account</h1>
+    <p class="sub">Sign in with a 6-digit code sent to your email. No password needed.</p>
+
+    <div id="acct-alert" class="acct-alert" role="alert" hidden></div>
+    <div id="acct-loading" class="acct-card">Checking your sign-in...</div>
+
+    <div id="acct-login" class="acct-card" hidden>
+      <form id="acct-email-form" class="acct-form">
+        <div class="acct-field">
+          <label for="acct-email">Email address</label>
+          <input id="acct-email" type="email" required autocomplete="email" placeholder="you@example.com" />
+        </div>
+        <button type="submit" id="acct-send-btn" class="acct-btn acct-btn-primary">Send 6-digit sign-in code</button>
+      </form>
+
+      <form id="acct-code-form" class="acct-form" hidden>
+        <p id="acct-code-sent" class="acct-note"></p>
+        <div class="acct-field">
+          <label for="acct-code">6-digit code from your email</label>
+          <input
+            id="acct-code"
+            type="text"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            maxlength="6"
+            required
+            placeholder="123456"
+          />
+        </div>
+        <div class="acct-actions">
+          <button type="submit" id="acct-verify-btn" class="acct-btn acct-btn-primary">Sign in</button>
+          <button type="button" id="acct-back-btn" class="acct-btn acct-btn-secondary">Use a different email</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="acct-dashboard" hidden>
+      <div class="acct-top-grid">
+        <div class="acct-card">
+          <p class="acct-eyebrow">Signed in</p>
+          <h2 id="acct-who"></h2>
+          <p id="acct-who-email" class="sub"></p>
+          <div class="acct-actions">
+            {nextUrl && <a class="acct-btn acct-btn-primary" href={nextUrl}>Return to checkout</a>}
+            <button type="button" id="acct-signout-btn" class="acct-btn acct-btn-secondary">Sign out</button>
+          </div>
+        </div>
+        <div class="acct-card">
+          <p class="acct-eyebrow">Store credit</p>
+          <p id="acct-credit-amt" class="acct-big">$0.00</p>
+          <p class="sub">Ready to apply at checkout or at our Roswell showroom counter.</p>
+        </div>
+      </div>
+
+      <div class="acct-card acct-orders-card">
+        <h2>Order history</h2>
+        <p id="acct-no-orders" class="sub" hidden>No orders found for this email address yet.</p>
+        <div id="acct-orders-list" class="acct-orders"></div>
+      </div>
+    </div>
+  </section>
+</Base>
+
+<script>
+  const shell = document.querySelector<HTMLElement>('.acct-shell');
+  const nextUrl = shell?.dataset.next ?? '';
+  const alertEl = document.getElementById('acct-alert') as HTMLElement | null;
+  const loadingEl = document.getElementById('acct-loading') as HTMLElement | null;
+  const loginEl = document.getElementById('acct-login') as HTMLElement | null;
+  const dashEl = document.getElementById('acct-dashboard') as HTMLElement | null;
+  const emailForm = document.getElementById('acct-email-form') as HTMLFormElement | null;
+  const codeForm = document.getElementById('acct-code-form') as HTMLFormElement | null;
+  const emailInput = document.getElementById('acct-email') as HTMLInputElement | null;
+  const codeInput = document.getElementById('acct-code') as HTMLInputElement | null;
+  const sendBtn = document.getElementById('acct-send-btn') as HTMLButtonElement | null;
+  const verifyBtn = document.getElementById('acct-verify-btn') as HTMLButtonElement | null;
+
+  let pendingEmail = '';
+
+  const money = (cents: number) =>
+    `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  function showError(msg: string) {
+    if (!alertEl) return;
+    alertEl.textContent = msg;
+    alertEl.hidden = !msg;
+  }
+
+  async function loadAccount() {
+    showError('');
+    try {
+      const res = await fetch('/api/account/');
+      const data = (await res.json().catch(() => null)) as {
+        signed_in?: boolean;
+        customer?: { email: string; first_name: string | null; last_name: string | null };
+        store_credit_cents?: number;
+        orders?: Array<{
+          number: string;
+          occurred_at: string;
+          total_cents: number;
+          lines: Array<{ title: string; quantity: number }>;
+        }>;
+      } | null;
+      if (loadingEl) loadingEl.hidden = true;
+      if (!data?.signed_in || !data.customer) {
+        if (loginEl) loginEl.hidden = false;
+        if (dashEl) dashEl.hidden = true;
+        return;
+      }
+      if (loginEl) loginEl.hidden = true;
+      if (dashEl) dashEl.hidden = false;
+
+      const fullName = [data.customer.first_name, data.customer.last_name].filter(Boolean).join(' ') || 'Sunny & Ranney Customer';
+      const whoEl = document.getElementById('acct-who');
+      const emailEl = document.getElementById('acct-who-email');
+      const creditEl = document.getElementById('acct-credit-amt');
+      if (whoEl) whoEl.textContent = fullName;
+      if (emailEl) emailEl.textContent = data.customer.email;
+      if (creditEl) creditEl.textContent = money(data.store_credit_cents ?? 0);
+
+      const listEl = document.getElementById('acct-orders-list');
+      const emptyEl = document.getElementById('acct-no-orders');
+      const orders = data.orders ?? [];
+      if (emptyEl) emptyEl.hidden = orders.length > 0;
+      if (listEl) {
+        listEl.replaceChildren();
+        for (const o of orders) {
+          const row = document.createElement('div');
+          row.className = 'acct-order-row';
+          const left = document.createElement('div');
+          const num = document.createElement('strong');
+          num.textContent = o.number;
+          left.appendChild(num);
+          const date = document.createElement('div');
+          date.className = 'sub';
+          date.textContent = new Date(o.occurred_at).toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          });
+          left.appendChild(date);
+          if (o.lines?.length) {
+            const items = document.createElement('div');
+            items.className = 'sub';
+            items.textContent = o.lines.map((l) => `${l.quantity}x ${l.title}`).join(', ');
+            left.appendChild(items);
+          }
+          const right = document.createElement('strong');
+          right.textContent = money(o.total_cents);
+          row.appendChild(left);
+          row.appendChild(right);
+          listEl.appendChild(row);
+        }
+      }
+    } catch {
+      if (loadingEl) loadingEl.hidden = true;
+      showError('Could not load your account right now.');
+    }
+  }
+
+  emailForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = emailInput?.value.trim() ?? '';
+    if (!email) return;
+    showError('');
+    if (sendBtn) sendBtn.disabled = true;
+    try {
+      const res = await fetch('/api/account/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'request_code', email }),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) {
+        showError(data?.error ?? 'Could not send sign-in code.');
+        return;
+      }
+      pendingEmail = email;
+      const sentNote = document.getElementById('acct-code-sent');
+      if (sentNote) sentNote.textContent = `We emailed a 6-digit sign-in code to ${email}. It expires in 10 minutes.`;
+      emailForm.hidden = true;
+      if (codeForm) codeForm.hidden = false;
+      codeInput?.focus();
+    } catch {
+      showError('Could not reach the server. Try again.');
+    } finally {
+      if (sendBtn) sendBtn.disabled = false;
+    }
+  });
+
+  codeForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const code = codeInput?.value.trim() ?? '';
+    if (!code) return;
+    showError('');
+    if (verifyBtn) verifyBtn.disabled = true;
+    try {
+      const res = await fetch('/api/account/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'verify_code', email: pendingEmail, code }),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) {
+        showError(data?.error ?? 'Code did not match.');
+        return;
+      }
+      if (nextUrl) {
+        window.location.href = nextUrl;
+        return;
+      }
+      await loadAccount();
+    } catch {
+      showError('Could not reach the server. Try again.');
+    } finally {
+      if (verifyBtn) verifyBtn.disabled = false;
+    }
+  });
+
+  document.getElementById('acct-back-btn')?.addEventListener('click', () => {
+    showError('');
+    if (codeForm) codeForm.hidden = true;
+    if (emailForm) emailForm.hidden = false;
+    emailInput?.focus();
+  });
+
+  document.getElementById('acct-signout-btn')?.addEventListener('click', async () => {
+    await fetch('/api/account/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'sign_out' }),
+    }).catch(() => null);
+    if (codeForm) codeForm.hidden = true;
+    if (emailForm) emailForm.hidden = false;
+    await loadAccount();
+  });
+
+  loadAccount();
+</script>
+
+<style>
+  .acct-shell [hidden] { display: none !important; }
+  .acct-shell { max-width: 820px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  .acct-shell h1 { margin: 0 0 0.35rem; font-size: clamp(1.75rem, 3vw, 2.25rem); }
+  .sub { color: #5c5750; margin: 0 0 1rem; }
+  .acct-alert { background: #fdf0ed; border: 1px solid #d9826c; color: #7a2614; padding: 0.875rem 1rem; border-radius: 10px; margin-bottom: 1rem; font-weight: 500; }
+  .acct-card { background: #fff; border: 1px solid #e6dfd5; border-radius: 14px; padding: 1.5rem; }
+  .acct-card h2 { margin: 0 0 0.5rem; font-size: 1.2rem; }
+  .acct-form { display: flex; flex-direction: column; gap: 1rem; max-width: 420px; }
+  .acct-field { display: flex; flex-direction: column; gap: 0.35rem; }
+  .acct-field label { font-size: 0.9rem; font-weight: 600; }
+  .acct-field input { border: 1px solid #cfc6b9; border-radius: 8px; padding: 0.7rem 0.85rem; font-size: 1rem; }
+  .acct-note { background: #f4f7f5; border: 1px solid #d2e0d7; border-radius: 8px; padding: 0.75rem; margin: 0; font-size: 0.9375rem; }
+  .acct-actions { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; }
+  .acct-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 1.25rem; border-radius: 999px; font-weight: 700; font-size: 0.95rem; text-decoration: none; border: 1px solid transparent; cursor: pointer; }
+  .acct-btn-primary { background: #1e2a38; color: #fff; }
+  .acct-btn-secondary { background: #f5f0e8; color: #1e2a38; border-color: #d6ccbe; }
+  .acct-top-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem; }
+  .acct-eyebrow { text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.78rem; font-weight: 700; color: #1a6580; margin: 0 0 0.35rem; }
+  .acct-big { font-size: 2rem; font-weight: 700; margin: 0.25rem 0 0.5rem; }
+  .acct-orders-card { margin-top: 1rem; }
+  .acct-orders { display: flex; flex-direction: column; gap: 0.75rem; }
+  .acct-order-row { display: flex; justify-content: space-between; gap: 1rem; padding-bottom: 0.75rem; border-bottom: 1px solid #efeae2; }
+  @media (max-width: 680px) {
+    .acct-top-grid { grid-template-columns: 1fr; }
+  }
+</style>

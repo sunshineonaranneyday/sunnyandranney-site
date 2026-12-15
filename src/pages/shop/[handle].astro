@@ -3,7 +3,7 @@ export const prerender = true;
 
 import Base from '@/layouts/Base.astro';
 import { cfImage, cfSrcset, SIZES } from '@/lib/images';
-import { getCollectionByHandle, getProductByHandle, getProducts, formatPriceShort as fmt, type Product, type ShopifyImage, type ProductVariant, type ProductMedia } from '@/lib/shopify';
+import { getCollectionByHandle, getProductByHandle, getProducts, formatPriceShort as fmt, type Product, type ShopifyImage, type ProductVariant, type ProductMedia } from '@/lib/storefront';
 import { getCollectionsStatic, getHeroStatic, getHoursStatic, formatHoursShort } from '@/lib/settings';
 
 // Shopify altText often carries raw filenames ("Screenshot2026....png", "IMG_1234").

@@ -1,0 +1,624 @@
+---
+import {
+  TAX_CLASS_OPTIONS,
+  centsToDollars,
+  type AdminCatalogMeta,
+  type AdminProductDetail,
+} from '@/lib/catalog';
+
+interface Props {
+  mode: 'create' | 'edit';
+  product?: AdminProductDetail | null;
+  meta: AdminCatalogMeta;
+}
+
+const { mode, product, meta } = Astro.props;
+const isEdit = mode === 'edit' && Boolean(product);
+const initialVariants = product?.variants?.length
+  ? product.variants
+  : [
+      {
+        title: 'Default Title',
+        sku: '',
+        barcode: '',
+        price_cents: 0,
+        compare_at_cents: null,
+        unit_cost_cents: null,
+        tax_class: 'standard' as const,
+        open_price: false,
+      },
+    ];
+const initialPhotos = product?.images?.length
+  ? product.images.map((i) => i.url)
+  : product?.thumbnail
+    ? [product.thumbnail]
+    : [];
+const initialTags = (product?.tags ?? []).filter((t) => t.toLowerCase() !== 'staff-picks' && t.toLowerCase() !== 'hide-online');
+const isStaffPick = (product?.tags ?? []).some((t) => t.toLowerCase() === 'staff-picks');
+---
+
+<form
+  id="product-editor-form"
+  class="prod-form"
+  data-mode={mode}
+  data-product-id={product?.id ?? ''}
+>
+  <div id="prod-error" class="form-error" role="alert" aria-live="polite"></div>
+
+  <div class="prod-layout">
+    <div class="prod-main">
+      <section class="card">
+        <h2 class="section-heading">Product details</h2>
+        <div class="field">
+          <label for="prod-title">Title</label>
+          <input
+            id="prod-title"
+            name="title"
+            type="text"
+            required
+            maxlength="250"
+            value={product?.title ?? ''}
+            placeholder="e.g., Oak Accent Chair - LVA"
+          />
+        </div>
+        <div class="field">
+          <label for="prod-handle">Web address handle</label>
+          <div class="handle-row">
+            <span class="muted small">/shop/</span>
+            <input
+              id="prod-handle"
+              name="handle"
+              type="text"
+              maxlength="160"
+              value={product?.handle ?? ''}
+              placeholder="auto-generated-from-title"
+            />
+            <span class="muted small">/</span>
+          </div>
+          <p class="muted small">
+            Leave blank on a new item to build it from the title. Changing an existing handle keeps a redirect from the old link.
+          </p>
+        </div>
+        <div class="field">
+          <label for="prod-description">Description</label>
+          <textarea
+            id="prod-description"
+            name="description"
+            rows="5"
+            placeholder="Dimensions, finish, fabric, and care notes shown on the website."
+          >{product?.description ?? ''}</textarea>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="section-heading">Photos</h2>
+            <p class="muted small">First photo is the main thumbnail on the website, registers, and weekly email.</p>
+          </div>
+          <label class="btn btn-secondary btn-small photo-upload-label">
+            Add photos
+            <input id="prod-photo-input" type="file" accept="image/*" multiple hidden />
+          </label>
+        </div>
+        <div id="prod-photos-grid" class="photos-grid"></div>
+        <p id="prod-photos-empty" class="muted small" hidden={initialPhotos.length > 0}>
+          No photos yet. Upload one or more JPG, PNG, or WebP photos from your phone or computer.
+        </p>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="section-heading">Pricing, tax &amp; variants</h2>
+            <p class="muted small">Saving updates the register price book right away.</p>
+          </div>
+          <button type="button" id="add-variant-btn" class="btn btn-secondary btn-small">Add variant</button>
+        </div>
+
+        <div id="variants-list" class="variants-list">
+          {
+            initialVariants.map((v, idx) => (
+              <div class="variant-card" data-variant-row data-variant-id={v.id ?? ''}>
+                <div class="variant-top">
+                  <strong class="variant-index">Variant {idx + 1}</strong>
+                  <div class="variant-top-right">
+                    {isEdit && (
+                      <span class="muted small">
+                        Store: {v.stock_store ?? 0} · Warehouse: {v.stock_warehouse ?? 0}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-small"
+                      data-remove-variant
+                      hidden={initialVariants.length <= 1}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+                <div class="ops-grid-3">
+                  <div class="field">
+                    <label>Option / variant title</label>
+                    <input type="text" data-v-title value={v.title} required />
+                  </div>
+                  <div class="field">
+                    <label>Price ($)</label>
+                    <input
+                      type="text"
+                      inputmode="decimal"
+                      data-v-price
+                      value={v.price_cents > 0 ? centsToDollars(v.price_cents) : ''}
+                      placeholder="0.00"
+                      required
+                    />
+                  </div>
+                  <div class="field">
+                    <label>Compare-at price ($)</label>
+                    <input
+                      type="text"
+                      inputmode="decimal"
+                      data-v-compare
+                      value={centsToDollars(v.compare_at_cents)}
+                      placeholder="Optional sale strike-through"
+                    />
+                  </div>
+                </div>
+                <div class="ops-grid-3">
+                  <div class="field">
+                    <label>Unit cost ($)</label>
+                    <input
+                      type="text"
+                      inputmode="decimal"
+                      data-v-cost
+                      value={centsToDollars(v.unit_cost_cents)}
+                      placeholder="Wholesale cost"
+                    />
+                  </div>
+                  <div class="field">
+                    <label>SKU</label>
+                    <input type="text" data-v-sku value={v.sku} placeholder="Optional SKU" />
+                  </div>
+                  <div class="field">
+                    <label>Barcode</label>
+                    <input type="text" data-v-barcode value={v.barcode} placeholder="UPC or store barcode" />
+                  </div>
+                </div>
+                <div class="ops-grid-2">
+                  <div class="field">
+                    <label>Tax class</label>
+                    <select data-v-tax>
+                      {TAX_CLASS_OPTIONS.map((opt) => (
+                        <option value={opt.value} selected={v.tax_class === opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div class="field checkbox-align">
+                    <label class="check-row">
+                      <input type="checkbox" data-v-open-price checked={v.open_price} />
+                      <span>Open-priced item (cashier enters price at register)</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            ))
+          }
+        </div>
+      </section>
+    </div>
+
+    <aside class="prod-side">
+      <section class="card">
+        <h2 class="section-heading">Status &amp; channels</h2>
+        <div class="field">
+          <label for="prod-status">Status</label>
+          <select id="prod-status" name="status">
+            <option value="published" selected={(product?.status ?? 'published') === 'published'}>Active</option>
+            <option value="draft" selected={product?.status === 'draft'}>Draft (hidden)</option>
+          </select>
+        </div>
+        <div class="check-group">
+          <label class="check-row">
+            <input id="prod-website" type="checkbox" checked={product ? product.website : true} />
+            <span>Sell on website (sunnyandranney.com)</span>
+          </label>
+          <label class="check-row">
+            <input id="prod-pos" type="checkbox" checked={product ? product.pos : true} />
+            <span>Sell on registers</span>
+          </label>
+          <label class="check-row">
+            <input id="prod-staff-pick" type="checkbox" checked={isStaffPick} />
+            <span>Mark as Staff Pick on website</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2 class="section-heading">Vendor &amp; organization</h2>
+        <div class="field">
+          <label for="prod-vendor">Primary vendor</label>
+          <select id="prod-vendor" name="vendor_id">
+            <option value="">No vendor selected</option>
+            {meta.vendors.map((v) => (
+              <option value={v.id} selected={product?.vendor_id === v.id}>
+                {v.code ? `${v.name} (${v.code})` : v.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div class="field">
+          <label for="prod-collection">Collection / room</label>
+          <select id="prod-collection" name="collection_id">
+            <option value="">None</option>
+            {meta.collections.map((c) => (
+              <option value={c.id} selected={product?.collection_id === c.id}>
+                {c.title}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div class="field">
+          <label for="prod-type">Product type</label>
+          <input
+            id="prod-type"
+            name="product_type"
+            type="text"
+            list="product-types-list"
+            value={product?.product_type ?? ''}
+            placeholder="e.g., Accent Chairs, Pillows, Lamps"
+          />
+          <datalist id="product-types-list">
+            {meta.product_types.map((t) => (
+              <option value={t.value} />
+            ))}
+          </datalist>
+        </div>
+        <div class="field">
+          <label for="prod-category">Subcategory</label>
+          <input
+            id="prod-category"
+            name="category"
+            type="text"
+            value={product?.category ?? ''}
+            placeholder="Optional subcategory filter"
+          />
+        </div>
+        <div class="field">
+          <label for="prod-tags">Tags (comma separated)</label>
+          <input
+            id="prod-tags"
+            name="tags"
+            type="text"
+            value={initialTags.join(', ')}
+            placeholder="e.g., new-arrival, coastal"
+          />
+        </div>
+      </section>
+
+      <section class="card actions-card">
+        <button type="submit" id="prod-save-btn" class="btn btn-primary btn-full">
+          {isEdit ? 'Save product' : 'Create product'}
+        </button>
+        {isEdit && (
+          <button type="button" id="prod-archive-btn" class="btn btn-ghost btn-full">
+            Archive product (hide from store)
+          </button>
+        )}
+      </section>
+    </aside>
+  </div>
+</form>
+
+<script is:inline type="application/json" id="prod-initial-photos" set:html={JSON.stringify(initialPhotos)} />
+
+<script>
+  import { dollarsToCents, slugifyHandle } from '@/lib/catalog';
+  import { photoAsBase64 } from '@/lib/shrink-photo';
+  import { toast } from '@/lib/admin/shell';
+
+  type PhotoEntry =
+    | { kind: 'url'; url: string }
+    | { kind: 'upload'; preview: string; type: 'image/jpeg' | 'image/png' | 'image/webp'; data: string };
+
+  const form = document.getElementById('product-editor-form') as HTMLFormElement | null;
+  const errEl = document.getElementById('prod-error');
+  const titleInput = document.getElementById('prod-title') as HTMLInputElement | null;
+  const handleInput = document.getElementById('prod-handle') as HTMLInputElement | null;
+  const photosGrid = document.getElementById('prod-photos-grid');
+  const photosEmpty = document.getElementById('prod-photos-empty');
+  const photoInput = document.getElementById('prod-photo-input') as HTMLInputElement | null;
+  const variantsList = document.getElementById('variants-list');
+  const addVariantBtn = document.getElementById('add-variant-btn');
+  const saveBtn = document.getElementById('prod-save-btn') as HTMLButtonElement | null;
+  const archiveBtn = document.getElementById('prod-archive-btn') as HTMLButtonElement | null;
+
+  const initialUrls: string[] = (() => {
+    try {
+      return JSON.parse(document.getElementById('prod-initial-photos')?.textContent ?? '[]');
+    } catch {
+      return [];
+    }
+  })();
+
+  let photos: PhotoEntry[] = initialUrls.map((url) => ({ kind: 'url', url }));
+  let handleTouched = Boolean(handleInput?.value.trim());
+
+  handleInput?.addEventListener('input', () => {
+    handleTouched = Boolean(handleInput.value.trim());
+  });
+  titleInput?.addEventListener('input', () => {
+    if (form?.dataset.mode === 'create' && !handleTouched && handleInput) {
+      handleInput.value = slugifyHandle(titleInput.value);
+    }
+  });
+
+  function renderPhotos() {
+    if (!photosGrid || !photosEmpty) return;
+    photosGrid.replaceChildren();
+    photosEmpty.hidden = photos.length > 0;
+    photos.forEach((entry, idx) => {
+      const card = document.createElement('div');
+      card.className = 'photo-tile';
+
+      const img = document.createElement('img');
+      img.src = entry.kind === 'url' ? entry.url : entry.preview;
+      img.alt = idx === 0 ? 'Main product photo' : `Product photo ${idx + 1}`;
+      card.appendChild(img);
+
+      const bar = document.createElement('div');
+      bar.className = 'photo-tile-bar';
+
+      if (idx === 0) {
+        const mainTag = document.createElement('span');
+        mainTag.className = 'badge badge-approved';
+        mainTag.textContent = 'Main';
+        bar.appendChild(mainTag);
+      } else {
+        const makeMain = document.createElement('button');
+        makeMain.type = 'button';
+        makeMain.className = 'btn btn-ghost btn-small';
+        makeMain.textContent = 'Set main';
+        makeMain.addEventListener('click', () => {
+          const [picked] = photos.splice(idx, 1);
+          photos.unshift(picked);
+          renderPhotos();
+        });
+        bar.appendChild(makeMain);
+      }
+
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'btn btn-ghost btn-small';
+      rm.textContent = 'Remove';
+      rm.addEventListener('click', () => {
+        photos.splice(idx, 1);
+        renderPhotos();
+      });
+      bar.appendChild(rm);
+
+      card.appendChild(bar);
+      photosGrid.appendChild(card);
+    });
+  }
+
+  renderPhotos();
+
+  photoInput?.addEventListener('change', async () => {
+    const files = Array.from(photoInput.files ?? []);
+    if (!files.length) return;
+    if (errEl) errEl.textContent = '';
+    for (const file of files) {
+      if (photos.length >= 12) break;
+      try {
+        const shrunk = await photoAsBase64(file, 1_400_000);
+        photos.push({
+          kind: 'upload',
+          type: shrunk.type,
+          data: shrunk.data,
+          preview: `data:${shrunk.type};base64,${shrunk.data}`,
+        });
+      } catch (err) {
+        if (errEl) errEl.textContent = err instanceof Error ? err.message : 'Could not read that photo.';
+      }
+    }
+    photoInput.value = '';
+    renderPhotos();
+  });
+
+  function updateVariantNumbers() {
+    if (!variantsList) return;
+    const rows = Array.from(variantsList.querySelectorAll<HTMLElement>('[data-variant-row]'));
+    rows.forEach((row, idx) => {
+      const label = row.querySelector('.variant-index');
+      if (label) label.textContent = `Variant ${idx + 1}`;
+      const rm = row.querySelector<HTMLButtonElement>('[data-remove-variant]');
+      if (rm) rm.hidden = rows.length <= 1;
+    });
+  }
+
+  variantsList?.addEventListener('click', (e) => {
+    const rm = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-remove-variant]');
+    if (!rm) return;
+    rm.closest('[data-variant-row]')?.remove();
+    updateVariantNumbers();
+  });
+
+  addVariantBtn?.addEventListener('click', () => {
+    if (!variantsList) return;
+    const first = variantsList.querySelector<HTMLElement>('[data-variant-row]');
+    if (!first) return;
+    const clone = first.cloneNode(true) as HTMLElement;
+    clone.dataset.variantId = '';
+    const titleEl = clone.querySelector<HTMLInputElement>('[data-v-title]');
+    if (titleEl) titleEl.value = '';
+    const skuEl = clone.querySelector<HTMLInputElement>('[data-v-sku]');
+    if (skuEl) skuEl.value = '';
+    const barcodeEl = clone.querySelector<HTMLInputElement>('[data-v-barcode]');
+    if (barcodeEl) barcodeEl.value = '';
+    const openEl = clone.querySelector<HTMLInputElement>('[data-v-open-price]');
+    if (openEl) openEl.checked = false;
+    variantsList.appendChild(clone);
+    updateVariantNumbers();
+    titleEl?.focus();
+  });
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!saveBtn) return;
+    if (errEl) errEl.textContent = '';
+
+    const title = titleInput?.value.trim() ?? '';
+    if (title.length < 2) {
+      if (errEl) errEl.textContent = 'Enter a product title.';
+      return;
+    }
+
+    const variantRows = Array.from(document.querySelectorAll<HTMLElement>('[data-variant-row]'));
+    const variants: Array<Record<string, unknown>> = [];
+    for (const [idx, row] of variantRows.entries()) {
+      const vTitle = row.querySelector<HTMLInputElement>('[data-v-title]')?.value.trim() || 'Default Title';
+      const priceRaw = row.querySelector<HTMLInputElement>('[data-v-price]')?.value ?? '';
+      const priceCents = dollarsToCents(priceRaw);
+      if (priceCents === null) {
+        if (errEl) errEl.textContent = `Variant ${idx + 1}: enter a valid price in dollars.`;
+        return;
+      }
+      const compareRaw = row.querySelector<HTMLInputElement>('[data-v-compare]')?.value ?? '';
+      const compareCents = compareRaw.trim() ? dollarsToCents(compareRaw) : null;
+      if (compareRaw.trim() && compareCents === null) {
+        if (errEl) errEl.textContent = `Variant ${idx + 1}: compare-at price must be a valid dollar amount.`;
+        return;
+      }
+      const costRaw = row.querySelector<HTMLInputElement>('[data-v-cost]')?.value ?? '';
+      const costCents = costRaw.trim() ? dollarsToCents(costRaw) : null;
+      if (costRaw.trim() && costCents === null) {
+        if (errEl) errEl.textContent = `Variant ${idx + 1}: unit cost must be a valid dollar amount.`;
+        return;
+      }
+      variants.push({
+        ...(row.dataset.variantId ? { id: row.dataset.variantId } : {}),
+        title: vTitle,
+        sku: row.querySelector<HTMLInputElement>('[data-v-sku]')?.value.trim() || null,
+        barcode: row.querySelector<HTMLInputElement>('[data-v-barcode]')?.value.trim() || null,
+        price_cents: priceCents,
+        compare_at_cents: compareCents,
+        unit_cost_cents: costCents,
+        tax_class: (row.querySelector('[data-v-tax]') as HTMLSelectElement | null)?.value || 'standard',
+        open_price: Boolean(row.querySelector<HTMLInputElement>('[data-v-open-price]')?.checked),
+      });
+    }
+
+    const tagsRaw = (document.getElementById('prod-tags') as HTMLInputElement | null)?.value ?? '';
+    const tags = tagsRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if ((document.getElementById('prod-staff-pick') as HTMLInputElement | null)?.checked) {
+      if (!tags.some((t) => t.toLowerCase() === 'staff-picks')) tags.push('staff-picks');
+    }
+
+    const payload = {
+      title,
+      handle: handleInput?.value.trim() || undefined,
+      description: (document.getElementById('prod-description') as HTMLTextAreaElement | null)?.value ?? '',
+      status: (document.getElementById('prod-status') as HTMLSelectElement | null)?.value || 'published',
+      vendor_id: (document.getElementById('prod-vendor') as HTMLSelectElement | null)?.value || null,
+      collection_id: (document.getElementById('prod-collection') as HTMLSelectElement | null)?.value || null,
+      product_type: (document.getElementById('prod-type') as HTMLInputElement | null)?.value.trim() || null,
+      category: (document.getElementById('prod-category') as HTMLInputElement | null)?.value.trim() || null,
+      website: Boolean((document.getElementById('prod-website') as HTMLInputElement | null)?.checked),
+      pos: Boolean((document.getElementById('prod-pos') as HTMLInputElement | null)?.checked),
+      tags,
+      photos: photos.map((p) => (p.kind === 'url' ? { url: p.url } : { upload: { type: p.type, data: p.data } })),
+      variants,
+    };
+
+    const isEditMode = form.dataset.mode === 'edit' && form.dataset.productId;
+    const url = isEditMode
+      ? `/api/admin/medusa/catalog/products/${encodeURIComponent(form.dataset.productId!)}/`
+      : '/api/admin/medusa/catalog/products/';
+
+    const prevText = saveBtn.textContent;
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Saving...';
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => null)) as { product?: { id: string }; error?: string } | null;
+      if (!res.ok) {
+        if (errEl) errEl.textContent = data?.error ?? `Save failed (${res.status})`;
+        return;
+      }
+      toast(isEditMode ? 'Product saved and register price book updated.' : 'Product created.');
+      if (!isEditMode && data?.product?.id) {
+        window.location.href = `/admin/products/${encodeURIComponent(data.product.id)}/`;
+      } else {
+        window.location.reload();
+      }
+    } catch {
+      if (errEl) errEl.textContent = 'Could not reach the server. Try again.';
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = prevText;
+    }
+  });
+
+  archiveBtn?.addEventListener('click', async () => {
+    const id = form?.dataset.productId;
+    if (!id) return;
+    if (!window.confirm('Archive this product? It will move to Draft and come off the website and registers.')) return;
+    archiveBtn.disabled = true;
+    try {
+      const res = await fetch(`/api/admin/medusa/catalog/products/${encodeURIComponent(id)}/archive/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) {
+        if (errEl) errEl.textContent = data?.error ?? 'Could not archive product.';
+        return;
+      }
+      toast('Product archived.');
+      window.location.href = '/admin/products/';
+    } catch {
+      if (errEl) errEl.textContent = 'Could not reach the server.';
+    } finally {
+      archiveBtn.disabled = false;
+    }
+  });
+</script>
+
+<style>
+  .prod-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 1rem; align-items: start; }
+  .prod-main, .prod-side { display: flex; flex-direction: column; gap: 1rem; }
+  .section-heading { font-size: 1rem; font-weight: 700; margin: 0 0 0.75rem; }
+  .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
+  .card-head .section-heading { margin-bottom: 0.125rem; }
+  .handle-row { display: flex; align-items: center; gap: 0.375rem; }
+  .handle-row input { flex: 1 1 auto; }
+  .photo-upload-label { cursor: pointer; }
+  .photos-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 0.75rem; margin-top: 0.5rem; }
+  .photo-tile { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--sunk); display: flex; flex-direction: column; }
+  .photo-tile img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+  .photo-tile-bar { display: flex; justify-content: space-between; align-items: center; gap: 0.25rem; padding: 0.375rem; background: var(--bg); }
+  .variants-list { display: flex; flex-direction: column; gap: 0.875rem; }
+  .variant-card { border: 1px solid var(--line); border-radius: 10px; padding: 0.875rem; background: var(--sunk); }
+  .variant-top { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.625rem; flex-wrap: wrap; }
+  .variant-top-right { display: flex; align-items: center; gap: 0.5rem; }
+  .check-group { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.75rem; }
+  .check-row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.9375rem; cursor: pointer; text-transform: none; letter-spacing: normal; font-weight: 500; color: var(--ink); }
+  .check-row input { width: 18px; height: 18px; flex: 0 0 auto; }
+  .checkbox-align { display: flex; align-items: flex-end; padding-bottom: 0.5rem; }
+  .actions-card { display: flex; flex-direction: column; gap: 0.5rem; }
+  .btn-full { width: 100%; justify-content: center; }
+  @media (max-width: 900px) {
+    .prod-layout { grid-template-columns: 1fr; }
+  }
+</style>
