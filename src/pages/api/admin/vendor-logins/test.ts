@@ -9,8 +9,8 @@ import { PortalError } from '@/lib/vendor-portals/session.mjs';
 export const prerender = false;
 
 /**
- * Signs in to a vendor's dealer portal with its saved login and reads one page, so a manager
- * knows the login works. Sends back what the portal showed, never the login. A portal that
+ * Signs in to a vendor's dealer portal with its saved login and reads its news and stock
+ * lists, so a manager knows the login works and sees what the vendor can't supply. Sends back what the portal showed, never the login. A portal that
  * says no is an answer (200, ok: false); one that can't be reached is a 502.
  */
 export const POST: APIRoute = async (context) => {
@@ -45,6 +45,8 @@ export const POST: APIRoute = async (context) => {
     return json({ ok: true, ...(await test(login)) });
   } catch (err) {
     if (err instanceof PortalError) return json({ ok: false, error: err.message });
+    // Anything else is a bug or a dead network: log it (never the login) and keep the message plain.
+    console.error(`vendor portal test for ${vendor.code} failed`, err instanceof Error ? err.stack : err);
     return json({ ok: false, error: `${vendor.name}’s portal couldn’t be reached. Try again in a minute.` }, 502);
   }
 };

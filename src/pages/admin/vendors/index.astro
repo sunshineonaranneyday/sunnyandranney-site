@@ -386,7 +386,8 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
   const testButton = document.getElementById('l-test') as HTMLButtonElement | null;
   const testResult = document.getElementById('l-result') as HTMLElement;
   const testHint = document.getElementById('l-test-hint') as HTMLElement;
-  function showResult(ok: boolean, message: string, items: string[] = []) {
+  type Section = { title: string; summary: string; lines: string[]; state: 'ok' | 'unread' | 'missing' | 'problem' };
+  function showResult(ok: boolean, message: string, items: string[] = [], sections: Section[] = []) {
     testResult.replaceChildren();
     testResult.classList.toggle('good', ok);
     testResult.classList.toggle('form-error', !ok);
@@ -395,7 +396,7 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
     testResult.appendChild(line);
     if (ok && items.length) {
       const intro = document.createElement('p');
-      intro.textContent = 'The portal’s news right now:';
+      intro.textContent = sections.length ? 'Other news:' : 'The portal’s news right now:';
       const list = document.createElement('ul');
       for (const item of items) {
         const li = document.createElement('li');
@@ -404,6 +405,31 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
       }
       testResult.appendChild(intro);
       testResult.appendChild(list);
+    }
+    // Each stock list shows its name and a line; one with codes folds open to them.
+    for (const section of ok ? sections : []) {
+      const box = document.createElement(section.lines.length ? 'details' : 'div');
+      box.className = `stock-list ${section.state}`;
+      const head = document.createElement(section.lines.length ? 'summary' : 'div');
+      head.className = 'stock-head';
+      const name = document.createElement('strong');
+      name.textContent = section.title;
+      const count = document.createElement('span');
+      count.className = 'count';
+      count.textContent = section.summary;
+      head.appendChild(name);
+      head.appendChild(count);
+      box.appendChild(head);
+      if (section.lines.length) {
+        const list = document.createElement('ul');
+        for (const text of section.lines) {
+          const li = document.createElement('li');
+          li.textContent = text;
+          list.appendChild(li);
+        }
+        box.appendChild(list);
+      }
+      testResult.appendChild(box);
     }
     testResult.hidden = false;
   }
@@ -436,7 +462,7 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
     const controller = new AbortController();
     testing = controller;
     testButton.disabled = true;
-    testButton.textContent = 'Signing in…';
+    testButton.textContent = 'Signing in and reading…';
     showResult(true, `Signing in to ${vendorName}’s portal…`);
     testResult.classList.remove('good');
     try {
@@ -446,9 +472,9 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
         body: JSON.stringify({ vendor_id: vendorId }),
         signal: controller.signal,
       });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; items?: string[]; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; items?: string[]; sections?: Section[]; error?: string };
       if (testing !== controller || editing !== vendorId) return;
-      if (data.ok) showResult(true, data.message ?? 'Signed in.', data.items ?? []);
+      if (data.ok) showResult(true, data.message ?? 'Signed in.', data.items ?? [], data.sections ?? []);
       else showResult(false, data.error ?? 'The test didn’t run.');
     } catch {
       if (testing !== controller || editing !== vendorId) return;
@@ -512,9 +538,24 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
   .test-result { margin-top: 0.75rem; padding: 0.75rem 1rem; border-radius: var(--r-sm); background: var(--sunk); font-size: 0.875rem; animation: result-in 0.2s var(--ease); }
   .test-result.good { background: var(--sage-soft); color: var(--sage); }
   .test-result.form-error { background: var(--red-soft); color: var(--red); margin-bottom: 0; }
-  .test-result p { margin: 0 0 0.375rem; }
-  .test-result p:last-child { margin-bottom: 0; }
-  .test-result ul { margin: 0; padding-left: 1.25rem; }
+  /* The result's contents are built in the browser, so they need :global() to be styled. */
+  .test-result :global(p) { margin: 0 0 0.375rem; }
+  .test-result :global(p:last-child) { margin-bottom: 0; }
+  .test-result :global(ul) { margin: 0.25rem 0 0; padding-left: 1.25rem; }
+  .test-result :global(.stock-list) { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid color-mix(in srgb, var(--sage) 20%, transparent); color: var(--ink); }
+  /* Name over its line, both past the fold marker, which sits in its own column. */
+  .test-result :global(.stock-head) { display: grid; grid-template-columns: 1.125rem 1fr; column-gap: 0.25rem; line-height: 1.45; list-style: none; }
+  .test-result :global(summary.stock-head) { cursor: pointer; }
+  .test-result :global(summary.stock-head::-webkit-details-marker) { display: none; }
+  .test-result :global(.stock-head::before) { content: ''; grid-row: 1; }
+  .test-result :global(summary.stock-head::before) { content: '▸'; color: var(--ink-3); }
+  .test-result :global(details[open] > summary.stock-head::before) { content: '▾'; }
+  .test-result :global(.stock-head strong) { grid-column: 2; }
+  .test-result :global(.stock-head .count) { grid-column: 2; color: var(--ink-2); }
+  .test-result :global(.stock-list.missing .count) { color: var(--ink-3); }
+  .test-result :global(.stock-list.problem .count),
+  .test-result :global(.stock-list.unread .count) { color: var(--red); }
+  .test-result :global(.stock-list ul) { margin-left: 1.375rem; color: var(--ink-2); line-height: 1.5; }
   @keyframes result-in { from { opacity: 0; } to { opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { .test-result { animation: none; } }
   .password-field { position: relative; }
