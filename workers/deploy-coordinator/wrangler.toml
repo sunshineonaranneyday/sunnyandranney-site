@@ -20,3 +20,5 @@ crons = ["0 8 * * *"]
 
 [vars]
 SITE_SYNC_URL = "https://sunnyandranney.com/api/sync-products/"
+# Signs in to each vendor portal with a saved login and sends the register its lists.
+SITE_PORTALS_URL = "https://sunnyandranney.com/api/vendor-portals-nightly/"
