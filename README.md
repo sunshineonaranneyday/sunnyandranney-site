@@ -223,6 +223,7 @@ the team's password manager. A username can be saved first: the vendor then show
 | Setting | What it is |
 |---|---|
 | `VENDOR_LOGIN_KEY` | `openssl rand -base64 32`. Encrypts portal passwords in D1. Store it as a secret. Changing it means retyping every password |
+| `VENDOR_LOGIN_READ_KEY` | `openssl rand -base64 32`, set once here and in Medusa Cloud with the same value. Medusa sends it to `/api/vendor-login` to get a vendor's saved login when it reads that vendor, so passwords change on Admin > Vendors alone |
 
 Run these once against the remote database, in order, before deploying the code that needs them:
 
