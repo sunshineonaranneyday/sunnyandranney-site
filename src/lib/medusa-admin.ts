@@ -36,6 +36,12 @@ export const MEDUSA_PATH = /^(purchasing|warehouse|labels|reports|printers|opera
 export const OWNER_MEDUSA_PATH = /^giving\/zeffy\/?$/;
 
 /**
+ * Where the admin sends what a vendor's dealer portal lists (turned off, dropped), from its
+ * own server-side portal check and never through the general proxy.
+ */
+export const PORTAL_MEDUSA_PATH = /^vendor-catalogs\/[A-Z0-9]{2,8}\/portal-lists\/?$/;
+
+/**
  * How long Medusa gets. A store buy hosts its photos and, until the flip, makes the product in
  * Shopify before it's received, so it gets longer. Emailing an order waits up to 15 seconds for the mail service, so
  * asking for less than that plus Medusa's own work would give up on emails that went.
@@ -57,7 +63,7 @@ export async function medusaFetch(
   if (!medusaConfigured(env)) {
     throw new MedusaProblem('The admin isn’t connected to Medusa yet. Set MEDUSA_BACKEND_URL and MEDUSA_ADMIN_KEY.', 503);
   }
-  if (!MEDUSA_PATH.test(path) && !OWNER_MEDUSA_PATH.test(path)) {
+  if (!MEDUSA_PATH.test(path) && !OWNER_MEDUSA_PATH.test(path) && !PORTAL_MEDUSA_PATH.test(path)) {
     throw new MedusaProblem(`Not an admin path the admin may use: ${path}`, 400);
   }
   const base = env.MEDUSA_BACKEND_URL!.replace(/\/+$/, '');

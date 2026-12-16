@@ -24,11 +24,45 @@ export const openPassword = (sealed, vendorId, base64Key) =>
 export async function listLogins(db) {
   const { results } = await db
     .prepare(
-      `SELECT vendor_id, vendor_name, username, password_sealed IS NOT NULL AS has_password, updated_at, updated_by
+      `SELECT vendor_id, vendor_name, username, password_sealed IS NOT NULL AS has_password, updated_at, updated_by,
+              checked_at, check_ok, check_note
        FROM vendor_logins ORDER BY vendor_name`,
     )
     .all();
-  return results.map((row) => ({ ...row, has_password: Boolean(row.has_password) }));
+  return results.map((row) => ({ ...row, has_password: Boolean(row.has_password), check_ok: row.check_ok == null ? null : Boolean(row.check_ok) }));
+}
+
+/**
+ * How a vendor's portal check just went, for Admin > Vendors: ok with what the register now
+ * shows, or the problem in plain words. Only for a vendor with a saved login.
+ */
+export async function recordCheck(db, vendorId, { ok, note }, now = new Date()) {
+  await db
+    .prepare('UPDATE vendor_logins SET checked_at = ?, check_ok = ?, check_note = ? WHERE vendor_id = ?')
+    .bind(now.toISOString(), ok ? 1 : 0, String(note ?? '').slice(0, 500), String(vendorId ?? ''))
+    .run();
+}
+
+/** A check is overdue when the nightly run hasn't reached the vendor in a day and a half. */
+export const CHECK_OVERDUE_MS = 36 * 60 * 60 * 1000;
+
+/**
+ * The portals a manager should look at: a login with a password whose last check failed, or
+ * that hasn't been checked in a day and a half. `portalCodes` maps vendor ids the admin can
+ * check to their names.
+ * @param {{ vendor_id: string, has_password: boolean, checked_at: string | null, check_ok: boolean | null, check_note: string | null }[]} logins
+ * @param {Map<string, string>} portalVendors vendor id → name, for vendors whose portal the admin reads
+ */
+export function portalsToLookAt(logins, portalVendors, now = new Date()) {
+  return logins
+    .filter((l) => l.has_password && portalVendors.has(l.vendor_id))
+    .flatMap((l) => {
+      const name = portalVendors.get(l.vendor_id);
+      if (!l.checked_at) return [{ vendor_id: l.vendor_id, name, problem: 'hasn’t been checked yet' }];
+      if (l.check_ok === false) return [{ vendor_id: l.vendor_id, name, problem: l.check_note || 'its last check failed' }];
+      if (now.getTime() - Date.parse(l.checked_at) > CHECK_OVERDUE_MS) return [{ vendor_id: l.vendor_id, name, problem: 'hasn’t been checked in over a day' }];
+      return [];
+    });
 }
 
 /**

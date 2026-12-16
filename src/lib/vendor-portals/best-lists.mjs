@@ -291,3 +291,45 @@ export function describeLists(lists) {
     return { title, summary, lines, state: d.unread.length ? 'unread' : 'ok' };
   });
 }
+
+/**
+ * What the register needs from the lists, for Medusa (POST vendor-catalogs/BHF/portal-lists):
+ * every style turned off for now with Best's words for when it's back, and every model
+ * dropped at a Market. A part whose list couldn't be read is left out, so Medusa keeps what it
+ * had. Dropped only ever adds in Medusa, so a Market's post Best has taken down (missing)
+ * sends nothing new and brings nothing back. Fabrics aren't sent: the register lists frames,
+ * and a fabric is picked at the order.
+ */
+export function registerLists(lists) {
+  const out = {};
+  const off = lists.find((l) => l.key === 'models_off');
+  if (off?.data) {
+    out.off = off.data.off.map((m) => ({ codes: m.codes, back: m.eta || null }));
+  }
+  const dropped = lists.filter((l) => l.key === 'models_dropped' && l.data);
+  if (dropped.length) {
+    out.dropped = [...new Set(dropped.flatMap((l) => l.data.dropped.flatMap((m) => expandCode(m.code))))];
+  }
+  return out;
+}
+
+const styles = (n) => (n === 1 ? '1 style' : `${n} styles`);
+
+/** One line for a manager on what the register shows now, from Medusa's answer. */
+export function describeRegister(outcome) {
+  const parts = [];
+  if (outcome.off) {
+    const { listed, matched } = outcome.off;
+    parts.push(
+      listed === 0
+        ? 'Nothing is on Best’s turned-off list, so every Best style can be ordered.'
+        : `${matched === 0 ? 'None' : matched} of the ${styles(listed)} on Best’s turned-off list ${matched === 1 ? 'is' : 'are'} for sale there${matched ? ', marked “Off”' : ''}.`,
+    );
+  }
+  if (outcome.dropped) {
+    const { listed, matched } = outcome.dropped;
+    parts.push(`${matched === 0 ? 'None' : matched} of the ${listed} dropped models ${matched === 1 ? 'was' : 'were'} for sale there${matched ? ', and now they’re hidden' : ''}.`);
+  }
+  if (!parts.length) return 'The register wasn’t changed.';
+  return `On the register: ${parts.join(' ')}`;
+}
