@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DROPPED_COVERS, DROPPED_MODELS, FABRICS, MODEL_ROWS, MODELS, page, paras, table } from './best-fixtures.mjs';
-import { describeLists, expandCode, readDroppedCovers, readDroppedModels, readTurnedOffFabrics, readTurnedOffModels } from './best-lists.mjs';
+import { describeRegister, registerLists, describeLists, expandCode, readDroppedCovers, readDroppedModels, readTurnedOffFabrics, readTurnedOffModels } from './best-lists.mjs';
 
 test('expands the styles Best writes together, and leaves other slashes alone', () => {
   assert.deepEqual(expandCode('S100CI4DW/E/HB'), ['S100CI4DW', 'S100CI4E', 'S100CI4HB']);
@@ -110,3 +110,42 @@ test('describes each list in a line, with its codes grouped', () => {
   assert.deepEqual([covers.title, covers.state], ['Covers dropped at the last Market', 'missing']);
 });
 
+
+test('sends the register every turned-off style, expanded, with Best’s words for when, and every dropped model', () => {
+  const lists = [
+    { key: 'models_off', title: 'Temporarily Turned Off Models', data: readTurnedOffModels(MODELS) },
+    { key: 'fabrics_off', title: 'Temporarily Turned Off Fabric/Bundles', data: readTurnedOffFabrics(FABRICS) },
+    { key: 'models_dropped', title: 'Dropped Models High Point Fall 2026', data: readDroppedModels(DROPPED_MODELS) },
+    { key: 'covers_dropped', title: 'Dropped Covers High Point Fall 2026', data: readDroppedCovers(DROPPED_COVERS) },
+  ];
+  const sent = registerLists(lists);
+  assert.deepEqual(sent.off[0], { codes: ['2908DW'], back: 'Mid December' });
+  // Medusa decides which words give no time ("NO ETA"); the admin sends Best's own.
+  assert.deepEqual(sent.off.find((o) => o.codes.length === 3), { codes: ['S100CI4DW', 'S100CI4E', 'S100CI4HB'], back: 'NO ETA' });
+  assert.deepEqual(sent.dropped, ['C30', '9830/1', '1AI85', '4030', '9830/2', '4L88', '9N44']);
+  assert.equal('fabrics' in sent, false);
+});
+
+test('a list it couldn’t read, or a Market post Best took down, sends nothing for that part', () => {
+  assert.deepEqual(
+    registerLists([
+      { key: 'models_off', title: 'x', problem: 'Couldn’t open it.' },
+      { key: 'models_dropped', title: null, missing: 'Best hasn’t posted one since the last Market.' },
+    ]),
+    {},
+  );
+  const fall = { key: 'models_dropped', title: 'Dropped Models High Point Fall 2026', data: readDroppedModels(DROPPED_MODELS) };
+  assert.equal(registerLists([fall, { key: 'models_dropped', title: 'y', problem: 'bad' }]).dropped.length, 7);
+});
+
+test('says plainly what the register shows now', () => {
+  assert.equal(
+    describeRegister({ off: { listed: 16, matched: 3 }, dropped: { listed: 7, matched: 0 } }),
+    'On the register: 3 of the 16 styles on Best’s turned-off list are for sale there, marked “Off”. None of the 7 dropped models were for sale there.',
+  );
+  assert.equal(
+    describeRegister({ off: { listed: 16, matched: 1 }, dropped: { listed: 7, matched: 2 } }),
+    'On the register: 1 of the 16 styles on Best’s turned-off list is for sale there, marked “Off”. 2 of the 7 dropped models were for sale there, and now they’re hidden.',
+  );
+  assert.equal(describeRegister({ off: { listed: 0, matched: 0 }, dropped: null }), 'On the register: Nothing is on Best’s turned-off list, so every Best style can be ordered.');
+});

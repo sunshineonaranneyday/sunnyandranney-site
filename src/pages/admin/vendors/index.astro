@@ -5,7 +5,7 @@ import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { money, type Vendor } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
-import { listLogins, loginKeyConfigured } from '@/lib/vendor-logins.mjs';
+import { listLogins, loginKeyConfigured, portalsToLookAt } from '@/lib/vendor-logins.mjs';
 import { PORTAL_CODES } from '@/lib/vendor-portals/index.mjs';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
@@ -21,11 +21,26 @@ if (!problem) {
     problem = err.message;
   }
 }
-type Login = { vendor_id: string; vendor_name: string; username: string; has_password: boolean; updated_at: string; updated_by: string };
+type Login = {
+  vendor_id: string;
+  vendor_name: string;
+  username: string;
+  has_password: boolean;
+  updated_at: string;
+  updated_by: string;
+  checked_at: string | null;
+  check_ok: boolean | null;
+  check_note: string | null;
+};
 const logins: Login[] = problem ? [] : await listLogins(env.DB);
 const loginOf = new Map(logins.map((l) => [l.vendor_id, l]));
 const canSaveLogins = loginKeyConfigured(env);
 const needsPassword = logins.filter((l) => !l.has_password);
+// Portals the register stopped hearing from: a failed or missing nightly check.
+const portalTrouble = portalsToLookAt(
+  logins,
+  new Map(vendors.filter((v) => v.active && v.code && PORTAL_CODES.includes(v.code)).map((v) => [v.id, v.name])),
+);
 const wholesale = vendors.filter((v) => v.kind === 'wholesale' && v.active);
 const coded = wholesale.filter((v) => v.code);
 const noLead = wholesale.filter((v) => v.lead_days == null);
@@ -50,6 +65,16 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
     }
   </div>
   {problem && <div class="notice"><span>{problem}</span></div>}
+  {
+    portalTrouble.map((p) => (
+      <div class="notice">
+        <span>
+          The register isn’t hearing from {p.name}’s portal: {p.problem.replace(/\.$/, '')}.{' '}
+          <button type="button" class="link-button" data-edit={p.vendor_id}>Open {p.name}</button> and press Test login.
+        </span>
+      </div>
+    ))
+  }
   {
     !problem && (
       <>
@@ -200,6 +225,8 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
         <button type="button" class="btn btn-ghost btn-danger btn-small" id="l-remove" hidden>Remove this login</button>
       </div>
       <p class="muted hint test-hint" id="l-test-hint" hidden>Save first, then test.</p>
+      <p class="muted hint" id="l-test-note" hidden>Test login also updates which of this vendor’s styles the register shows as off. It runs by itself every night too.</p>
+      <p class="hint last-check" id="l-last-check" hidden></p>
       <div role="status" aria-live="polite" id="l-live"><div class="test-result" id="l-result" hidden></div></div>
       <div class="confirm" id="l-confirm" hidden>
         <p id="l-confirm-text"></p>
@@ -228,7 +255,10 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
     notes: string | null; active: boolean;
   };
   const vendors = JSON.parse(document.getElementById('vendors-data')?.textContent || '[]') as Vendor[];
-  type Login = { vendor_id: string; username: string; has_password: boolean; updated_at: string; updated_by: string };
+  type Login = {
+    vendor_id: string; username: string; has_password: boolean; updated_at: string; updated_by: string;
+    checked_at: string | null; check_ok: boolean | null; check_note: string | null;
+  };
   const logins = new Map((JSON.parse(document.getElementById('logins-data')?.textContent || '[]') as Login[]).map((l) => [l.vendor_id, l]));
   const portalCodes = JSON.parse(document.getElementById('portal-codes')?.textContent || '[]') as string[];
   const when = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -313,6 +343,8 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
     if (testButton) testButton.hidden = !(login?.has_password && v?.code && portalCodes.includes(v.code));
     testResult.hidden = true;
     testHint.hidden = true;
+    (document.getElementById('l-test-note') as HTMLElement).hidden = !testButton || testButton.hidden;
+    showLastCheck(testButton && !testButton.hidden ? login : undefined);
     (document.getElementById('l-confirm') as HTMLElement).hidden = true;
     dialog.showModal();
     (v ? $('v-lead') : $('v-name')).focus();
@@ -387,13 +419,37 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
   const testResult = document.getElementById('l-result') as HTMLElement;
   const testHint = document.getElementById('l-test-hint') as HTMLElement;
   type Section = { title: string; summary: string; lines: string[]; state: 'ok' | 'unread' | 'missing' | 'problem' };
-  function showResult(ok: boolean, message: string, items: string[] = [], sections: Section[] = []) {
+  // When the portal was last read (Test login or the nightly run) and what the register got.
+  function showLastCheck(login: Login | undefined) {
+    const el = document.getElementById('l-last-check') as HTMLElement;
+    el.hidden = !login?.checked_at;
+    if (!login?.checked_at) return;
+    const at = new Date(login.checked_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    el.textContent = `Last checked ${at}. ${login.check_note ?? ''}`.trim();
+    el.classList.toggle('bad', login.check_ok === false);
+  }
+  type Register = { ok: boolean; line: string };
+  // What the server just recorded, so the panel's last-check line is current without a reload.
+  function noteCheck(ok: boolean, note: string) {
+    const saved = editing ? logins.get(editing) : undefined;
+    if (!saved) return;
+    Object.assign(saved, { checked_at: new Date().toISOString(), check_ok: ok, check_note: note });
+    showLastCheck(saved);
+  }
+  function showResult(ok: boolean, message: string, items: string[] = [], sections: Section[] = [], register: Register | null = null) {
     testResult.replaceChildren();
     testResult.classList.toggle('good', ok);
     testResult.classList.toggle('form-error', !ok);
     const line = document.createElement('p');
     line.textContent = message;
     testResult.appendChild(line);
+    if (ok && register) {
+      const shown = document.createElement('p');
+      shown.className = register.ok ? 'register-line' : 'register-line bad';
+      shown.textContent = register.line;
+      testResult.appendChild(shown);
+      noteCheck(register.ok, register.line);
+    }
     if (ok && items.length) {
       const intro = document.createElement('p');
       intro.textContent = sections.length ? 'Other news:' : 'The portal’s news right now:';
@@ -472,10 +528,13 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
         body: JSON.stringify({ vendor_id: vendorId }),
         signal: controller.signal,
       });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; items?: string[]; sections?: Section[]; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; items?: string[]; sections?: Section[]; register?: Register | null; error?: string };
       if (testing !== controller || editing !== vendorId) return;
-      if (data.ok) showResult(true, data.message ?? 'Signed in.', data.items ?? [], data.sections ?? []);
-      else showResult(false, data.error ?? 'The test didn’t run.');
+      if (data.ok) showResult(true, data.message ?? 'Signed in.', data.items ?? [], data.sections ?? [], data.register ?? null);
+      else {
+        showResult(false, data.error ?? 'The test didn’t run.');
+        if (data.error && res.status !== 400) noteCheck(false, data.error);
+      }
     } catch {
       if (testing !== controller || editing !== vendorId) return;
       showResult(false, 'The test couldn’t reach the admin. Check your connection and try again.');
@@ -542,6 +601,11 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
   .test-result :global(p) { margin: 0 0 0.375rem; }
   .test-result :global(p:last-child) { margin-bottom: 0; }
   .test-result :global(ul) { margin: 0.25rem 0 0; padding-left: 1.25rem; }
+  .test-result :global(.register-line) { color: var(--ink); font-weight: 600; }
+  .test-result :global(.register-line.bad) { color: var(--red); background: var(--red-soft); margin: 0.25rem -0.5rem 0.5rem; padding: 0.375rem 0.5rem; border-radius: var(--r-sm); }
+  .last-check { margin: 0.5rem 0 0; color: var(--ink-3); }
+  .last-check.bad { color: var(--red); }
+  .link-button { background: none; border: 0; padding: 0; font: inherit; color: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
   .test-result :global(.stock-list) { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid color-mix(in srgb, var(--sage) 20%, transparent); color: var(--ink); }
   /* Name over its line, both past the fold marker, which sits in its own column. */
   .test-result :global(.stock-head) { display: grid; grid-template-columns: 1.125rem 1fr; column-gap: 0.25rem; line-height: 1.45; list-style: none; }

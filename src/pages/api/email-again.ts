@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { sameSecret } from '@/lib/secrets.mjs';
 import { runAgain } from '@/lib/sunny-side/again-run.mjs';
 import { kitClient, templateFor } from '@/lib/sunny-side/kit.mjs';
 import { runTagCheck } from '@/lib/sunny-side/tag-check.mjs';
@@ -6,16 +7,6 @@ import { weekEmail } from '@/lib/sunny-side/week-email';
 import { localDate } from '@/lib/time-clock/hours.mjs';
 
 export const prerender = false;
-
-/** Equal strings, in time that doesn't say how much of them matched. */
-function sameSecret(a: string, b: string): boolean {
-  const enc = new TextEncoder();
-  const x = enc.encode(a);
-  const y = enc.encode(b);
-  let diff = x.length ^ y.length;
-  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
-  return diff === 0;
-}
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 

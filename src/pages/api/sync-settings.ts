@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { sameSecret } from '@/lib/secrets.mjs';
 import { env } from 'cloudflare:workers';
 
 export const prerender = false;
@@ -27,7 +28,7 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   const provided = request.headers.get('x-sync-secret');
-  if (provided !== syncSecret) {
+  if (!sameSecret(provided, syncSecret)) {
     return new Response(JSON.stringify({ error: 'Unauthorized' }), {
       status: 401,
       headers: JSON_HEADERS,
