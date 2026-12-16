@@ -1,0 +1,79 @@
+/**
+ * Vendors' dealer portal logins. A manager types them on Admin > Vendors; the password
+ * is sealed with VENDOR_LOGIN_KEY (32 random bytes in base64, from `openssl rand -base64 32`)
+ * before it reaches D1, so a database leak alone opens no portal. The admin only ever
+ * reads back the username and when the login last changed: the password goes one way.
+ * Staff who sign in by hand keep the password in the team's password manager; the
+ * vendor checker (next) reads it here with loginsForChecker.
+ */
+import { keyIsUsable, open, seal } from './sealed-secret.mjs';
+
+const KEY_NAME = 'VENDOR_LOGIN_KEY';
+
+export const loginKeyConfigured = (env) => keyIsUsable(env?.VENDOR_LOGIN_KEY);
+
+/** The vendor's id is bound in, so a sealed password copied onto another vendor won't open. */
+export const sealPassword = (plain, vendorId, base64Key) => seal(plain, base64Key, { keyName: KEY_NAME, context: vendorId });
+
+/** Throws if the value was tampered with, belongs to another vendor, or the key is wrong. */
+export const openPassword = (sealed, vendorId, base64Key) =>
+  open(sealed, base64Key, { keyName: KEY_NAME, context: vendorId, what: 'vendor password' });
+
+/** What the admin may see: never the password, sealed or not. */
+export async function listLogins(db) {
+  const { results } = await db
+    .prepare('SELECT vendor_id, vendor_name, username, updated_at, updated_by FROM vendor_logins ORDER BY vendor_name')
+    .all();
+  return results;
+}
+
+/**
+ * Saves a vendor's login. A blank password keeps the one already saved, so a manager can
+ * fix a username without retyping it; a new login needs both.
+ * Returns an error to show the manager, or null.
+ * @param {{ vendor_id?: unknown, vendor_name?: unknown, username?: unknown, password?: unknown }} input what the form sent, unchecked
+ */
+export async function saveLogin(db, key, input, by, now = new Date()) {
+  const { vendor_id, vendor_name, username, password } = input ?? {};
+  const id = typeof vendor_id === 'string' ? vendor_id.trim() : '';
+  const name = typeof vendor_name === 'string' ? vendor_name.trim() : '';
+  const user = typeof username === 'string' ? username.trim() : '';
+  const pass = typeof password === 'string' ? password : '';
+  if (!id || !name) return 'Which vendor is this login for?';
+  if (!user) return 'The login needs a username.';
+  if (user.length > 200 || pass.length > 200) return 'That’s longer than any portal login.';
+
+  const existing = await db.prepare('SELECT password_sealed FROM vendor_logins WHERE vendor_id = ?').bind(id).first();
+  if (!pass && !existing) return 'The login needs a password.';
+  const sealed = pass ? await sealPassword(pass, id, key) : existing.password_sealed;
+
+  await db
+    .prepare(
+      `INSERT INTO vendor_logins (vendor_id, vendor_name, username, password_sealed, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(vendor_id) DO UPDATE SET vendor_name = excluded.vendor_name, username = excluded.username,
+         password_sealed = excluded.password_sealed, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+    )
+    .bind(id, name, user, sealed, now.toISOString(), by)
+    .run();
+  return null;
+}
+
+export async function removeLogin(db, vendorId) {
+  await db.prepare('DELETE FROM vendor_logins WHERE vendor_id = ?').bind(String(vendorId ?? '')).run();
+}
+
+/** For the checker only: every login with its password opened. Never call this from a page. */
+export async function loginsForChecker(db, key) {
+  const { results } = await db
+    .prepare('SELECT vendor_id, vendor_name, username, password_sealed FROM vendor_logins ORDER BY vendor_name')
+    .all();
+  return Promise.all(
+    results.map(async (row) => ({
+      vendor_id: row.vendor_id,
+      vendor_name: row.vendor_name,
+      username: row.username,
+      password: await openPassword(row.password_sealed, row.vendor_id, key),
+    })),
+  );
+}
