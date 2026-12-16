@@ -3,14 +3,28 @@ export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
 import { initials, svg, tone } from '@/lib/admin-ui';
+import { listRegisterStaff, medusaConfigured, type RegisterStaffRole } from '@/lib/medusa-admin';
 import { STORE_TIME_ZONE, addDays, classifyEntries, localDate, localInputToUtc, workweekStart, workedMinutes } from '@/lib/time-clock/hours.mjs';
 import { getStaff, type TimeEntryRow } from '@/lib/time-clock/store';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
-const db = Astro.locals.runtime.env.DB;
+const env = Astro.locals.runtime.env;
+const db = env.DB;
 const person = await getStaff(db, Astro.params.id ?? '');
 if (!person) return new Response('Not found', { status: 404 });
+
+const hasMedusa = medusaConfigured(env);
+const registerEntry = hasMedusa
+  ? await listRegisterStaff(env)
+      .then((list) => list.find((s) => s.staff_id === person.id) ?? null)
+      .catch(() => null)
+  : null;
+const ROLE_LABELS: Record<RegisterStaffRole, string> = {
+  associate: 'Associate',
+  manager: 'Manager',
+  owner: 'Owner',
+};
 
 const now = new Date().toISOString();
 const today = localDate(now);
@@ -91,6 +105,17 @@ const STATUS = { pending: 'Needs review', approved: 'Approved', rejected: 'Rejec
         <p class="tags">
           {person.gusto_terminated ? <span class="badge">Left the company</span> : person.store_staff ? <span class="badge badge-approved">Store staff</span> : <span class="badge">Not store staff</span>}
           {!person.active ? <span class="badge">Off the time clock</span> : person.pin_hash ? <span class="badge">Clock PIN set</span> : <span class="badge badge-pending">Needs a clock PIN</span>}
+          {hasMedusa && (
+            registerEntry ? (
+              registerEntry.has_pin ? (
+                <span class="badge badge-approved">POS &amp; Warehouse: {ROLE_LABELS[registerEntry.role]}</span>
+              ) : (
+                <span class="badge badge-pending">POS &amp; Warehouse: Needs PIN</span>
+              )
+            ) : (
+              <span class="badge">POS &amp; Warehouse: Off</span>
+            )
+          )}
           <span class="badge">{person.overtime_eligible ? 'Overtime eligible' : 'Overtime exempt'}</span>
           {person.gusto_employee_uuid && <span class="badge">{person.gusto_department ?? 'No department'} in Gusto</span>}
         </p>

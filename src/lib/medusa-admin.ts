@@ -36,6 +36,56 @@ export const MEDUSA_PATH = /^(purchasing|warehouse|labels|reports|printers|opera
 export const OWNER_MEDUSA_PATH = /^giving\/zeffy\/?$/;
 
 /**
+ * Staff PIN routes for POS & Warehouse, reached only through dedicated
+ * manager-checked routes (/api/admin/staff and /api/admin/register-staff)
+ * and never through the general /api/admin/medusa/* proxy.
+ */
+export const STAFF_MEDUSA_PATH =
+  /^register-staff(\/(directory|[A-Za-z0-9_\-]+\/(pin|role|deactivate)))?\/?$/;
+
+export type RegisterStaffRole = 'associate' | 'manager' | 'owner';
+
+export interface RegisterStaffMember {
+  id: string;
+  staff_id: string;
+  display_name: string;
+  role: RegisterStaffRole;
+  active: boolean;
+  has_pin: boolean;
+  has_approval_code: boolean;
+}
+
+export interface DirectoryUser {
+  id: string;
+  email: string;
+  name: string;
+  domain: string;
+  org_unit: string | null;
+  title: string | null;
+}
+
+export interface DirectoryResult {
+  configured: boolean;
+  domains: string[];
+  users: DirectoryUser[];
+  errors: string[];
+}
+
+export const REGISTER_PIN_RE = /^\d{4}$/;
+export const REGISTER_ROLES = new Set<RegisterStaffRole>(['associate', 'manager', 'owner']);
+
+export async function listRegisterStaff(env: MedusaEnv): Promise<RegisterStaffMember[]> {
+  const res = await medusaJson<{ staff: RegisterStaffMember[] }>(env, 'register-staff');
+  return res.staff ?? [];
+}
+
+export async function listDirectoryUsers(env: MedusaEnv, refresh = false): Promise<DirectoryResult> {
+  return medusaJson<DirectoryResult>(env, 'register-staff/directory', {
+    search: refresh ? '?refresh=1' : '',
+  });
+}
+
+/**
  * How long Medusa gets. A store buy hosts its photos and, until the flip, makes the product in
  * Shopify before it's received, so it gets longer. Emailing an order waits up to 15 seconds for the mail service, so
  * asking for less than that plus Medusa's own work would give up on emails that went.
@@ -57,7 +107,7 @@ export async function medusaFetch(
   if (!medusaConfigured(env)) {
     throw new MedusaProblem('The admin isn’t connected to Medusa yet. Set MEDUSA_BACKEND_URL and MEDUSA_ADMIN_KEY.', 503);
   }
-  if (!MEDUSA_PATH.test(path) && !OWNER_MEDUSA_PATH.test(path)) {
+  if (!MEDUSA_PATH.test(path) && !OWNER_MEDUSA_PATH.test(path) && !STAFF_MEDUSA_PATH.test(path)) {
     throw new MedusaProblem(`Not an admin path the admin may use: ${path}`, 400);
   }
   const base = env.MEDUSA_BACKEND_URL!.replace(/\/+$/, '');
