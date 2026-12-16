@@ -163,7 +163,31 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
             <div class="field"><label for="l-user">Username</label><input id="l-user" type="text" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true" /></div>
             <div class="field">
               <label for="l-pass">Password</label>
-              <input id="l-pass" type="password" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true" />
+              <div class="password-field">
+                <input
+                  id="l-pass"
+                  type="password"
+                  autocomplete="off"
+                  autocapitalize="none"
+                  autocorrect="off"
+                  spellcheck="false"
+                  data-1p-ignore
+                  data-lpignore="true"
+                />
+                <button
+                  type="button"
+                  class="password-toggle"
+                  id="l-pass-toggle"
+                  aria-label="Show password"
+                  aria-controls="l-pass"
+                  aria-pressed="false"
+                  title="Show password"
+                  hidden
+                >
+                  <span class="eye-show"><Fragment set:html={svg('eye', 18)} /></span>
+                  <span class="eye-hide"><Fragment set:html={svg('eyeOff', 18)} /></span>
+                </button>
+              </div>
             </div>
           </div>
         ) : (
@@ -222,6 +246,29 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
   const dialog = document.getElementById('vendor-dialog') as HTMLDialogElement;
   const error = document.getElementById('error')!;
   const $ = (id: string) => document.getElementById(id) as HTMLInputElement;
+  const passInput = document.getElementById('l-pass') as HTMLInputElement | null;
+  const passToggle = document.getElementById('l-pass-toggle') as HTMLButtonElement | null;
+  function setPasswordVisible(visible: boolean) {
+    if (!passInput || !passToggle) return;
+    passInput.type = visible ? 'text' : 'password';
+    passToggle.setAttribute('aria-pressed', String(visible));
+  }
+  function syncPasswordToggle() {
+    if (!passInput || !passToggle) return;
+    const hasText = passInput.value.length > 0;
+    passToggle.hidden = !hasText;
+    if (!hasText) setPasswordVisible(false);
+  }
+  passInput?.addEventListener('input', syncPasswordToggle);
+  passToggle?.addEventListener('pointerdown', (event) => event.preventDefault());
+  passToggle?.addEventListener('click', () => {
+    if (!passInput) return;
+    setPasswordVisible(passInput.type === 'password');
+  });
+  dialog.addEventListener('close', () => {
+    if (passInput) passInput.value = '';
+    syncPasswordToggle();
+  });
   let editing: string | null = null;
   function open(id: string) {
     const v = vendors.find((x) => x.id === id);
@@ -242,12 +289,12 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
     $('v-active').checked = v ? v.active : true;
     const login = v ? logins.get(v.id) : undefined;
     const user = document.getElementById('l-user') as HTMLInputElement | null;
-    const pass = document.getElementById('l-pass') as HTMLInputElement | null;
     if (user) user.value = login?.username ?? '';
-    if (pass) {
-      pass.value = '';
-      pass.placeholder = !login ? '' : login.has_password ? 'Saved. Type to change' : 'Not saved yet';
+    if (passInput) {
+      passInput.value = '';
+      passInput.placeholder = !login ? '' : login.has_password ? 'Saved. Type to change' : 'Not saved yet';
     }
+    syncPasswordToggle();
     (document.getElementById('l-status') as HTMLElement).textContent = !login
       ? 'Saved here for the vendor checker. Keep it in the team’s password manager too.'
       : login.has_password
@@ -371,6 +418,33 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
   .hint { font-size: 0.8125rem; margin: 0 0 0.75rem; }
   .login .field { margin-bottom: 0; }
   .login .field-row { margin-bottom: 0.75rem; }
+  .password-field { position: relative; }
+  .password-field input { padding-right: 2.875rem; }
+  .password-field input::-ms-reveal,
+  .password-field input::-ms-clear { display: none; }
+  .password-toggle {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    bottom: 1px;
+    width: 44px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 0 9px 9px 0;
+    background: transparent;
+    color: var(--ink-3);
+    cursor: pointer;
+    transition: color 0.15s var(--ease);
+  }
+  .password-toggle .eye-show,
+  .password-toggle .eye-hide { display: grid; place-items: center; }
+  .password-toggle[aria-pressed='true'] .eye-show,
+  .password-toggle:not([aria-pressed='true']) .eye-hide { display: none; }
+  .password-toggle[aria-pressed='true'] { color: var(--ink); }
+  @media (hover: hover) { .password-toggle:hover { color: var(--ink); } }
+  .password-toggle:focus-visible { outline-offset: -3px; border-radius: 8px; }
   .confirm p { margin: 0 0 0.625rem; font-size: 0.875rem; }
   .confirm-actions { display: flex; gap: 0.5rem; }
   dialog { width: min(560px, calc(100vw - 2rem)); }
