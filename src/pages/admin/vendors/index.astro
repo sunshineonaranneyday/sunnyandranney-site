@@ -6,6 +6,7 @@ import { svg } from '@/lib/admin-ui';
 import { money, type Vendor } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
 import { listLogins, loginKeyConfigured } from '@/lib/vendor-logins.mjs';
+import { PORTAL_CODES } from '@/lib/vendor-portals/index.mjs';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -194,7 +195,12 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
           <p class="muted hint">Logins can’t be saved until VENDOR_LOGIN_KEY is set on the site.</p>
         )
       }
-      <button type="button" class="btn btn-ghost btn-danger btn-small" id="l-remove" hidden>Remove this login</button>
+      <div class="login-actions">
+        <button type="button" class="btn btn-ghost btn-small" id="l-test" hidden>Test login</button>
+        <button type="button" class="btn btn-ghost btn-danger btn-small" id="l-remove" hidden>Remove this login</button>
+      </div>
+      <p class="muted hint test-hint" id="l-test-hint" hidden>Save first, then test.</p>
+      <div role="status" aria-live="polite" id="l-live"><div class="test-result" id="l-result" hidden></div></div>
       <div class="confirm" id="l-confirm" hidden>
         <p id="l-confirm-text"></p>
         <div class="confirm-actions">
@@ -211,6 +217,7 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
     </div>
   </dialog>
   <script type="application/json" id="vendors-data" set:html={JSON.stringify(vendors).replace(/</g, '\\u003c')} />
+  <script type="application/json" id="portal-codes" set:html={JSON.stringify(PORTAL_CODES)} />
   <script type="application/json" id="logins-data" set:html={JSON.stringify(logins).replace(/</g, '\\u003c')} />
 </AdminBase>
 
@@ -223,6 +230,7 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
   const vendors = JSON.parse(document.getElementById('vendors-data')?.textContent || '[]') as Vendor[];
   type Login = { vendor_id: string; username: string; has_password: boolean; updated_at: string; updated_by: string };
   const logins = new Map((JSON.parse(document.getElementById('logins-data')?.textContent || '[]') as Login[]).map((l) => [l.vendor_id, l]));
+  const portalCodes = JSON.parse(document.getElementById('portal-codes')?.textContent || '[]') as string[];
   const when = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   const filter = document.getElementById('filter') as HTMLInputElement | null;
   const missing = document.getElementById('missing') as HTMLInputElement | null;
@@ -301,6 +309,10 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
         ? `Saved ${when(login.updated_at)} by ${login.updated_by}. The password is never shown again.`
         : `Username saved ${when(login.updated_at)} by ${login.updated_by}. Type the password and Save.`;
     (document.getElementById('l-remove') as HTMLElement).hidden = !login;
+    stopTest();
+    if (testButton) testButton.hidden = !(login?.has_password && v?.code && portalCodes.includes(v.code));
+    testResult.hidden = true;
+    testHint.hidden = true;
     (document.getElementById('l-confirm') as HTMLElement).hidden = true;
     dialog.showModal();
     (v ? $('v-lead') : $('v-name')).focus();
@@ -369,6 +381,83 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
     }
     window.location.reload();
   });
+  // One test at a time; closing the dialog or opening another vendor drops its answer.
+  let testing: AbortController | null = null;
+  const testButton = document.getElementById('l-test') as HTMLButtonElement | null;
+  const testResult = document.getElementById('l-result') as HTMLElement;
+  const testHint = document.getElementById('l-test-hint') as HTMLElement;
+  function showResult(ok: boolean, message: string, items: string[] = []) {
+    testResult.replaceChildren();
+    testResult.classList.toggle('good', ok);
+    testResult.classList.toggle('form-error', !ok);
+    const line = document.createElement('p');
+    line.textContent = message;
+    testResult.appendChild(line);
+    if (ok && items.length) {
+      const intro = document.createElement('p');
+      intro.textContent = 'The portal’s news right now:';
+      const list = document.createElement('ul');
+      for (const item of items) {
+        const li = document.createElement('li');
+        li.textContent = item;
+        list.appendChild(li);
+      }
+      testResult.appendChild(intro);
+      testResult.appendChild(list);
+    }
+    testResult.hidden = false;
+  }
+  function stopTest() {
+    testing?.abort();
+    testing = null;
+    if (testButton) {
+      testButton.disabled = false;
+      testButton.textContent = 'Test login';
+    }
+  }
+  dialog.addEventListener('close', stopTest);
+  // Test login signs in with what's saved, so it waits while the login fields say something else.
+  function syncTestButton() {
+    if (!testButton || testButton.hidden) return;
+    const saved = editing ? logins.get(editing) : undefined;
+    const user = (document.getElementById('l-user') as HTMLInputElement | null)?.value.trim() ?? '';
+    const pass = (document.getElementById('l-pass') as HTMLInputElement | null)?.value ?? '';
+    const unsaved = user !== (saved?.username ?? '') || pass !== '';
+    testButton.disabled = unsaved || testing !== null;
+    testHint.hidden = !unsaved;
+  }
+  document.getElementById('l-user')?.addEventListener('input', syncTestButton);
+  document.getElementById('l-pass')?.addEventListener('input', syncTestButton);
+  testButton?.addEventListener('click', async () => {
+    if (!editing) return;
+    const vendorId = editing;
+    const vendorName = vendors.find((v) => v.id === vendorId)?.name ?? 'the vendor';
+    stopTest();
+    const controller = new AbortController();
+    testing = controller;
+    testButton.disabled = true;
+    testButton.textContent = 'Signing in…';
+    showResult(true, `Signing in to ${vendorName}’s portal…`);
+    testResult.classList.remove('good');
+    try {
+      const res = await fetch('/api/admin/vendor-logins/test/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ vendor_id: vendorId }),
+        signal: controller.signal,
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; items?: string[]; error?: string };
+      if (testing !== controller || editing !== vendorId) return;
+      if (data.ok) showResult(true, data.message ?? 'Signed in.', data.items ?? []);
+      else showResult(false, data.error ?? 'The test didn’t run.');
+    } catch {
+      if (testing !== controller || editing !== vendorId) return;
+      showResult(false, 'The test couldn’t reach the admin. Check your connection and try again.');
+    } finally {
+      if (testing === controller) stopTest();
+      syncTestButton();
+    }
+  });
   const removeButton = document.getElementById('l-remove') as HTMLButtonElement | null;
   const confirmBox = document.getElementById('l-confirm') as HTMLElement | null;
   removeButton?.addEventListener('click', () => {
@@ -418,6 +507,16 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
   .hint { font-size: 0.8125rem; margin: 0 0 0.75rem; }
   .login .field { margin-bottom: 0; }
   .login .field-row { margin-bottom: 0.75rem; }
+  .login-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .test-hint { margin: 0.5rem 0 0; }
+  .test-result { margin-top: 0.75rem; padding: 0.75rem 1rem; border-radius: var(--r-sm); background: var(--sunk); font-size: 0.875rem; animation: result-in 0.2s var(--ease); }
+  .test-result.good { background: var(--sage-soft); color: var(--sage); }
+  .test-result.form-error { background: var(--red-soft); color: var(--red); margin-bottom: 0; }
+  .test-result p { margin: 0 0 0.375rem; }
+  .test-result p:last-child { margin-bottom: 0; }
+  .test-result ul { margin: 0; padding-left: 1.25rem; }
+  @keyframes result-in { from { opacity: 0; } to { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .test-result { animation: none; } }
   .password-field { position: relative; }
   .password-field input { padding-right: 2.875rem; }
   .password-field input::-ms-reveal,
