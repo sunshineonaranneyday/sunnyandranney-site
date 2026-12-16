@@ -83,3 +83,13 @@ export async function loginsForChecker(db, key) {
     })),
   );
 }
+
+/** One vendor's login with its password opened, for a server-side portal visit; null if it has none yet. */
+export async function loginFor(db, key, vendorId) {
+  const row = await db
+    .prepare('SELECT vendor_id, username, password_sealed FROM vendor_logins WHERE vendor_id = ?')
+    .bind(String(vendorId ?? ''))
+    .first();
+  if (!row?.password_sealed) return null;
+  return { username: row.username, password: await openPassword(row.password_sealed, row.vendor_id, key) };
+}

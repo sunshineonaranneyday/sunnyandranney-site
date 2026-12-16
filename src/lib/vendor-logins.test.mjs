@@ -4,6 +4,7 @@ import { database } from './admin/d1-for-tests.mjs';
 import {
   listLogins,
   loginKeyConfigured,
+  loginFor,
   loginsForChecker,
   openPassword,
   removeLogin,
@@ -89,4 +90,13 @@ test('the 0016 rebuild keeps a saved login, and the table then takes a username 
   assert.deepEqual([login.vendor_id, login.username, login.password], ['ven_best', 'sunny', 'hunter2']);
   assert.equal(await saveLogin(db, key, { vendor_id: 'ven_jofran', vendor_name: 'Jofran', username: 'amptab' }, 'a'), null);
   assert.deepEqual((await listLogins(db)).map((l) => [l.vendor_id, l.has_password]), [['ven_best', true], ['ven_jofran', false]]);
+});
+
+test('loginFor opens one vendor’s login, and gives nothing until it has a password', async () => {
+  const { db } = database();
+  await saveLogin(db, key, { ...best, password: '' }, 'a');
+  assert.equal(await loginFor(db, key, 'ven_best'), null);
+  await saveLogin(db, key, best, 'a');
+  assert.deepEqual(await loginFor(db, key, 'ven_best'), { username: 'sunny', password: 'hunter2' });
+  assert.equal(await loginFor(db, key, 'ven_other'), null);
 });
