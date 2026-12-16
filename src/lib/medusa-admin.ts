@@ -26,7 +26,7 @@ export function medusaConfigured(env: MedusaEnv): boolean {
 }
 
 /** Only these parts of Medusa's admin API are reachable from the combined admin. */
-export const MEDUSA_PATH = /^(purchasing|warehouse|labels|reports|printers|operations)(\/[A-Za-z0-9_\-]+)*\/?$/;
+export const MEDUSA_PATH = /^(purchasing|warehouse|labels|reports|printers|operations|catalog)(\/[A-Za-z0-9_\-]+)*\/?$/;
 
 /**
  * Settings only the owner may change, reached through their own owner-checked
@@ -41,7 +41,13 @@ export const OWNER_MEDUSA_PATH = /^giving\/zeffy\/?$/;
  * asking for less than that plus Medusa's own work would give up on emails that went.
  */
 export const patience = (path: string) =>
-  /^purchasing\/store-buys\/?$/.test(path) ? 60_000 : /^purchasing\/orders\/[^/]+\/email\/?$/.test(path) ? 30_000 : 15_000;
+  /^(purchasing\/store-buys|purchasing\/shopify-import-product|warehouse\/sold-furniture\/config)\/?$/.test(path)
+    ? 60_000
+    : /^catalog\/products(\/[^/]+)?\/?$/.test(path)
+      ? 45_000
+      : /^purchasing\/orders\/[^/]+\/email\/?$/.test(path)
+        ? 30_000
+        : 15_000;
 
 export async function medusaFetch(
   env: MedusaEnv,

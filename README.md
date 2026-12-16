@@ -213,6 +213,22 @@ signed tokens. To add a
 helper, put their email in both that policy and `ADMIN_EMAIL_EMAILS`; to remove
 one, take it out of both and revoke their Access session.
 
+### Vendor portal logins
+
+Managers save each vendor's dealer portal username and password on **Vendors**. The
+password is sealed in D1 and never shown again; staff who sign in by hand keep it in
+the team's password manager. A username can be saved first: the vendor then shows
+**Needs password** until a manager types it, and the vendor checker skips it.
+
+| Setting | What it is |
+|---|---|
+| `VENDOR_LOGIN_KEY` | `openssl rand -base64 32`. Encrypts portal passwords in D1. Store it as a secret. Changing it means retyping every password |
+
+Run these once against the remote database, in order, before deploying the code that needs them:
+
+1. `npx wrangler d1 execute sunnyandranney-db --remote --file migrations/0015_vendor_logins.sql` creates the table.
+2. `npx wrangler d1 execute sunnyandranney-db --remote --file migrations/0016_vendor_logins_password_later.sql` lets a username be saved before its password.
+
 ### Gusto connection
 
 **Who counts as store staff.** Gusto holds the store and the charity as one

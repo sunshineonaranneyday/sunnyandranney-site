@@ -118,11 +118,13 @@ test('a page opened from a button is under its page, so that page lights up, and
   assert.deepEqual(
     found.map(({ page }) => page.label),
     [
+      'Products',
       'What to buy',
       'Order emails',
       'Open-to-buy',
       'Transfers',
       'Customer pickups',
+      'Sold furniture',
       'Vendor returns',
       'Freight claims',
       'Cycle counts',
@@ -132,8 +134,13 @@ test('a page opened from a button is under its page, so that page lights up, and
   assert.match(LAYOUT, /data-found=\{link\.found && JSON\.stringify\(link\.found\)\}/);
 });
 
-test('Customers sits under the Customers heading and the sidebar still fits a 13-inch laptop', () => {
+test('Products lives under Purchase orders, Customers under Customers, and the sidebar stays at 30px rows within budget', () => {
   const nav = navFor(PEOPLE.owner);
+  assert.equal(SIDEBAR.row, 30);
+  const stockSection = nav.sections.find((s) => s.heading === 'Stock');
+  const buying = stockSection?.links.find((l) => l.href === '/admin/buying/');
+  assert.ok(buying?.found?.some((f) => f.href === '/admin/buying/products/' && f.label === 'Products'));
+  assert.equal(currentHref('/admin/buying/products/prod_123/', allLinks(nav)), '/admin/buying/');
   const customersSection = nav.sections.find((s) => s.heading === 'Customers');
   assert.ok(customersSection?.links.some((l) => l.href === '/admin/customers/'));
   assert.equal(currentHref('/admin/customers/cus_123/', allLinks(nav)), '/admin/customers/');

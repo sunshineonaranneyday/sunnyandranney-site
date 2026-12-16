@@ -1,0 +1,628 @@
+---
+export const prerender = false;
+
+import Base from '@/layouts/Base.astro';
+import { isMedusaCatalogEnabled, type MedusaStoreEnv } from '@/lib/medusa-store';
+import { formatHoursShort, getContactStatic, getHoursStatic } from '@/lib/settings';
+
+const env = ((Astro.locals as { runtime?: { env?: MedusaStoreEnv & Record<string, string | undefined> } }).runtime?.env ?? process.env) as MedusaStoreEnv & Record<string, string | undefined>;
+
+if (!isMedusaCatalogEnabled(env)) {
+  return Astro.redirect('/shop/', 302);
+}
+
+const stripePublishableKey = (env.PUBLIC_STRIPE_PUBLISHABLE_KEY ?? '').trim();
+const isBuyNow = Astro.url.searchParams.get('buy_now') === '1';
+
+const [contact, hours] = await Promise.all([
+  getContactStatic().catch(() => null),
+  getHoursStatic().catch(() => null),
+]);
+const showroomAddress = contact
+  ? `${contact.address}, ${contact.city}, ${contact.state} ${contact.zip}`
+  : '109A Oak Street, Roswell, GA 30075';
+const showroomHours = hours ? formatHoursShort(hours) : 'Tue-Sat, 10am-5pm; Sun & Mon, 11am-2pm';
+---
+
+<Base
+  title="Checkout | Sunny & Ranney"
+  description="Complete your Sunny & Ranney order with free showroom or warehouse pickup, gift cards, store credit, or card payment."
+  noindex={true}
+  hideEmailCapture={true}
+>
+  <section class="checkout-shell" data-stripe-key={stripePublishableKey} data-buy-now={isBuyNow ? '1' : '0'}>
+    <div class="checkout-head">
+      <a class="back-link" href="/shop/">Continue shopping</a>
+      <h1>Checkout</h1>
+      <p class="sub">Every purchase supports Sunshine on a Ranney Day.</p>
+    </div>
+
+    <div id="co-alert" class="co-alert" role="alert" tabindex="-1" hidden></div>
+    <div id="co-loading" class="co-card co-center">Loading your bag...</div>
+
+    <div id="co-empty" class="co-card co-center" hidden>
+      <h2>Your bag is empty</h2>
+      <p class="muted">Browse furniture, decor, and gifts in our Roswell showroom catalog.</p>
+      <a class="co-btn co-btn-primary" href="/shop/">Shop the store</a>
+    </div>
+
+    <div id="co-done" class="co-card co-center" role="status" aria-live="polite" hidden>
+      <p class="co-eyebrow">Order confirmed</p>
+      <h2 id="co-done-title" tabindex="-1">Thank you for your order</h2>
+      <p id="co-done-receipt" class="co-receipt"></p>
+      <p id="co-done-note" class="muted"></p>
+      <div class="co-done-actions">
+        <a class="co-btn co-btn-primary" href="/account/">View your orders</a>
+        <a class="co-btn co-btn-secondary" href="/shop/">Back to shop</a>
+      </div>
+    </div>
+
+    <div id="co-grid" class="co-grid" hidden>
+      <div class="co-main">
+        <section class="co-card">
+          <div class="co-row-head">
+            <h2>Contact</h2>
+            <a id="co-signin-link" class="co-link" href={isBuyNow ? '/account/?next=/checkout/?buy_now=1' : '/account/?next=/checkout/'}>Sign in with email code</a>
+          </div>
+          <p id="co-signed-in-note" class="co-note" hidden></p>
+          <div class="co-fields">
+            <div class="co-field">
+              <label for="co-email">Email for receipt &amp; pickup notice</label>
+              <input id="co-email" type="email" autocomplete="email" required placeholder="you@example.com" />
+            </div>
+            <div class="co-two">
+              <div class="co-field">
+                <label for="co-name">Full name</label>
+                <input id="co-name" type="text" autocomplete="name" placeholder="Jane Smith" />
+              </div>
+              <div class="co-field">
+                <label for="co-phone">Phone (optional)</label>
+                <input id="co-phone" type="tel" autocomplete="tel" placeholder="(404) 555-0192" />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="co-card">
+          <h2>Free local pickup</h2>
+          <div class="co-radio-list">
+            <label class="co-radio">
+              <input type="radio" name="pickup_location" value="store" checked />
+              <span>
+                <strong>Sunny &amp; Ranney Showroom ({showroomAddress})</strong>
+                <span class="muted">{showroomHours}</span>
+              </span>
+            </label>
+            <label class="co-radio">
+              <input type="radio" name="pickup_location" value="warehouse" />
+              <span>
+                <strong>Roswell Warehouse (205 Hembree Park Dr, Ste 111)</strong>
+                <span class="muted">Best for furniture and larger pieces</span>
+              </span>
+            </label>
+          </div>
+          <p class="muted co-small">
+            Need local delivery for furniture? Call {contact?.phone ?? '(678) 888-5140'} after checkout for our trusted Roswell delivery referral.
+          </p>
+        </section>
+
+        <section class="co-card">
+          <h2>Gift card &amp; store credit</h2>
+          <div id="co-gc-applied" class="co-pill-row" hidden>
+            <span id="co-gc-label"></span>
+            <button type="button" id="co-gc-remove" class="co-link-btn">Remove</button>
+          </div>
+          <div id="co-gc-form" class="co-gc-row">
+            <input id="co-gc-input" type="text" placeholder="Enter gift card code" aria-label="Gift card code" />
+            <button type="button" id="co-gc-apply" class="co-btn co-btn-secondary">Apply</button>
+          </div>
+          <p id="co-gc-msg" class="co-inline-msg" hidden></p>
+
+          <div id="co-credit-wrap" class="co-credit-box" hidden>
+            <label class="co-check">
+              <input id="co-use-credit" type="checkbox" />
+              <span id="co-credit-label">Apply store credit</span>
+            </label>
+          </div>
+          <p id="co-credit-signin" class="muted co-small">
+            Have store credit? <a href={isBuyNow ? '/account/?next=/checkout/?buy_now=1' : '/account/?next=/checkout/'}>Sign in with a 6-digit email code</a> to use it here.
+          </p>
+        </section>
+
+        <section class="co-card">
+          <h2>Payment</h2>
+          <p id="co-unavail-note" class="co-inline-msg" hidden>
+            One or more items in your bag just sold out. Update your bag before placing your order.
+            {' '}
+            <button type="button" id="co-edit-bag-btn" class="co-link-btn">Review bag</button>
+          </p>
+          <p id="co-zero-due" class="co-note" hidden>
+            Your gift card and store credit cover the full order total. No card needed.
+          </p>
+          <div id="co-stripe-wrap" hidden>
+            <p class="muted co-small">Encrypted card checkout powered by Stripe.</p>
+            <div id="co-payment-element"></div>
+          </div>
+          <p id="co-pay-error" class="co-inline-msg" role="alert" hidden></p>
+          <button type="button" id="co-submit-btn" class="co-btn co-btn-primary co-btn-full">
+            Continue to payment
+          </button>
+        </section>
+      </div>
+
+      <aside class="co-side">
+        <section class="co-card">
+          <h2>Order summary</h2>
+          <ul id="co-items" class="co-items"></ul>
+          <dl class="co-totals">
+            <div class="co-total-row">
+              <dt>Subtotal</dt>
+              <dd id="co-subtotal">$0.00</dd>
+            </div>
+            <div class="co-total-row">
+              <dt>Tax (Roswell, GA)</dt>
+              <dd id="co-tax">$0.00</dd>
+            </div>
+            <div class="co-total-row" id="co-gc-row" hidden>
+              <dt>Gift card</dt>
+              <dd id="co-gc-amt">-$0.00</dd>
+            </div>
+            <div class="co-total-row" id="co-sc-row" hidden>
+              <dt>Store credit</dt>
+              <dd id="co-sc-amt">-$0.00</dd>
+            </div>
+            <div class="co-total-row co-total-grand">
+              <dt>Total due</dt>
+              <dd id="co-due">$0.00</dd>
+            </div>
+          </dl>
+        </section>
+      </aside>
+    </div>
+  </section>
+</Base>
+
+<script>
+  type CartLine = {
+    id: string;
+    product_title: string;
+    variant_title: string;
+    quantity: number;
+    line_total_cents: number;
+    available_for_sale: boolean;
+    thumbnail: string | null;
+  };
+  type CartData = {
+    id: string;
+    email: string | null;
+    signed_in_email: string | null;
+    customer_name: string | null;
+    phone: string | null;
+    fulfillment_method: 'pickup';
+    pickup_location: 'store' | 'warehouse';
+    lines: CartLine[];
+    subtotal_cents: number;
+    tax_cents: number;
+    total_cents: number;
+    gift_card: { last4: string; applied_cents: number; balance_cents: number } | null;
+    store_credit_available_cents: number;
+    use_store_credit: boolean;
+    store_credit_applied_cents: number;
+    balance_due_cents: number;
+    has_unavailable: boolean;
+  };
+
+  const money = (cents: number) =>
+    `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  const shell = document.querySelector<HTMLElement>('.checkout-shell');
+  const stripeKey = shell?.dataset.stripeKey ?? '';
+  const isBuyNow = shell?.dataset.buyNow === '1';
+  const alertEl = document.getElementById('co-alert') as HTMLElement | null;
+  const payErrEl = document.getElementById('co-pay-error') as HTMLElement | null;
+  const unavailNoteEl = document.getElementById('co-unavail-note') as HTMLElement | null;
+  const loadingEl = document.getElementById('co-loading') as HTMLElement | null;
+  const emptyEl = document.getElementById('co-empty') as HTMLElement | null;
+  const doneEl = document.getElementById('co-done') as HTMLElement | null;
+  const doneTitleEl = document.getElementById('co-done-title') as HTMLElement | null;
+  const gridEl = document.getElementById('co-grid') as HTMLElement | null;
+
+  const emailEl = document.getElementById('co-email') as HTMLInputElement | null;
+  const nameEl = document.getElementById('co-name') as HTMLInputElement | null;
+  const phoneEl = document.getElementById('co-phone') as HTMLInputElement | null;
+  const gcInput = document.getElementById('co-gc-input') as HTMLInputElement | null;
+  const gcMsg = document.getElementById('co-gc-msg') as HTMLElement | null;
+  const useCreditEl = document.getElementById('co-use-credit') as HTMLInputElement | null;
+  const submitBtn = document.getElementById('co-submit-btn') as HTMLButtonElement | null;
+  const stripeWrap = document.getElementById('co-stripe-wrap') as HTMLElement | null;
+  const zeroDueEl = document.getElementById('co-zero-due') as HTMLElement | null;
+
+  let currentCart: CartData | null = null;
+  let stripeInstance: any = null;
+  let stripeElements: any = null;
+  let intentReadyForAmount: number | null = null;
+
+  function showError(msg: string, opts: { focusAlert?: boolean } = {}) {
+    if (alertEl) {
+      alertEl.textContent = msg;
+      alertEl.hidden = !msg;
+    }
+    if (payErrEl) {
+      payErrEl.textContent = msg;
+      payErrEl.hidden = !msg;
+    }
+    if (msg && opts.focusAlert && alertEl) {
+      alertEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      alertEl.focus({ preventScroll: true });
+    }
+  }
+
+  async function api(payload: Record<string, unknown>) {
+    const res = await fetch('/api/checkout/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(isBuyNow ? { ...payload, buy_now: true } : payload),
+    });
+    const data = (await res.json().catch(() => null)) as Record<string, any> | null;
+    if (!res.ok) throw new Error(data?.error ?? `Checkout error (${res.status})`);
+    return data ?? {};
+  }
+
+  function renderCart(cart: CartData | null) {
+    currentCart = cart;
+    if (loadingEl) loadingEl.hidden = true;
+    if (!cart || !cart.lines.length) {
+      if (emptyEl) emptyEl.hidden = false;
+      if (gridEl) gridEl.hidden = true;
+      return;
+    }
+    if (emptyEl) emptyEl.hidden = true;
+    if (gridEl) gridEl.hidden = false;
+
+    if (emailEl && !emailEl.value && cart.email) emailEl.value = cart.email;
+    if (nameEl && !nameEl.value && cart.customer_name) nameEl.value = cart.customer_name;
+    if (phoneEl && !phoneEl.value && cart.phone) phoneEl.value = cart.phone;
+
+    const pickedRadio = document.querySelector<HTMLInputElement>(
+      `input[name="pickup_location"][value="${cart.pickup_location === 'warehouse' ? 'warehouse' : 'store'}"]`,
+    );
+    if (pickedRadio) pickedRadio.checked = true;
+
+    const signInNote = document.getElementById('co-signed-in-note');
+    const signInLink = document.getElementById('co-signin-link');
+    const creditWrap = document.getElementById('co-credit-wrap');
+    const creditSignin = document.getElementById('co-credit-signin');
+    const creditLabel = document.getElementById('co-credit-label');
+
+    if (cart.signed_in_email) {
+      if (signInNote) {
+        signInNote.textContent = `Signed in as ${cart.signed_in_email}`;
+        signInNote.hidden = false;
+      }
+      if (signInLink) signInLink.hidden = true;
+      if (creditSignin) creditSignin.hidden = true;
+      if (creditWrap) creditWrap.hidden = cart.store_credit_available_cents <= 0;
+      if (creditLabel) {
+        creditLabel.textContent = `Apply store credit (${money(cart.store_credit_available_cents)} available)`;
+      }
+      if (useCreditEl) useCreditEl.checked = cart.use_store_credit;
+    } else {
+      if (signInNote) signInNote.hidden = true;
+      if (signInLink) signInLink.hidden = false;
+      if (creditWrap) creditWrap.hidden = true;
+      if (creditSignin) creditSignin.hidden = false;
+    }
+
+    const gcApplied = document.getElementById('co-gc-applied');
+    const gcForm = document.getElementById('co-gc-form');
+    const gcLabel = document.getElementById('co-gc-label');
+    if (cart.gift_card) {
+      if (gcApplied) gcApplied.hidden = false;
+      if (gcForm) gcForm.hidden = true;
+      if (gcLabel) {
+        gcLabel.textContent = `Gift card ending in ${cart.gift_card.last4} (${money(cart.gift_card.applied_cents)} applied)`;
+      }
+    } else {
+      if (gcApplied) gcApplied.hidden = true;
+      if (gcForm) gcForm.hidden = false;
+    }
+
+    const itemsList = document.getElementById('co-items');
+    if (itemsList) {
+      itemsList.replaceChildren();
+      for (const line of cart.lines) {
+        const li = document.createElement('li');
+        li.className = 'co-item';
+        const info = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = line.product_title;
+        info.appendChild(title);
+        const sub = document.createElement('div');
+        sub.className = 'muted co-small';
+        sub.textContent =
+          line.variant_title && line.variant_title !== 'Default Title'
+            ? `${line.variant_title} · Qty ${line.quantity}`
+            : `Qty ${line.quantity}`;
+        info.appendChild(sub);
+        if (!line.available_for_sale) {
+          const warn = document.createElement('div');
+          warn.className = 'co-warn';
+          warn.textContent = 'Out of stock';
+          info.appendChild(warn);
+        }
+        const price = document.createElement('span');
+        price.className = 'co-item-price';
+        price.textContent = money(line.line_total_cents);
+        li.appendChild(info);
+        li.appendChild(price);
+        itemsList.appendChild(li);
+      }
+    }
+
+    const setText = (id: string, text: string) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    setText('co-subtotal', money(cart.subtotal_cents));
+    setText('co-tax', money(cart.tax_cents));
+    setText('co-due', money(cart.balance_due_cents));
+
+    const gcRow = document.getElementById('co-gc-row');
+    if (gcRow) gcRow.hidden = !(cart.gift_card && cart.gift_card.applied_cents > 0);
+    if (cart.gift_card) setText('co-gc-amt', `-${money(cart.gift_card.applied_cents)}`);
+
+    const scRow = document.getElementById('co-sc-row');
+    if (scRow) scRow.hidden = cart.store_credit_applied_cents <= 0;
+    setText('co-sc-amt', `-${money(cart.store_credit_applied_cents)}`);
+
+    if (unavailNoteEl) unavailNoteEl.hidden = !cart.has_unavailable;
+    if (zeroDueEl) zeroDueEl.hidden = cart.has_unavailable || cart.balance_due_cents > 0;
+    if (submitBtn) {
+      submitBtn.disabled = cart.has_unavailable;
+      submitBtn.textContent = cart.has_unavailable
+        ? 'Update bag to continue'
+        : cart.balance_due_cents === 0
+          ? 'Place order'
+          : intentReadyForAmount === cart.balance_due_cents
+            ? `Pay ${money(cart.balance_due_cents)} and place order`
+            : `Continue to payment (${money(cart.balance_due_cents)})`;
+    }
+  }
+
+  document.getElementById('co-edit-bag-btn')?.addEventListener('click', () => {
+    if (typeof (window as any).openCart === 'function') {
+      (window as any).openCart();
+    } else {
+      window.location.href = '/shop/';
+    }
+  });
+
+  function pickupLocation(): 'store' | 'warehouse' {
+    const picked = document.querySelector<HTMLInputElement>('input[name="pickup_location"]:checked')?.value;
+    return picked === 'warehouse' ? 'warehouse' : 'store';
+  }
+
+  async function saveDetails() {
+    const data = await api({
+      action: 'details',
+      email: emailEl?.value.trim() || undefined,
+      customer_name: nameEl?.value.trim() || undefined,
+      phone: phoneEl?.value.trim() || undefined,
+      fulfillment_method: 'pickup',
+      pickup_location: pickupLocation(),
+      use_store_credit: Boolean(useCreditEl?.checked),
+    });
+    renderCart(data.cart ?? null);
+  }
+
+  useCreditEl?.addEventListener('change', async () => {
+    showError('');
+    try {
+      await saveDetails();
+      intentReadyForAmount = null;
+      if (stripeWrap) stripeWrap.hidden = true;
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Could not update store credit.');
+    }
+  });
+
+  document.getElementById('co-gc-apply')?.addEventListener('click', async () => {
+    const code = gcInput?.value.trim() ?? '';
+    if (!code) return;
+    showError('');
+    if (gcMsg) gcMsg.hidden = true;
+    try {
+      const data = await api({ action: 'gift_card', code });
+      if (gcInput) gcInput.value = '';
+      intentReadyForAmount = null;
+      if (stripeWrap) stripeWrap.hidden = true;
+      renderCart(data.cart ?? null);
+    } catch (err) {
+      if (gcMsg) {
+        gcMsg.textContent = err instanceof Error ? err.message : 'Gift card could not be applied.';
+        gcMsg.hidden = false;
+      }
+    }
+  });
+
+  document.getElementById('co-gc-remove')?.addEventListener('click', async () => {
+    showError('');
+    try {
+      const data = await api({ action: 'remove_gift_card' });
+      intentReadyForAmount = null;
+      if (stripeWrap) stripeWrap.hidden = true;
+      renderCart(data.cart ?? null);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Could not remove gift card.');
+    }
+  });
+
+  async function loadStripeJs(): Promise<any> {
+    if ((window as any).Stripe) return (window as any).Stripe;
+    await new Promise<void>((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://js.stripe.com/v3/';
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error('Could not load Stripe.js'));
+      document.head.appendChild(s);
+    });
+    return (window as any).Stripe;
+  }
+
+  submitBtn?.addEventListener('click', async () => {
+    showError('');
+    const email = emailEl?.value.trim() ?? '';
+    if (!email || !email.includes('@')) {
+      showError('Enter your email address before continuing.');
+      emailEl?.focus();
+      return;
+    }
+    if (currentCart?.has_unavailable) {
+      showError('Remove out-of-stock items from your bag before paying.');
+      return;
+    }
+
+    submitBtn.disabled = true;
+    try {
+      await saveDetails();
+      if (!currentCart || currentCart.has_unavailable) return;
+
+      if (currentCart.balance_due_cents === 0) {
+        const done = await api({ action: 'complete' });
+        showCompleted(done.order);
+        return;
+      }
+
+      if (intentReadyForAmount !== currentCart.balance_due_cents) {
+        const intent = await api({ action: 'intent' });
+        if (!intent.requires_payment || intent.already_paid) {
+          const done = await api({ action: 'complete' });
+          showCompleted(done.order);
+          return;
+        }
+        if (!stripeKey) {
+          showError('Card payment key is not configured on this site yet.');
+          return;
+        }
+        const StripeCtor = await loadStripeJs();
+        stripeInstance = StripeCtor(stripeKey);
+        stripeElements = stripeInstance.elements({ clientSecret: intent.client_secret });
+        const mount = document.getElementById('co-payment-element');
+        if (mount) mount.replaceChildren();
+        const paymentEl = stripeElements.create('payment');
+        paymentEl.mount('#co-payment-element');
+        if (stripeWrap) stripeWrap.hidden = false;
+        intentReadyForAmount = currentCart.balance_due_cents;
+        renderCart(currentCart);
+        return;
+      }
+
+      const returnUrl = `${window.location.origin}/checkout/${isBuyNow ? '?buy_now=1' : ''}`;
+      const result = await stripeInstance.confirmPayment({
+        elements: stripeElements,
+        confirmParams: { return_url: returnUrl },
+        redirect: 'if_required',
+      });
+      if (result.error) {
+        showError(result.error.message ?? 'Your card could not be charged.');
+        return;
+      }
+      const done = await api({ action: 'complete' });
+      showCompleted(done.order);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Checkout could not be completed.', { focusAlert: true });
+    } finally {
+      if (currentCart && !currentCart.has_unavailable) submitBtn.disabled = false;
+    }
+  });
+
+  function showCompleted(order: { receipt_number: string; email: string; pickup_location: string }) {
+    showError('');
+    if (loadingEl) loadingEl.hidden = true;
+    if (gridEl) gridEl.hidden = true;
+    if (emptyEl) emptyEl.hidden = true;
+    if (doneEl) doneEl.hidden = false;
+    const rec = document.getElementById('co-done-receipt');
+    if (rec) rec.textContent = `Order ${order.receipt_number}`;
+    const note = document.getElementById('co-done-note');
+    if (note) {
+      const place = order.pickup_location === 'warehouse'
+        ? 'our Roswell Warehouse (205 Hembree Park Dr, Ste 111)'
+        : 'our Roswell Showroom';
+      note.textContent = `We sent a receipt to ${order.email} and will notify you as soon as your pickup is ready at ${place}.`;
+    }
+    doneTitleEl?.focus();
+  }
+
+  (async () => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('payment_intent_client_secret')) {
+        const done = await api({ action: 'complete' });
+        showCompleted(done.order);
+        return;
+      }
+      const data = await api({ action: 'get' });
+      renderCart(data.cart ?? null);
+    } catch (err) {
+      if (loadingEl) loadingEl.hidden = true;
+      showError(err instanceof Error ? err.message : 'Could not load checkout.', { focusAlert: true });
+    }
+  })();
+</script>
+
+<style>
+  .checkout-shell [hidden] { display: none !important; }
+  .checkout-shell { max-width: 1080px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+  .checkout-head { margin-bottom: 1.5rem; }
+  .checkout-head h1 { margin: 0.35rem 0 0.25rem; font-size: clamp(1.75rem, 3vw, 2.25rem); }
+  .back-link { font-size: 0.9375rem; color: var(--brand-teal, #1a6580); text-decoration: none; font-weight: 600; }
+  .sub, .muted, .checkout-shell :global(.muted) { color: #5c5750; }
+  .co-small, .checkout-shell :global(.co-small) { font-size: 0.875rem; margin-top: 0.35rem; }
+  .co-alert { background: #fdf0ed; border: 1px solid #d9826c; color: #7a2614; padding: 0.875rem 1rem; border-radius: 10px; margin-bottom: 1rem; font-weight: 500; }
+  .co-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 1.5rem; align-items: start; }
+  .co-main { display: flex; flex-direction: column; gap: 1rem; }
+  .co-card { background: #fff; border: 1px solid #e6dfd5; border-radius: 14px; padding: 1.25rem; }
+  .co-card h2 { font-size: 1.125rem; margin: 0 0 0.875rem; }
+  .co-center { text-align: center; padding: 2.5rem 1.25rem; }
+  .co-row-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
+  .co-row-head h2 { margin: 0; }
+  .co-fields { display: flex; flex-direction: column; gap: 0.75rem; }
+  .co-two { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+  .co-field { display: flex; flex-direction: column; gap: 0.3rem; }
+  .co-field label { font-size: 0.875rem; font-weight: 600; }
+  .co-field input, .co-gc-row input {
+    border: 1px solid #cfc6b9; border-radius: 8px; padding: 0.65rem 0.75rem; font-size: 1rem; width: 100%; box-sizing: border-box;
+  }
+  .co-radio-list { display: flex; flex-direction: column; gap: 0.625rem; }
+  .co-radio { display: flex; gap: 0.75rem; align-items: flex-start; border: 1px solid #e6dfd5; border-radius: 10px; padding: 0.75rem; cursor: pointer; }
+  .co-radio input { margin-top: 0.25rem; }
+  .co-radio span { display: flex; flex-direction: column; gap: 0.15rem; }
+  .co-gc-row { display: flex; gap: 0.5rem; }
+  .co-pill-row { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; background: #eef6f4; border: 1px solid #b8d8d1; border-radius: 8px; padding: 0.625rem 0.875rem; }
+  .co-inline-msg { margin: 0.625rem 0 0; font-size: 0.875rem; color: #7a2614; background: #fdf6f3; padding: 0.625rem 0.75rem; border-radius: 8px; }
+  .co-credit-box { margin-top: 0.875rem; padding-top: 0.875rem; border-top: 1px solid #ece6dd; }
+  .co-check { display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 600; }
+  .co-note { background: #f4f7f5; border: 1px solid #d2e0d7; border-radius: 8px; padding: 0.625rem 0.875rem; margin: 0 0 0.75rem; font-size: 0.9375rem; }
+  .co-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 1.25rem; border-radius: 999px; font-weight: 700; font-size: 0.95rem; text-decoration: none; border: 1px solid transparent; cursor: pointer; }
+  .co-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .co-btn-primary { background: #1e2a38; color: #fff; }
+  .co-btn-secondary { background: #f5f0e8; color: #1e2a38; border-color: #d6ccbe; }
+  .co-btn-full { width: 100%; margin-top: 1rem; }
+  .co-link, .co-link-btn { color: #1a6580; font-weight: 600; background: none; border: none; cursor: pointer; padding: 0; font-size: 0.9rem; text-decoration: underline; }
+  .co-items { list-style: none; padding: 0; margin: 0 0 1rem; display: flex; flex-direction: column; gap: 0.75rem; }
+  .checkout-shell :global(.co-item) { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem; padding-bottom: 0.75rem; border-bottom: 1px solid #efeae2; }
+  .checkout-shell :global(.co-item-price) { font-weight: 700; white-space: nowrap; }
+  .checkout-shell :global(.co-warn) { color: #9c2b1b; font-size: 0.8125rem; font-weight: 600; margin-top: 0.25rem; }
+  .co-totals { margin: 0; display: flex; flex-direction: column; gap: 0.45rem; }
+  .co-total-row { display: flex; justify-content: space-between; font-size: 0.95rem; }
+  .co-total-row dt, .co-total-row dd { margin: 0; }
+  .co-total-grand { margin-top: 0.5rem; padding-top: 0.65rem; border-top: 1px solid #e6dfd5; font-size: 1.1rem; font-weight: 700; }
+  .co-eyebrow { text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.8rem; font-weight: 700; color: #1a6580; }
+  .co-receipt { font-size: 1.25rem; font-weight: 700; margin: 0.5rem 0; }
+  .co-done-actions { display: flex; gap: 0.75rem; justify-content: center; flex-wrap: wrap; margin-top: 1.25rem; }
+  @media (max-width: 860px) {
+    .co-grid { grid-template-columns: 1fr; }
+    .co-two { grid-template-columns: 1fr; }
+  }
+</style>

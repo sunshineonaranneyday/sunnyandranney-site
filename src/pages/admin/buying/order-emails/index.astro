@@ -114,6 +114,9 @@ const itemMismatches = summary.item_mismatches ?? 0;
       <p class="muted">Verify vendor and Faire order confirmations against purchase orders, items, and approximate delivery dates.</p>
     </div>
     <div class="page-actions">
+      <button type="button" class="btn" data-open-pull="" data-pull-email="">
+        Pull new item
+      </button>
       <button type="button" class="btn btn-primary" data-open-ingest>
         <Fragment set:html={svg('plus', 18)} />
         Log an order email
@@ -322,11 +325,29 @@ const itemMismatches = summary.item_mismatches ?? 0;
                                   <span class="sub warn-text">Not on PO</span>
                                 ) : (
                                   <span class="sub warn-text">Not in catalog yet</span>
+                                  <button
+                                    type="button"
+                                    class="btn btn-ghost btn-small pull-inline-btn"
+                                    data-open-pull={line.sku || line.title || ''}
+                                    data-pull-email={item.id}
+                                  >
+                                    Pull now
+                                  </button>
                                 )
                               ) : line.in_catalog ? (
                                 <span class="sub ok-text">In catalog</span>
                               ) : (
-                                <span class="sub warn-text">Not in catalog yet</span>
+                                <>
+                                  <span class="sub warn-text">Not in catalog yet</span>
+                                  <button
+                                    type="button"
+                                    class="btn btn-ghost btn-small pull-inline-btn"
+                                    data-open-pull={line.sku || line.title || ''}
+                                    data-pull-email={item.id}
+                                  >
+                                    Pull now
+                                  </button>
+                                </>
                               )}
                             </span>
                           </li>
@@ -362,7 +383,7 @@ const itemMismatches = summary.item_mismatches ?? 0;
                         ))}
                       </ul>
                       <p class="sub">
-                        Once the nightly import brings {newItems.length === 1 ? 'it' : 'them'} in as {newItems.length === 1 ? 'a product' : 'products'}, add {newItems.length === 1 ? 'it' : 'them'} to <a class="po-link" href={`/admin/buying/${item.matched_po.id}/`}>{item.matched_po.display_number}</a> and mark this email verified.
+                        Use <strong>Pull now</strong> above right after creating {newItems.length === 1 ? 'this item' : 'these items'} so {newItems.length === 1 ? 'its PO, receipt, and labels' : 'their PO, receipt, and labels'} do not wait for the nightly import, then add {newItems.length === 1 ? 'it' : 'them'} to <a class="po-link" href={`/admin/buying/${item.matched_po.id}/`}>{item.matched_po.display_number}</a>.
                       </p>
                     </div>
                   )}
@@ -484,10 +505,47 @@ const itemMismatches = summary.item_mismatches ?? 0;
       </div>
     </form>
   </dialog>
+
+  <dialog id="pull-item-dialog" aria-labelledby="pull-dialog-title">
+    <h2 id="pull-dialog-title">Pull new item into catalog</h2>
+    <p class="muted dialog-intro">
+      Find a newly created item by SKU, title, or product ID and bring it into the catalog right away so its PO, receiving, and labels do not wait until tonight.
+    </p>
+    <form id="pull-search-form" class="pull-search-bar">
+      <input type="hidden" id="pull-email-id" />
+      <input id="pull-query-input" type="search" required placeholder="Search SKU, title, or product ID..." aria-label="Search new item" />
+      <button type="submit" id="pull-search-btn" class="btn btn-secondary btn-small">Search</button>
+    </form>
+    <p class="form-error" id="pull-error" role="alert"></p>
+    <div id="pull-results" class="pull-results"></div>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" data-close-pull>Close</button>
+    </div>
+  </dialog>
 </AdminBase>
 
 <script>
+  import { refreshParts, toast } from '@/lib/admin/shell';
+  import { formatImportToast, formatUsdString } from '@/lib/sold-furniture';
+
   const errEl = document.getElementById('email-error');
+  const pullDialog = document.getElementById('pull-item-dialog') as HTMLDialogElement | null;
+  const pullSearchForm = document.getElementById('pull-search-form') as HTMLFormElement | null;
+  const pullQueryInput = document.getElementById('pull-query-input') as HTMLInputElement | null;
+  const pullEmailIdInput = document.getElementById('pull-email-id') as HTMLInputElement | null;
+  const pullResultsEl = document.getElementById('pull-results') as HTMLElement | null;
+  const pullErrorEl = document.getElementById('pull-error') as HTMLElement | null;
+  const pullSearchBtn = document.getElementById('pull-search-btn') as HTMLButtonElement | null;
+  let pullSearchSeq = 0;
+  let pullSearchAbort: AbortController | null = null;
+
+  function cancelPullSearch() {
+    pullSearchSeq++;
+    pullSearchAbort?.abort();
+    pullSearchAbort = null;
+  }
+
+  pullDialog?.addEventListener('close', cancelPullSearch);
   const ingestDialog = document.getElementById('ingest-dialog') as HTMLDialogElement | null;
   const ingestForm = document.getElementById('ingest-form') as HTMLFormElement | null;
   const ingestError = document.getElementById('ingest-error');
@@ -522,6 +580,67 @@ const itemMismatches = summary.item_mismatches ?? 0;
 
     if (target.closest('[data-close-ingest]')) {
       ingestDialog?.close();
+      return;
+    }
+
+    const openPullBtn = target.closest<HTMLButtonElement>('[data-open-pull]');
+    if (openPullBtn) {
+      cancelPullSearch();
+      const prefill = openPullBtn.dataset.openPull ?? '';
+      const emailId = openPullBtn.dataset.pullEmail ?? '';
+      if (pullEmailIdInput) pullEmailIdInput.value = emailId;
+      if (pullQueryInput) pullQueryInput.value = prefill;
+      if (pullErrorEl) pullErrorEl.textContent = '';
+      if (pullResultsEl) pullResultsEl.replaceChildren();
+      pullDialog?.showModal();
+      pullQueryInput?.focus();
+      if (prefill.trim()) {
+        await runPullSearch(prefill.trim());
+      }
+      return;
+    }
+
+    if (target.closest('[data-close-pull]')) {
+      cancelPullSearch();
+      pullDialog?.close();
+      return;
+    }
+
+    const importBtn = target.closest<HTMLButtonElement>('[data-pull-import-id]');
+    if (importBtn && !importBtn.disabled) {
+      const productId = importBtn.dataset.pullImportId;
+      if (!productId) return;
+      importBtn.disabled = true;
+      const prev = importBtn.textContent;
+      importBtn.textContent = 'Pulling...';
+      if (pullErrorEl) pullErrorEl.textContent = '';
+      try {
+        const res = await fetch('/api/admin/medusa/purchasing/shopify-import-product/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            shopify_product_id: productId,
+            email_id: pullEmailIdInput?.value || undefined,
+          }),
+        });
+        const body = (await res.json().catch(() => null)) as {
+          title?: string;
+          price_book?: { updated?: boolean; error?: string };
+          order_emails_rematched?: { items_matched?: number };
+          error?: string;
+        } | null;
+        if (!res.ok) throw new Error(body?.error ?? `Could not import item (${res.status})`);
+        cancelPullSearch();
+        pullDialog?.close();
+        const notice = formatImportToast(body);
+        toast(notice.message, notice.tone);
+        const refreshed = await refreshParts('.stats', '.views', '.email-list');
+        if (!refreshed) window.location.reload();
+      } catch (err) {
+        importBtn.disabled = false;
+        importBtn.textContent = prev;
+        if (pullErrorEl) pullErrorEl.textContent = err instanceof Error ? err.message : 'Could not import item.';
+      }
       return;
     }
 
@@ -704,6 +823,84 @@ const itemMismatches = summary.item_mismatches ?? 0;
       setIngestError(err instanceof Error ? err.message : 'Could not log order email.');
     }
   });
+
+  async function runPullSearch(q: string) {
+    if (!pullResultsEl) return;
+    cancelPullSearch();
+    const seq = pullSearchSeq;
+    const controller = new AbortController();
+    pullSearchAbort = controller;
+
+    if (pullErrorEl) pullErrorEl.textContent = '';
+    if (pullSearchBtn) {
+      pullSearchBtn.disabled = true;
+      pullSearchBtn.textContent = 'Searching...';
+    }
+    try {
+      const res = await fetch(`/api/admin/medusa/purchasing/shopify-search/?q=${encodeURIComponent(q)}`, {
+        signal: controller.signal,
+      });
+      const body = (await res.json().catch(() => null)) as {
+        products?: Array<{
+          shopify_id: string;
+          title: string;
+          vendor: string | null;
+          in_medusa: boolean;
+          variants: Array<{ sku: string | null; price: string | null; title: string }>;
+        }>;
+        error?: string;
+      } | null;
+      if (seq !== pullSearchSeq) return;
+      if (!res.ok) throw new Error(body?.error ?? `Search failed (${res.status})`);
+      const products = body?.products ?? [];
+      pullResultsEl.replaceChildren();
+      if (!products.length) {
+        const empty = document.createElement('p');
+        empty.className = 'muted small';
+        empty.textContent = `No items found matching "${q}".`;
+        pullResultsEl.appendChild(empty);
+        return;
+      }
+      for (const p of products) {
+        const row = document.createElement('div');
+        row.className = 'pull-result-row';
+        const info = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = p.title;
+        info.appendChild(title);
+        const sub = document.createElement('div');
+        sub.className = 'sub';
+        const skus = p.variants.map((v) => v.sku).filter(Boolean).slice(0, 3).join(', ');
+        const price = formatUsdString(p.variants[0]?.price);
+        sub.textContent = [p.vendor, skus ? `SKU ${skus}` : '', price].filter(Boolean).join(' · ');
+        info.appendChild(sub);
+
+        const action = document.createElement('button');
+        action.type = 'button';
+        action.className = p.in_medusa ? 'btn btn-secondary btn-small' : 'btn btn-primary btn-small';
+        action.dataset.pullImportId = p.shopify_id;
+        action.textContent = p.in_medusa ? 'Refresh now' : 'Pull now';
+
+        row.appendChild(info);
+        row.appendChild(action);
+        pullResultsEl.appendChild(row);
+      }
+    } catch (err) {
+      if (seq !== pullSearchSeq || (err instanceof DOMException && err.name === 'AbortError')) return;
+      if (pullErrorEl) pullErrorEl.textContent = err instanceof Error ? err.message : 'Search failed.';
+    } finally {
+      if (seq === pullSearchSeq && pullSearchBtn) {
+        pullSearchBtn.disabled = false;
+        pullSearchBtn.textContent = 'Search';
+      }
+    }
+  }
+
+  pullSearchForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const q = pullQueryInput?.value.trim() ?? '';
+    if (q) await runPullSearch(q);
+  });
 </script>
 
 <style>
@@ -754,6 +951,13 @@ const itemMismatches = summary.item_mismatches ?? 0;
   .new-items { margin-top: 1rem; padding: 0.9rem 1rem; border-radius: 12px; background: #fff8db; }
   .new-items p { margin: 0; }
   .new-items ul { margin: 0.5rem 0; padding-left: 1.1rem; }
+  .new-item-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; margin: 0.35rem 0; }
+  .pull-inline-btn { margin-left: 0.35rem; }
+  #pull-item-dialog { width: min(620px, calc(100vw - 2rem)); }
+  .pull-search-bar { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.75rem; }
+  .pull-search-bar input { flex: 1 1 auto; }
+  .pull-results { display: flex; flex-direction: column; gap: 0.5rem; max-height: 360px; overflow-y: auto; margin-bottom: 0.75rem; }
+  #pull-item-dialog :global(.pull-result-row) { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.65rem 0.75rem; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); }
   .card-error:empty { display: none; }
   .make-po select { min-height: 2.25rem; }
   .make-po { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }

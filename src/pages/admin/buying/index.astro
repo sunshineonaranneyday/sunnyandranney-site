@@ -70,6 +70,10 @@ const counts: Record<View, number> = {
     {
       !problem && (
         <div class="page-actions">
+          <a class="btn" href="/admin/buying/products/">
+            <Fragment set:html={svg('tag', 18)} />
+            Products
+          </a>
           <a class="btn" href="/admin/buying/order-emails/">
             <Fragment set:html={svg('mail', 18)} />
             Order emails

@@ -5,6 +5,7 @@ import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { money, type Vendor } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { listLogins, loginKeyConfigured } from '@/lib/vendor-logins.mjs';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -19,6 +20,11 @@ if (!problem) {
     problem = err.message;
   }
 }
+type Login = { vendor_id: string; vendor_name: string; username: string; has_password: boolean; updated_at: string; updated_by: string };
+const logins: Login[] = problem ? [] : await listLogins(env.DB);
+const loginOf = new Map(logins.map((l) => [l.vendor_id, l]));
+const canSaveLogins = loginKeyConfigured(env);
+const needsPassword = logins.filter((l) => !l.has_password);
 const wholesale = vendors.filter((v) => v.kind === 'wholesale' && v.active);
 const coded = wholesale.filter((v) => v.code);
 const noLead = wholesale.filter((v) => v.lead_days == null);
@@ -62,12 +68,20 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
             <p class="stat-value">{noLead.length}</p>
             <p class="stat-note">suggestions assume 14 days</p>
           </div>
+          <div class:list={['stat', { 'stat-accent': needsPassword.length > 0 }]}>
+            <p class="stat-label">Need a password</p>
+            <p class="stat-value">{needsPassword.length}</p>
+            <p class="stat-note">portal username saved, password not yet</p>
+          </div>
         </div>
 
         <div class="toolbar">
           <input id="filter" type="search" placeholder="Find a vendor, code or contact" autocomplete="off" aria-label="Find a vendor" />
           <label class="check">
             <input type="checkbox" id="missing" /> Only those missing a lead time
+          </label>
+          <label class="check">
+            <input type="checkbox" id="no-password" /> Only those needing a password
           </label>
         </div>
 
@@ -82,6 +96,7 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
                   <th class="num">Terms</th>
                   <th class="num">Minimum</th>
                   <th>Contact</th>
+                  <th>Portal login</th>
                 </tr>
               </thead>
               <tbody>
@@ -90,6 +105,7 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
                     data-edit={v.id}
                     data-search={[v.name, v.code, ...v.aliases, v.contact_name, v.email].filter(Boolean).join(' ').toLowerCase()}
                     data-missing={v.kind === 'wholesale' && v.active && v.lead_days == null ? '1' : '0'}
+                    data-needs-password={loginOf.has(v.id) && !loginOf.get(v.id)!.has_password ? '1' : '0'}
                     class:list={{ inactive: !v.active }}
                   >
                     <td>
@@ -105,6 +121,7 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
                     <td data-label="Terms" class:list={['num', { unset: v.terms_days == null }]}>{v.terms_days == null ? '—' : `Net ${v.terms_days}`}</td>
                     <td data-label="Minimum" class:list={['num', { unset: v.minimum_order_cents == null }]}>{v.minimum_order_cents == null ? '—' : money(v.minimum_order_cents, { whole: true })}</td>
                     <td data-label="Contact" class:list={{ unset: !(v.contact_name || v.email || v.phone) }}>{v.contact_name || v.email || v.phone || <span class="muted">—</span>}</td>
+                    <td data-label="Portal login" class:list={{ unset: !loginOf.has(v.id) }}>{loginOf.get(v.id)?.has_password ? <span class="saved">Saved</span> : loginOf.has(v.id) ? <span class="gap">Needs password</span> : <span class="muted">—</span>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -137,6 +154,31 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
       <div class="field"><label for="v-email">Email for orders</label><input id="v-email" type="email" autocomplete="off" /></div>
       <div class="field"><label for="v-web">Website or portal</label><input id="v-web" type="text" autocomplete="off" /></div>
     </div>
+    <fieldset class="login" aria-describedby="l-status">
+      <legend>Dealer portal login</legend>
+      <p class="muted hint" id="l-status"></p>
+      {
+        canSaveLogins ? (
+          <div class="field-row">
+            <div class="field"><label for="l-user">Username</label><input id="l-user" type="text" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true" /></div>
+            <div class="field">
+              <label for="l-pass">Password</label>
+              <input id="l-pass" type="password" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true" />
+            </div>
+          </div>
+        ) : (
+          <p class="muted hint">Logins can’t be saved until VENDOR_LOGIN_KEY is set on the site.</p>
+        )
+      }
+      <button type="button" class="btn btn-ghost btn-danger btn-small" id="l-remove" hidden>Remove this login</button>
+      <div class="confirm" id="l-confirm" hidden>
+        <p id="l-confirm-text"></p>
+        <div class="confirm-actions">
+          <button type="button" class="btn btn-ghost btn-small" id="l-keep">Keep it</button>
+          <button type="button" class="btn btn-danger btn-small" id="l-remove-yes">Remove</button>
+        </div>
+      </div>
+    </fieldset>
     <div class="field"><label for="v-notes">Notes</label><textarea id="v-notes" rows="2"></textarea></div>
     <label class="check"><input type="checkbox" id="v-active" checked /> We still buy from them</label>
     <div class="dialog-actions">
@@ -144,7 +186,8 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
       <button type="button" class="btn btn-dark" id="v-save">Save</button>
     </div>
   </dialog>
-  <script type="application/json" id="vendors-data" set:html={JSON.stringify(vendors)} />
+  <script type="application/json" id="vendors-data" set:html={JSON.stringify(vendors).replace(/</g, '\\u003c')} />
+  <script type="application/json" id="logins-data" set:html={JSON.stringify(logins).replace(/</g, '\\u003c')} />
 </AdminBase>
 
 <script>
@@ -154,15 +197,19 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
     notes: string | null; active: boolean;
   };
   const vendors = JSON.parse(document.getElementById('vendors-data')?.textContent || '[]') as Vendor[];
+  type Login = { vendor_id: string; username: string; has_password: boolean; updated_at: string; updated_by: string };
+  const logins = new Map((JSON.parse(document.getElementById('logins-data')?.textContent || '[]') as Login[]).map((l) => [l.vendor_id, l]));
+  const when = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   const filter = document.getElementById('filter') as HTMLInputElement | null;
   const missing = document.getElementById('missing') as HTMLInputElement | null;
+  const noPassword = document.getElementById('no-password') as HTMLInputElement | null;
   const rows = [...document.querySelectorAll<HTMLTableRowElement>('tbody tr')];
   const none = document.getElementById('none');
   function apply() {
     const term = filter?.value.trim().toLowerCase() ?? '';
     let shown = 0;
     for (const row of rows) {
-      const ok = (!term || row.dataset.search!.includes(term)) && (!missing?.checked || row.dataset.missing === '1');
+      const ok = (!term || row.dataset.search!.includes(term)) && (!missing?.checked || row.dataset.missing === '1') && (!noPassword?.checked || row.dataset.needsPassword === '1');
       row.hidden = !ok;
       if (ok) shown++;
     }
@@ -170,6 +217,7 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
   }
   filter?.addEventListener('input', apply);
   missing?.addEventListener('change', apply);
+  noPassword?.addEventListener('change', apply);
 
   const dialog = document.getElementById('vendor-dialog') as HTMLDialogElement;
   const error = document.getElementById('error')!;
@@ -192,6 +240,21 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
     $('v-web').value = v?.website ?? '';
     ($('v-notes') as unknown as HTMLTextAreaElement).value = v?.notes ?? '';
     $('v-active').checked = v ? v.active : true;
+    const login = v ? logins.get(v.id) : undefined;
+    const user = document.getElementById('l-user') as HTMLInputElement | null;
+    const pass = document.getElementById('l-pass') as HTMLInputElement | null;
+    if (user) user.value = login?.username ?? '';
+    if (pass) {
+      pass.value = '';
+      pass.placeholder = !login ? '' : login.has_password ? 'Saved. Type to change' : 'Not saved yet';
+    }
+    (document.getElementById('l-status') as HTMLElement).textContent = !login
+      ? 'Saved here for the vendor checker. Keep it in the team’s password manager too.'
+      : login.has_password
+        ? `Saved ${when(login.updated_at)} by ${login.updated_by}. The password is never shown again.`
+        : `Username saved ${when(login.updated_at)} by ${login.updated_by}. Type the password and Save.`;
+    (document.getElementById('l-remove') as HTMLElement).hidden = !login;
+    (document.getElementById('l-confirm') as HTMLElement).hidden = true;
     dialog.showModal();
     (v ? $('v-lead') : $('v-name')).focus();
   }
@@ -221,11 +284,71 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
       error.textContent = 'A vendor needs a name.';
       return;
     }
+    // Without VENDOR_LOGIN_KEY the login fields aren't on the page, and the vendor still saves.
+    const userInput = document.getElementById('l-user') as HTMLInputElement | null;
+    const user = userInput?.value.trim() ?? '';
+    const pass = (document.getElementById('l-pass') as HTMLInputElement | null)?.value ?? '';
+    const saved = editing ? logins.get(editing) : undefined;
+    const hadLogin = Boolean(saved);
+    const loginChanged = Boolean(userInput) && (user !== (saved?.username ?? '') || pass !== '');
+    // The login keeps the vendor's current name, so a renamed vendor's login is renamed too.
+    const renamed = Boolean(userInput) && hadLogin && !loginChanged && body.name !== vendors.find((v) => v.id === editing)?.name;
+    if (loginChanged && !user) {
+      error.textContent = hadLogin ? 'To drop the login, use Remove this login.' : 'The login needs a username.';
+      return;
+    }
     button.disabled = true;
+    const fail = async (res: Response) => {
+      error.textContent = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? 'That didn’t save.';
+      button.disabled = false;
+    };
     const res = await fetch('/api/admin/medusa/purchasing/vendors/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) return fail(res);
+    if (loginChanged || renamed) {
+      const created = ((await res.json().catch(() => ({}))) as { vendor?: { id?: string } }).vendor;
+      const vendorId = editing ?? created?.id;
+      if (!vendorId) {
+        error.textContent = 'The vendor saved, but not the login. Open it again to add the login.';
+        button.disabled = false;
+        return;
+      }
+      editing = vendorId;
+      const login = await fetch('/api/admin/vendor-logins/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ vendor_id: vendorId, vendor_name: body.name, username: loginChanged ? user : saved!.username, password: loginChanged ? pass : '' }),
+      });
+      if (!login.ok) return fail(login);
+    }
+    window.location.reload();
+  });
+  const removeButton = document.getElementById('l-remove') as HTMLButtonElement | null;
+  const confirmBox = document.getElementById('l-confirm') as HTMLElement | null;
+  removeButton?.addEventListener('click', () => {
+    if (!editing || !confirmBox) return;
+    const name = vendors.find((v) => v.id === editing)?.name ?? 'this vendor';
+    (document.getElementById('l-confirm-text') as HTMLElement).textContent = logins.get(editing)?.has_password
+      ? `Remove ${name}’s login? You’ll need the password to add it again. Anything else changed here isn’t saved.`
+      : `Remove ${name}’s username? Anything else changed here isn’t saved.`;
+    removeButton.hidden = true;
+    confirmBox.hidden = false;
+    (document.getElementById('l-keep') as HTMLButtonElement).focus();
+  });
+  document.getElementById('l-keep')?.addEventListener('click', () => {
+    if (confirmBox) confirmBox.hidden = true;
+    if (removeButton) {
+      removeButton.hidden = false;
+      removeButton.focus();
+    }
+  });
+  document.getElementById('l-remove-yes')?.addEventListener('click', async (event) => {
+    if (!editing) return;
+    const button = event.currentTarget as HTMLButtonElement;
+    button.disabled = true;
+    const res = await fetch('/api/admin/vendor-logins/', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vendor_id: editing }) });
     if (res.ok) window.location.reload();
     else {
-      error.textContent = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? 'That didn’t save.';
+      error.textContent = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? 'The login wasn’t removed.';
       button.disabled = false;
     }
   });
@@ -242,6 +365,14 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
   .code { font-weight: 700; font-size: 0.8125rem; letter-spacing: 0.04em; padding: 0.125rem 0.5rem; border-radius: 6px; background: var(--sunk); }
   .gap { color: var(--clay); font-weight: 600; }
   .none { padding: 1rem 0 0; }
+  .saved { font-weight: 600; color: var(--ink-2); }
+  .login { border: 1px solid var(--line); border-radius: 10px; padding: 0.75rem 1rem 1rem; margin: 0 0 1rem; }
+  .login legend { padding: 0 0.375rem; font-weight: 600; }
+  .hint { font-size: 0.8125rem; margin: 0 0 0.75rem; }
+  .login .field { margin-bottom: 0; }
+  .login .field-row { margin-bottom: 0.75rem; }
+  .confirm p { margin: 0 0 0.625rem; font-size: 0.875rem; }
+  .confirm-actions { display: flex; gap: 0.5rem; }
   dialog { width: min(560px, calc(100vw - 2rem)); }
   .three { grid-template-columns: 1fr 1fr 1fr; }
   @media (max-width: 480px) { .three { grid-template-columns: 1fr; } }

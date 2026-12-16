@@ -11,6 +11,24 @@ const env = loadEnv(process.env.NODE_ENV || 'production', process.cwd(), '');
 // reflects real content changes (not deploy time). Google uses lastmod to
 // decide what to recrawl — stable values = better crawl budget.
 async function fetchProductLastmod() {
+  if ((env.CATALOG_SOURCE || env.PUBLIC_CATALOG_SOURCE || '').toLowerCase() === 'medusa') {
+    const base = (env.MEDUSA_BACKEND_URL || env.PUBLIC_MEDUSA_BACKEND_URL || '').replace(/\/+$/, '');
+    if (!base) return new Map();
+    const map = new Map();
+    try {
+      const headers = {};
+      const key = (env.MEDUSA_PUBLISHABLE_KEY || env.PUBLIC_MEDUSA_PUBLISHABLE_KEY || '').trim();
+      if (key) headers['x-publishable-api-key'] = key;
+      const res = await fetch(`${base}/store/catalog`, { headers });
+      const json = await res.json();
+      for (const p of json?.products || []) {
+        if (p?.handle && p?.updatedAt) map.set(p.handle, p.updatedAt);
+      }
+    } catch (err) {
+      console.warn('[sitemap] Failed to fetch Medusa product lastmod:', err?.message);
+    }
+    return map;
+  }
   const domain = env.PUBLIC_SHOPIFY_STORE_DOMAIN;
   const token = env.PUBLIC_SHOPIFY_STOREFRONT_TOKEN;
   if (!domain || !token) return new Map();
@@ -74,7 +92,7 @@ export default defineConfig({
     filter: (page) => {
       const url = new URL(page);
       const path = url.pathname.replace(/\/$/, '');
-      if (path.startsWith('/admin') || path.startsWith('/receipts')) return false;
+      if (path.startsWith('/admin') || path.startsWith('/receipts') || path.startsWith('/checkout') || path.startsWith('/account')) return false;
       return !redirectPaths.some((r) => path.startsWith(r));
     },
     serialize(item) {
