@@ -217,14 +217,17 @@ one, take it out of both and revoke their Access session.
 
 Managers save each vendor's dealer portal username and password on **Vendors**. The
 password is sealed in D1 and never shown again; staff who sign in by hand keep it in
-the team's password manager.
+the team's password manager. A username can be saved first: the vendor then shows
+**Needs password** until a manager types it, and the vendor checker skips it.
 
 | Setting | What it is |
 |---|---|
 | `VENDOR_LOGIN_KEY` | `openssl rand -base64 32`. Encrypts portal passwords in D1. Store it as a secret. Changing it means retyping every password |
 
-Before the first deploy, create the table once:
-`npx wrangler d1 execute sunnyandranney-db --remote --file migrations/0015_vendor_logins.sql`.
+Run these once against the remote database, in order, before deploying the code that needs them:
+
+1. `npx wrangler d1 execute sunnyandranney-db --remote --file migrations/0015_vendor_logins.sql` creates the table.
+2. `npx wrangler d1 execute sunnyandranney-db --remote --file migrations/0016_vendor_logins_password_later.sql` lets a username be saved before its password.
 
 ### Gusto connection
 
