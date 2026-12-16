@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MEDUSA_PATH, OWNER_MEDUSA_PATH, patience } from './medusa-admin.ts';
+import { MEDUSA_PATH, OWNER_MEDUSA_PATH, PORTAL_MEDUSA_PATH, patience } from './medusa-admin.ts';
 
 test('the admin reaches only the parts of Medusa it works with, the printers and their setup files included', () => {
   for (const path of ['printers', 'printers/', 'printers/warehouse/setup', 'labels/runs/lrun_01ABC/print/', 'labels/runs/lrun_01ABC/zpl', 'purchasing/orders', 'purchasing/open-to-buy', 'warehouse/pieces/unbox', 'reports/sales', 'reports/tie-out', 'reports/journal-files/2026-12-14/', 'operations/cases', 'operations/customers', 'catalog/meta', 'catalog/products', 'catalog/products/prod_1/archive']) {
@@ -14,6 +14,14 @@ test('the admin reaches only the parts of Medusa it works with, the printers and
 test('where the register’s gifts go is the owner’s own route, and nothing else is', () => {
   assert.match('giving/zeffy', OWNER_MEDUSA_PATH);
   for (const path of ['giving', 'giving/zeffy/more', 'giving/../users', 'printers']) assert.doesNotMatch(path, OWNER_MEDUSA_PATH, path);
+});
+
+test('a vendor portal’s lists go to their own Medusa route, which the general proxy never reaches', () => {
+  assert.match('vendor-catalogs/BHF/portal-lists', PORTAL_MEDUSA_PATH);
+  assert.doesNotMatch('vendor-catalogs/BHF/portal-lists', MEDUSA_PATH);
+  for (const path of ['vendor-catalogs', 'vendor-catalogs/BHF', 'vendor-catalogs/../users/portal-lists', 'vendor-catalogs/bhf/portal-lists', 'vendor-catalogs/BHF/portal-lists/x']) {
+    assert.doesNotMatch(path, PORTAL_MEDUSA_PATH, path);
+  }
 });
 
 test('emailing an order outlasts the 15 seconds Medusa gives the mail service', () => {
