@@ -1,7 +1,7 @@
 /**
  * Which vendors' dealer portals the admin can sign in to, by the vendor's title code. Each
- * one's test signs in with the saved login and reads one page, so a manager knows the login
- * works before the vendor checker relies on it.
+ * one's test signs in with the saved login and reads what the portal says about stock (for
+ * Best: its news and its stock lists), so a manager knows the login works and sees the lists.
  */
 import { testBestLogin } from './best.mjs';
 
