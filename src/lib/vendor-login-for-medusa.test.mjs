@@ -29,7 +29,10 @@ test('a missing or wrong key gets nothing, not even whether the vendor has a log
 test('a vendor with no password saved is a 404, and no vendor a 400', async () => {
   const { db } = database();
   await saveLogin(db, key, { ...coaster, password: '' }, 'manager@example.com');
-  assert.equal((await answerLoginRequest({ authorization: `Bearer ${readKey}`, body: { vendor_id: 'ven_coaster' }, env, db })).status, 404);
+  assert.deepEqual(await answerLoginRequest({ authorization: `Bearer ${readKey}`, body: { vendor_id: 'ven_coaster' }, env, db }), {
+    status: 404,
+    body: { saved: false, error: 'No password is saved for this vendor on Admin > Vendors.' },
+  });
   assert.equal((await answerLoginRequest({ authorization: `Bearer ${readKey}`, body: { vendor_id: 'ven_other' }, env, db })).status, 404);
   assert.equal((await answerLoginRequest({ authorization: `Bearer ${readKey}`, body: null, env, db })).status, 400);
 });
@@ -46,4 +49,12 @@ test('a password sealed for another key is a 409, never a guess', async () => {
   const otherKey = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
   await saveLogin(db, otherKey, coaster, 'manager@example.com');
   assert.equal((await answerLoginRequest({ authorization: `Bearer ${readKey}`, body: { vendor_id: 'ven_coaster' }, env, db })).status, 409);
+});
+
+test('a database that fails throws, for a 500, never the 409 that says to retype the password', async () => {
+  const broken = { prepare() { throw new Error('D1_ERROR: database is unavailable'); } };
+  await assert.rejects(
+    answerLoginRequest({ authorization: `Bearer ${readKey}`, body: { vendor_id: 'ven_coaster' }, env, db: broken }),
+    /database is unavailable/,
+  );
 });

@@ -17,7 +17,14 @@ export const POST: APIRoute = async (context) => {
   } catch {
     // An unreadable body is the same as no vendor: answered 400 below, after the key.
   }
-  const answer = await answerLoginRequest({ authorization: context.request.headers.get('authorization'), body, env, db: dbOf(context) });
+  let answer: { status: number; body: unknown };
+  try {
+    answer = await answerLoginRequest({ authorization: context.request.headers.get('authorization'), body, env, db: dbOf(context) });
+  } catch (err) {
+    // The database failed: log what broke (never a login) and say so plainly.
+    console.error('vendor-login: reading the saved login failed', err instanceof Error ? err.message : err);
+    answer = { status: 500, body: { error: 'The admin couldn’t read its saved logins. Try again in a minute.' } };
+  }
   return new Response(JSON.stringify(answer.body), {
     status: answer.status,
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' },

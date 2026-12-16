@@ -5,7 +5,7 @@
  * value set once here and in Medusa Cloud (`openssl rand -base64 32`). The answer is the
  * one place a password leaves the admin; nothing else ever sends one.
  */
-import { loginFor, loginKeyConfigured } from './vendor-logins.mjs';
+import { loginKeyConfigured, openPassword } from './vendor-logins.mjs';
 
 /** The read key must be long enough that guessing it is hopeless. */
 const readKeyConfigured = (env) => typeof env?.VENDOR_LOGIN_READ_KEY === 'string' && env.VENDOR_LOGIN_READ_KEY.trim().length >= 32;
@@ -23,8 +23,9 @@ async function sameSecret(given, expected) {
 
 /**
  * The answer to Medusa's request, as { status, body }: 200 with the username and password,
- * 404 when the vendor has no password saved, 401 for a missing or wrong key, 503 until the
- * keys are set.
+ * 404 { saved: false } when the vendor has no password saved, 401 for a missing or wrong key,
+ * 409 when the saved password can't be opened, 503 until the keys are set. A database that
+ * fails throws, for the route's 500: it isn't a reason to retype a password.
  * @param {{ authorization: string | null, body: unknown, env: Record<string, unknown>, db: unknown }} request
  */
 export async function answerLoginRequest({ authorization, body, env, db }) {
@@ -37,12 +38,18 @@ export async function answerLoginRequest({ authorization, body, env, db }) {
   }
   const vendorId = typeof body?.vendor_id === 'string' ? body.vendor_id.trim() : '';
   if (!vendorId) return { status: 400, body: { error: 'Which vendor?' } };
-  let login;
+  const row = await db
+    .prepare('SELECT vendor_id, username, password_sealed FROM vendor_logins WHERE vendor_id = ?')
+    .bind(vendorId)
+    .first();
+  if (!row?.password_sealed) {
+    return { status: 404, body: { saved: false, error: 'No password is saved for this vendor on Admin > Vendors.' } };
+  }
+  let password;
   try {
-    login = await loginFor(db, env.VENDOR_LOGIN_KEY, vendorId);
+    password = await openPassword(row.password_sealed, row.vendor_id, env.VENDOR_LOGIN_KEY);
   } catch {
     return { status: 409, body: { error: 'The saved password can’t be opened. Type it again on Admin > Vendors and Save.' } };
   }
-  if (!login) return { status: 404, body: { error: 'No password is saved for this vendor on Admin > Vendors.' } };
-  return { status: 200, body: { username: login.username, password: login.password } };
+  return { status: 200, body: { username: row.username, password } };
 }
