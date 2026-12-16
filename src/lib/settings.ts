@@ -71,8 +71,7 @@ const contactInfoSchema = z.object({
 });
 
 const heroSettingSchema = z.object({
-  imageUrl: z.string(),
-  productHandle: z.string(),
+  productHandle: z.string().optional().default(''),
   collectionHandle: z.string().optional(),
 });
 
