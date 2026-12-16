@@ -41,7 +41,7 @@ export const OWNER_MEDUSA_PATH = /^giving\/zeffy\/?$/;
  * asking for less than that plus Medusa's own work would give up on emails that went.
  */
 export const patience = (path: string) =>
-  /^purchasing\/store-buys\/?$/.test(path)
+  /^(purchasing\/store-buys|purchasing\/shopify-import-product|warehouse\/sold-furniture\/config)\/?$/.test(path)
     ? 60_000
     : /^catalog\/products(\/[^/]+)?\/?$/.test(path)
       ? 45_000
