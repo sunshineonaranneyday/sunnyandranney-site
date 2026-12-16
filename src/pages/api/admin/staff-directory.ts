@@ -18,9 +18,8 @@ export const GET: APIRoute = async (context) => {
     return json({ configured: false, domains: [], users: [], errors: [] });
   }
 
-  const refresh = new URL(context.request.url).searchParams.get('refresh') === '1';
   try {
-    const result = await listDirectoryUsers(env, refresh);
+    const result = await listDirectoryUsers(env, admin.email);
     return json(result);
   } catch (err) {
     if (err instanceof MedusaProblem) return json({ error: err.message }, err.status);

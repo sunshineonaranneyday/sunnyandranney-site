@@ -129,6 +129,31 @@ export async function createStaff(
   return id;
 }
 
+export async function deleteStaff(db: D1Database, id: string): Promise<void> {
+  await db.prepare('DELETE FROM staff WHERE id = ?').bind(id).run();
+}
+
+export async function restoreStaff(db: D1Database, previous: StaffRow): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE staff SET display_name = ?, email = ?, overtime_eligible = ?, active = ?, store_staff = ?,
+         pin_hash = ?, pin_salt = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+    .bind(
+      previous.display_name,
+      previous.email,
+      previous.overtime_eligible,
+      previous.active,
+      previous.store_staff,
+      previous.pin_hash,
+      previous.pin_salt,
+      nowIso(),
+      previous.id,
+    )
+    .run();
+}
+
 export async function updateStaff(
   db: D1Database,
   id: string,

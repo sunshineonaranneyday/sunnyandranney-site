@@ -1,3 +1,16 @@
+import { STAFF_MEDUSA_PATH } from './staff-pins.mjs';
+
+export {
+  checkRegisterStaffPermission,
+  isRegisterRole,
+  isRegisterStaffId,
+  planRegisterStaffSync,
+  REGISTER_PIN_RE,
+  REGISTER_ROLES,
+  ROLE_LABELS,
+  STAFF_MEDUSA_PATH,
+} from './staff-pins.mjs';
+
 /**
  * The admin's line to the Medusa backend, where purchasing, receiving and the
  * warehouse live. Server-side only: the secret key never reaches a browser.
@@ -9,39 +22,6 @@ export interface MedusaEnv {
   MEDUSA_BACKEND_URL?: string;
   MEDUSA_ADMIN_KEY?: string;
 }
-
-/** Medusa answered with an error, or couldn't be reached. `message` is fit to show. */
-export class MedusaProblem extends Error {
-  readonly status: number;
-
-  constructor(message: string, status: number) {
-    super(message);
-    this.name = 'MedusaProblem';
-    this.status = status;
-  }
-}
-
-export function medusaConfigured(env: MedusaEnv): boolean {
-  return Boolean(env.MEDUSA_BACKEND_URL && env.MEDUSA_ADMIN_KEY);
-}
-
-/** Only these parts of Medusa's admin API are reachable from the combined admin. */
-export const MEDUSA_PATH = /^(purchasing|warehouse|labels|reports|printers|operations|catalog)(\/[A-Za-z0-9_\-]+)*\/?$/;
-
-/**
- * Settings only the owner may change, reached through their own owner-checked
- * routes and never through the general /api/admin/medusa/* proxy: which Zeffy form
- * the register's gifts go to.
- */
-export const OWNER_MEDUSA_PATH = /^giving\/zeffy\/?$/;
-
-/**
- * Staff PIN routes for POS & Warehouse, reached only through dedicated
- * manager-checked routes (/api/admin/staff and /api/admin/register-staff)
- * and never through the general /api/admin/medusa/* proxy.
- */
-export const STAFF_MEDUSA_PATH =
-  /^register-staff(\/(directory|[A-Za-z0-9_\-]+\/(pin|role|deactivate)))?\/?$/;
 
 export type RegisterStaffRole = 'associate' | 'manager' | 'owner';
 
@@ -71,19 +51,30 @@ export interface DirectoryResult {
   errors: string[];
 }
 
-export const REGISTER_PIN_RE = /^\d{4}$/;
-export const REGISTER_ROLES = new Set<RegisterStaffRole>(['associate', 'manager', 'owner']);
+/** Medusa answered with an error, or couldn't be reached. `message` is fit to show. */
+export class MedusaProblem extends Error {
+  readonly status: number;
 
-export async function listRegisterStaff(env: MedusaEnv): Promise<RegisterStaffMember[]> {
-  const res = await medusaJson<{ staff: RegisterStaffMember[] }>(env, 'register-staff');
-  return res.staff ?? [];
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'MedusaProblem';
+    this.status = status;
+  }
 }
 
-export async function listDirectoryUsers(env: MedusaEnv, refresh = false): Promise<DirectoryResult> {
-  return medusaJson<DirectoryResult>(env, 'register-staff/directory', {
-    search: refresh ? '?refresh=1' : '',
-  });
+export function medusaConfigured(env: MedusaEnv): boolean {
+  return Boolean(env.MEDUSA_BACKEND_URL && env.MEDUSA_ADMIN_KEY);
 }
+
+/** Only these parts of Medusa's admin API are reachable from the combined admin. */
+export const MEDUSA_PATH = /^(purchasing|warehouse|labels|reports|printers|operations|catalog)(\/[A-Za-z0-9_\-]+)*\/?$/;
+
+/**
+ * Settings only the owner may change, reached through their own owner-checked
+ * routes and never through the general /api/admin/medusa/* proxy: which Zeffy form
+ * the register's gifts go to.
+ */
+export const OWNER_MEDUSA_PATH = /^giving\/zeffy\/?$/;
 
 /**
  * How long Medusa gets. A store buy hosts its photos and, until the flip, makes the product in
@@ -102,7 +93,7 @@ export const patience = (path: string) =>
 export async function medusaFetch(
   env: MedusaEnv,
   path: string,
-  init: { method?: 'GET' | 'POST'; body?: unknown; search?: string; signal?: AbortSignal } = {},
+  init: { method?: 'GET' | 'POST'; body?: unknown; search?: string; signal?: AbortSignal; actor?: string } = {},
 ): Promise<Response> {
   if (!medusaConfigured(env)) {
     throw new MedusaProblem('The admin isn’t connected to Medusa yet. Set MEDUSA_BACKEND_URL and MEDUSA_ADMIN_KEY.', 503);
@@ -118,6 +109,7 @@ export async function medusaFetch(
       method: init.method ?? 'GET',
       headers: {
         Authorization: `Basic ${btoa(`${env.MEDUSA_ADMIN_KEY}:`)}`,
+        ...(init.actor ? { 'X-Admin-Actor': init.actor } : {}),
         ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
@@ -143,4 +135,13 @@ export async function medusaJson<T>(env: MedusaEnv, path: string, init: Paramete
     throw new MedusaProblem(message, res.status);
   }
   return body as T;
+}
+
+export async function listRegisterStaff(env: MedusaEnv): Promise<RegisterStaffMember[]> {
+  const res = await medusaJson<{ staff: RegisterStaffMember[] }>(env, 'register-staff');
+  return (res.staff ?? []).filter((person) => person.active);
+}
+
+export async function listDirectoryUsers(env: MedusaEnv, actor: string): Promise<DirectoryResult> {
+  return medusaJson<DirectoryResult>(env, 'register-staff/directory', { actor });
 }
