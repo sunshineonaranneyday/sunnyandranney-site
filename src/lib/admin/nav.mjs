@@ -169,6 +169,7 @@ export function navFor({ role, owner }) {
             found: [
               { href: '/admin/receiving/transfers/', label: 'Transfers' },
               { href: '/admin/receiving/pickups/', label: 'Customer pickups' },
+              { href: '/admin/receiving/sold-furniture/', label: 'Sold furniture' },
               { href: '/admin/receiving/vendor-returns/', label: 'Vendor returns' },
               { href: '/admin/receiving/claims/', label: 'Freight claims' },
               { href: '/admin/receiving/counts/', label: 'Cycle counts' },

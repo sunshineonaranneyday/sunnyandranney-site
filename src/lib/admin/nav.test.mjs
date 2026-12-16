@@ -124,6 +124,7 @@ test('a page opened from a button is under its page, so that page lights up, and
       'Open-to-buy',
       'Transfers',
       'Customer pickups',
+      'Sold furniture',
       'Vendor returns',
       'Freight claims',
       'Cycle counts',
