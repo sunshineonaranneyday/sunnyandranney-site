@@ -83,7 +83,7 @@ export const OWNER_MEDUSA_PATH = /^giving\/zeffy\/?$/;
 export const PORTAL_MEDUSA_PATH = /^vendor-catalogs\/[A-Z0-9]{2,8}\/portal-lists\/?$/;
 
 /** Where Admin > Vendors sends a vendor's price list, through its own manager-checked route. */
-export const PRICE_LIST_MEDUSA_PATH = /^vendor-catalogs\/[A-Z0-9]{2,8}\/price-list\/?$/;
+export const PRICE_LIST_MEDUSA_PATH = /^vendor-catalogs\/[A-Z0-9]{2,8}\/price-list(\/undo)?\/?$/;
 
 /**
  * How long Medusa gets. A store buy hosts its photos and, until the flip, makes the product in

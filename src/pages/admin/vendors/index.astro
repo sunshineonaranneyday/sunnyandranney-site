@@ -236,16 +236,18 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
         </div>
       </div>
     </fieldset>
-    <fieldset class="login" id="pl" hidden aria-describedby="pl-status">
+    <fieldset class="login" id="pl" aria-describedby="pl-status">
       <legend>Price list</legend>
-      <p class="muted hint" id="pl-status">Load the vendor’s price list as they sent it (Excel, CSV or PDF). Each item gets its cost, and the register prices it at cost × 2.2.</p>
+      <p class="muted hint" id="pl-status">Load the vendor’s price list as they sent it (Excel, CSV or PDF). Each item gets its cost, and the register prices it from that cost at the vendor’s markup. Nobody types a price.</p>
+      <p class="hint last-check" id="pl-last" hidden></p>
       <div class="login-actions">
-        <label class="btn btn-ghost btn-small file-pick">
+        <label class="btn btn-ghost btn-small file-pick" id="pl-pick">
           <input type="file" id="pl-file" accept=".xlsx,.csv,.txt,.pdf" />
           <span id="pl-file-name">Choose file</span>
         </label>
         <button type="button" class="btn btn-ghost btn-small" id="pl-check" disabled>Check it</button>
         <button type="button" class="btn btn-dark btn-small" id="pl-load" hidden>Load these prices</button>
+        <button type="button" class="btn btn-ghost btn-danger btn-small" id="pl-undo" hidden>Undo the last load</button>
       </div>
       <div role="status" aria-live="polite"><div class="test-result" id="pl-result" hidden></div></div>
     </fieldset>
@@ -262,6 +264,8 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
 </AdminBase>
 
 <script>
+  import { MOST_PRICE_LIST_BYTES, TOO_BIG_MESSAGE } from '@/lib/price-list-limits.mjs';
+  import { base64Of } from '@/lib/shrink-photo';
   type Vendor = {
     id: string; name: string; code: string | null; account_number: string | null; lead_days: number | null; terms_days: number | null;
     minimum_order_cents: number | null; contact_name: string | null; phone: string | null; email: string | null; website: string | null;
@@ -359,7 +363,7 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
     (document.getElementById('l-test-note') as HTMLElement).hidden = !testButton || testButton.hidden;
     showLastCheck(testButton && !testButton.hidden ? login : undefined);
     (document.getElementById('l-confirm') as HTMLElement).hidden = true;
-    resetPriceList(v);
+    void resetPriceList(v);
     dialog.showModal();
     (v ? $('v-lead') : $('v-name')).focus();
   }
@@ -588,96 +592,191 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
     }
   });
 
-  // Price list: check what the file would price, then load it.
-  const plBox = document.getElementById('pl') as HTMLElement;
+  // Price list: check what the file would price, then load it; undo the last load.
+  const plStatus = document.getElementById('pl-status') as HTMLElement;
+  const plLast = document.getElementById('pl-last') as HTMLElement;
+  const plPick = document.getElementById('pl-pick') as HTMLElement;
   const plFile = document.getElementById('pl-file') as HTMLInputElement;
   const plFileName = document.getElementById('pl-file-name') as HTMLElement;
   const plCheck = document.getElementById('pl-check') as HTMLButtonElement;
   const plLoad = document.getElementById('pl-load') as HTMLButtonElement;
+  const plUndo = document.getElementById('pl-undo') as HTMLButtonElement;
   const plResult = document.getElementById('pl-result') as HTMLElement;
-  let plCode = '';
-  let plName = '';
+  const PL_HINT = plStatus.textContent ?? '';
+  type PriceListLoad = { file_name: string; loaded_by: string; priced: number; loaded_at: string; undone_at: string | null; undone_by: string | null };
   type PriceListAnswer = {
     error?: string; saved?: boolean; listed?: number; priced?: number; skipped_rows?: number;
     columns?: { item: string; cost: string | null; map: string | null; grades: string[] } | null;
     other_headers?: string[][]; duplicates?: number;
     not_in_catalog?: { count: number; skus: string[] }; still_unpriced?: { count: number; skus: string[] };
+    rule?: { markup_basis_points: number; rounding: string };
+    samples?: { vendor_sku: string; name: string; wholesale_cost_cents: number; retail_price_cents: number | null }[];
+    load?: PriceListLoad | null;
   };
+  // What's in flight, so an answer for another vendor or another file is never shown.
+  let plCode = '';
+  let plName = '';
+  let plChecked: File | null = null;
+  let plRequest: { controller: AbortController; code: string; file: File | null } | null = null;
+  const dollars = (cents: number) => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
   const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
-  function resetPriceList(v: Vendor | undefined) {
+  const ROUNDING: Record<string, string> = { end_in_9: ', ending in 9', nearest_five: ', to the nearest $5', nearest_dollar: ', to the dollar', none: '' };
+  const ruleText = (rule: PriceListAnswer['rule']) =>
+    rule ? `cost × ${(rule.markup_basis_points / 10000).toFixed(2).replace(/0$/, '')}${ROUNDING[rule.rounding] ?? ''}` : 'the vendor’s markup';
+
+  function showLast(load: PriceListLoad | null | undefined) {
+    plLast.hidden = !load;
+    plUndo.hidden = !load || !!load.undone_at;
+    if (!load) return;
+    plLast.textContent = load.undone_at
+      ? `Last load: ${load.file_name}, ${when(load.loaded_at)} by ${load.loaded_by}. Undone ${when(load.undone_at)} by ${load.undone_by}.`
+      : `Last loaded ${when(load.loaded_at)} by ${load.loaded_by}: ${load.file_name}, ${count(load.priced, 'item')} priced.`;
+  }
+  function busy(on: boolean) {
+    for (const b of [plCheck, plLoad, plUndo]) b.disabled = on || (b === plCheck && !plFile.files?.length);
+    plFile.disabled = on;
+    plPick.classList.toggle('disabled', on);
+  }
+  function stopPriceList() {
+    plRequest?.controller.abort();
+    plRequest = null;
+    plCheck.textContent = 'Check it';
+    plLoad.textContent = 'Load these prices';
+    plUndo.textContent = 'Undo the last load';
+    busy(false);
+  }
+  async function resetPriceList(v: Vendor | undefined) {
+    stopPriceList();
     plCode = v?.code ?? '';
     plName = v?.name ?? '';
-    plBox.hidden = !plCode;
+    plChecked = null;
     plFile.value = '';
     plFileName.textContent = 'Choose file';
-    plCheck.disabled = true;
     plLoad.hidden = true;
     plResult.hidden = true;
+    showLast(null);
+    plStatus.textContent = plCode ? PL_HINT : 'Give this vendor a title code and save it to load a price list.';
+    plFile.disabled = !plCode;
+    plPick.classList.toggle('disabled', !plCode);
+    plCheck.disabled = true;
+    if (!plCode) return;
+    const code = plCode;
+    const res = await fetch(`/api/admin/vendor-price-list/?code=${encodeURIComponent(code)}`).catch(() => null);
+    const answer = (await res?.json().catch(() => ({}))) as PriceListAnswer | undefined;
+    if (code === plCode && res?.ok) showLast(answer?.load);
   }
-  function showPriceList(answer: PriceListAnswer, ok: boolean) {
+  function line(text: string, cls = '') {
+    const p = document.createElement('p');
+    p.textContent = text;
+    if (cls) p.className = cls;
+    plResult.appendChild(p);
+  }
+  function problem(status: number, answer: PriceListAnswer) {
+    if (status === 401 || status === 403) return 'Your sign-in has run out. Reload the page and sign in again.';
+    if (answer.error) return answer.error;
+    if (status >= 500) return 'The admin couldn’t reach the register’s server. Try again in a minute.';
+    return 'That file couldn’t be read.';
+  }
+  function showPriceList(answer: PriceListAnswer, status: number) {
     plResult.hidden = false;
-    plResult.className = `test-result ${ok ? 'good' : 'form-error'}`;
     plResult.replaceChildren();
-    const line = (text: string, cls = '') => {
-      const p = document.createElement('p');
-      p.textContent = text;
-      if (cls) p.className = cls;
-      plResult.appendChild(p);
-    };
-    if (!ok) return line(answer.error ?? 'That file couldn’t be read.');
+    const ok = status >= 200 && status < 300;
+    plResult.className = `test-result ${ok ? 'good' : 'form-error'}`;
+    if (!ok) return line(problem(status, answer));
+    const priced = answer.priced ?? 0;
     line(
       answer.saved
-        ? `Loaded. ${count(answer.priced ?? 0, `${plName} item`)} now ${answer.priced === 1 ? 'has its' : 'have their'} cost, and the register prices them at cost × 2.2.`
-        : `${count(answer.listed ?? 0, 'item')} read. ${count(answer.priced ?? 0, `${plName} item`)} in the register would get ${answer.priced === 1 ? 'its' : 'their'} cost.`,
+        ? `Loaded. ${count(priced, `${plName} item`)} now ${priced === 1 ? 'has its' : 'have their'} cost, priced at ${ruleText(answer.rule)}.`
+        : `${count(answer.listed ?? 0, 'item')} read. ${count(priced, `${plName} item`)} in the register would get ${priced === 1 ? 'its' : 'their'} cost, priced at ${ruleText(answer.rule)}.`,
       'register-line',
     );
+    if (answer.samples?.length) {
+      const list = document.createElement('ul');
+      for (const s of answer.samples) {
+        const li = document.createElement('li');
+        li.textContent = `${s.vendor_sku} ${s.name}: cost ${dollars(s.wholesale_cost_cents)}, register ${s.retail_price_cents == null ? 'no price' : dollars(s.retail_price_cents)}`;
+        list.appendChild(li);
+      }
+      plResult.appendChild(list);
+    }
     const cols = answer.columns;
     if (cols) {
       const cost = cols.grades.length ? `a cost per grade from ${cols.grades.join(', ')}` : `the cost from “${cols.cost}”`;
       line(`Read the item from “${cols.item}” and ${cost}${cols.map ? `, and the lowest price allowed from “${cols.map}”` : ''}.`);
     }
+    if (answer.other_headers?.length) line(`Some pages have other columns: ${answer.other_headers.map((h) => h.filter(Boolean).join(', ')).join('; ')}. Check those items’ costs.`);
+    if (answer.duplicates) line(`${count(answer.duplicates, 'item')} ${answer.duplicates === 1 ? 'is' : 'are'} listed more than once: the last one listed is used.`);
     const nic = answer.not_in_catalog;
     if (nic?.count) line(`${count(nic.count, 'item')} in the list ${nic.count === 1 ? 'isn’t' : 'aren’t'} in ${plName}’s catalog: ${nic.skus.join(', ')}${nic.count > nic.skus.length ? '…' : ''}`);
     const su = answer.still_unpriced;
     if (su?.count) line(`${count(su.count, `${plName} item`)} still ${su.count === 1 ? 'has' : 'have'} no cost: ${su.skus.join(', ')}${su.count > su.skus.length ? '…' : ''}`);
-    if (answer.other_headers?.length) line(`Some pages have other columns: ${answer.other_headers.map((h) => h.filter(Boolean).join(', ')).join('; ')}. Check those items' costs.`);
-    if (answer.duplicates) line(`${count(answer.duplicates, 'item')} ${answer.duplicates === 1 ? 'is' : 'are'} listed more than once: the last one listed is used.`);
     if (answer.skipped_rows) line(`${count(answer.skipped_rows, 'row')} had an item but no cost that could be read.`);
   }
-  async function sendPriceList(dryRun: boolean) {
-    const file = plFile.files?.[0];
-    if (!file || !plCode) return;
-    const button = dryRun ? plCheck : plLoad;
-    const label = button.textContent;
-    button.disabled = true;
-    button.textContent = dryRun ? 'Reading…' : 'Loading…';
+  async function sendPriceList(kind: 'check' | 'load' | 'undo') {
+    const file = kind === 'undo' ? null : kind === 'load' ? plChecked : plFile.files?.[0] ?? null;
+    if (!plCode || (kind !== 'undo' && !file)) return;
+    stopPriceList();
+    const request = { controller: new AbortController(), code: plCode, file };
+    plRequest = request;
+    const button = kind === 'check' ? plCheck : kind === 'load' ? plLoad : plUndo;
+    button.textContent = kind === 'check' ? 'Reading…' : kind === 'load' ? 'Loading…' : 'Undoing…';
+    busy(true);
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      let binary = '';
-      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      const body = file
+        ? { code: request.code, file_name: file.name, file_base64: await base64Of(file), dry_run: kind === 'check' }
+        : { code: request.code, undo: true };
       const res = await fetch('/api/admin/vendor-price-list/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: plCode, file_name: file.name, file_base64: btoa(binary), dry_run: dryRun }),
+        body: JSON.stringify(body),
+        signal: request.controller.signal,
       });
-      const answer = (await res.json().catch(() => ({}))) as PriceListAnswer;
-      showPriceList(answer, res.ok);
-      plLoad.hidden = !(res.ok && dryRun && (answer.priced ?? 0) > 0);
-    } catch {
-      showPriceList({ error: 'The file couldn’t be sent. Try again.' }, false);
+      const answer = (await res.json().catch(() => ({}))) as PriceListAnswer & { restored?: number; kept?: number };
+      if (plRequest !== request) return;
+      if (kind === 'undo') {
+        plResult.hidden = false;
+        plResult.replaceChildren();
+        plResult.className = `test-result ${res.ok ? 'good' : 'form-error'}`;
+        if (res.ok) {
+          line(`Undone. ${count(answer.restored ?? 0, `${plName} item`)} went back to ${answer.restored === 1 ? 'its' : 'their'} price from before.`, 'register-line');
+          if (answer.kept) line(`${count(answer.kept, 'item')} priced since by ${plName}’s own site or a live check kept that price.`);
+          showLast(answer.load);
+        } else line(problem(res.status, answer));
+        return;
+      }
+      showPriceList(answer, res.status);
+      if (kind === 'check') {
+        plChecked = res.ok && (answer.priced ?? 0) > 0 ? file : null;
+        plLoad.hidden = !plChecked;
+      } else {
+        plLoad.hidden = true;
+        plChecked = null;
+        if (res.ok) showLast(answer.load);
+      }
+    } catch (err) {
+      if (plRequest !== request || (err instanceof DOMException && err.name === 'AbortError')) return;
+      showPriceList({ error: 'The file couldn’t be sent. Try again.' }, 0);
     } finally {
-      button.disabled = false;
-      button.textContent = label;
+      if (plRequest === request) stopPriceList();
     }
   }
   plFile.addEventListener('change', () => {
-    plFileName.textContent = plFile.files?.[0]?.name ?? 'Choose file';
-    plCheck.disabled = !plFile.files?.length;
+    stopPriceList();
+    const file = plFile.files?.[0];
+    plChecked = null;
     plLoad.hidden = true;
     plResult.hidden = true;
+    if (file && file.size > MOST_PRICE_LIST_BYTES) {
+      plFile.value = '';
+      showPriceList({ error: TOO_BIG_MESSAGE }, 413);
+    }
+    plFileName.textContent = plFile.files?.[0]?.name ?? 'Choose file';
+    plCheck.disabled = !plFile.files?.length;
   });
-  plCheck.addEventListener('click', () => sendPriceList(true));
-  plLoad.addEventListener('click', () => sendPriceList(false));
+  plCheck.addEventListener('click', () => sendPriceList('check'));
+  plLoad.addEventListener('click', () => sendPriceList('load'));
+  plUndo.addEventListener('click', () => sendPriceList('undo'));
+  dialog.addEventListener('close', stopPriceList);
 </script>
 
 <style>
@@ -701,6 +800,7 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
   .file-pick { position: relative; overflow: hidden; max-width: 100%; }
   .file-pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
   .file-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: normal; }
+  .file-pick.disabled { opacity: 0.5; pointer-events: none; }
   .file-pick:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
   .test-hint { margin: 0.5rem 0 0; }
   .test-result { margin-top: 0.75rem; padding: 0.75rem 1rem; border-radius: var(--r-sm); background: var(--sunk); font-size: 0.875rem; animation: result-in 0.2s var(--ease); }
