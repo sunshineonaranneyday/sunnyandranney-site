@@ -1,5 +1,6 @@
 ---
 import type { AdminRole } from '@/lib/admin-auth';
+import { loadAdminAvatar } from '@/lib/admin/avatar.mjs';
 import { ICONS, SIDEBAR, allLinks, currentHref as findCurrentHref, navFor, viewFor } from '@/lib/admin/nav.mjs';
 import { loadNavStatus } from '@/lib/admin/nav-status.mjs';
 
@@ -18,9 +19,17 @@ const nav = navFor(view);
 const { sections } = nav;
 const links = allLinks(nav);
 const currentHref = findCurrentHref(path, links);
-// Work waiting, on the link where it's done. Managers only: the store tablet's two pages have none.
-const marks =
-  role === 'manager' && admin ? await loadNavStatus(Astro.locals.runtime.env.DB, { now: new Date().toISOString(), myEmail: admin.email }) : {};
+// Work waiting on each link (managers only), and the signed-in person's CF photo from SOARD_DB.
+const env = Astro.locals.runtime?.env;
+const [marks, who] = await Promise.all([
+  role === 'manager' && admin && env?.DB
+    ? loadNavStatus(env.DB, { now: new Date().toISOString(), myEmail: admin.email })
+    : Promise.resolve({} as Awaited<ReturnType<typeof loadNavStatus>>),
+  admin && role !== 'kiosk'
+    ? loadAdminAvatar(env?.SOARD_DB, admin.email, { db: env?.DB })
+    : Promise.resolve(null),
+]);
+const whoInitials = who?.initials || admin?.email.slice(0, 1).toUpperCase() || '';
 // On a phone the menu button gets a dot while any page in the menu has work, so the closed menu never hides it.
 const waiting = Object.values(marks);
 const menuMark = waiting.length ? (waiting.some((mark) => mark.tone === 'alert') ? 'alert' : 'plain') : null;
@@ -142,9 +151,21 @@ const icon = (name: string) =>
             admin && (
               <div class="side-foot">
                 <div class="who">
-                  <span class="who-avatar" aria-hidden="true">{admin.email.slice(0, 1).toUpperCase()}</span>
+                  <span class="who-avatar" aria-hidden="true">
+                    {whoInitials}
+                    {who?.photo && (
+                      <img
+                        src={who.photo}
+                        srcset={`${who.photo} 1x, ${who.photo2x} 2x`}
+                        alt=""
+                        width="28"
+                        height="28"
+                        decoding="async"
+                      />
+                    )}
+                  </span>
                   <span class="who-text">
-                    <span class="who-email" title={admin.email}>{admin.email}</span>
+                    <span class="who-name" title={admin.email}>{who?.name || admin.email}</span>
                     <span class="who-role">{roleLabel}</span>
                   </span>
                   {signsOut && (
@@ -597,6 +618,8 @@ const icon = (name: string) =>
     min-width: 0;
   }
   .who-avatar {
+    position: relative;
+    overflow: hidden;
     display: grid;
     place-items: center;
     width: 28px;
@@ -609,6 +632,17 @@ const icon = (name: string) =>
     font-size: 0.8125rem;
     flex: none;
   }
+  .who-avatar img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 0.15s var(--ease);
+  }
+  .who-avatar img.loaded { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .who-avatar img { transition: none; } }
   .who-text { display: flex; flex: 1; flex-direction: column; min-width: 0; line-height: 1.25; }
   .who-out {
     display: grid;
@@ -621,7 +655,7 @@ const icon = (name: string) =>
   }
   .who-out svg { width: 16px; height: 16px; }
   @media (hover: hover) { .who-out:hover { background: var(--panel); color: var(--ink); } }
-  .who-email { font-size: 0.8125rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who-name { font-size: 0.8125rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .who-role { font-size: 0.75rem; color: var(--ink-3); }
 
 
