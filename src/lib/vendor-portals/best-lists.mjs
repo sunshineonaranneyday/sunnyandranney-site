@@ -2,9 +2,9 @@
  * Best's stock lists, which Best posts as news items on its dealer portal and edits by hand
  * (pasted from a spreadsheet, so the layout drifts a little from week to week):
  *
- * - Temporarily Turned Off Models: a table of models that can't be ordered for now, in groups
- *   split by blank rows, the ETA on a group's first row. The header row's "Turned On" column
- *   lists ones back.
+ * - Temporarily Turned Off Models: a table of models that can't be ordered for now, in one or
+ *   two MODEL | ETA pairs side by side, each in groups split by blank rows, the ETA on a group's
+ *   first row. An older layout's "Turned On" column, named in the title row, lists ones back.
  * - Temporarily Turned Off Fabric/Bundles: an "As of" date, a "TURNED ON:" grid of covers back
  *   on, then COVER/MODEL | DATE OFF | ETA | DELAYED REASON.
  * - Dropped Models <market>: a table whose header row names each column (Chairs, Dining,
@@ -49,7 +49,14 @@ export function tableRows(html) {
   for (const tr of detailOf(html).matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
     // A row holding a nested table is a wrapper, not data.
     if (/<table\b/i.test(tr[1])) continue;
-    rows.push([...tr[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((td) => tidy(rawText(td[1]))));
+    // A cell spanning columns fills each of them (its text in the first), so a column means the
+    // same place in every row.
+    rows.push(
+      [...tr[1].matchAll(/<t[dh]\b([^>]*)>([\s\S]*?)<\/t[dh]>/gi)].flatMap((td) => {
+        const span = Math.min(Math.max(Number(/\bcolspan\s*=\s*["']?(\d+)/i.exec(td[1])?.[1] ?? 1), 1), 20);
+        return [tidy(rawText(td[2])), ...Array(span - 1).fill('')];
+      }),
+    );
   }
   return rows;
 }
@@ -98,30 +105,42 @@ export function expandCode(raw) {
   return codes;
 }
 
-/** Temporarily Turned Off Models: [{ code, codes, eta }], the models turned back on, and rows it couldn't read. */
+/**
+ * Temporarily Turned Off Models: [{ code, codes, eta }], the models turned back on, and rows it
+ * couldn't read. Best sets the list side by side in MODEL | ETA pairs (one pair, or two since
+ * December 16, 2026), each pair its own run of groups: a group's ETA is on its first row and
+ * holds until that pair's next blank row. An older layout also had a "Turned On" column, named
+ * in the title row above; only that column means a model is back.
+ */
 export function readTurnedOffModels(html) {
   const rows = tableRows(html);
-  const start = rows.findIndex((row) => /^MODEL$/i.test(row[0] ?? ''));
+  const start = rows.findIndex((row) => row.some((cell) => /^MODEL$/i.test(cell)));
   if (start < 0) throw new ListLayoutError('it has no MODEL column');
-  // "Turned On" sits in the title row above MODEL | ETA; only that column means a model is back.
+  const pairs = rows[start].flatMap((cell, i) => (/^MODEL$/i.test(cell) ? [{ model: i, eta: /^ETA$/i.test(rows[start][i + 1] ?? '') ? i + 1 : -1 }] : []));
   const onColumn = rows.slice(0, start + 1).map((row) => row.findIndex((cell) => /^Turned On$/i.test(cell))).find((i) => i >= 0) ?? -1;
-  const off = [];
+  const read = new Set([...pairs.flatMap((p) => [p.model, p.eta]), onColumn]);
+  // One list per pair, so the models read in Best's order: down the left side, then the right.
+  const offByPair = pairs.map(() => []);
   const on = [];
   const unread = [];
-  let eta = null;
+  const etas = pairs.map(() => null);
   for (const row of rows.slice(start + 1)) {
-    if (blank(row)) {
-      eta = null;
-      continue;
-    }
-    const [code, rowEta] = row;
-    if (rowEta) eta = rowEta;
-    if (code) off.push({ code, codes: expandCode(code), eta });
+    let odd = row.some((cell, i) => cell && !read.has(i));
+    pairs.forEach((pair, n) => {
+      const code = row[pair.model] ?? '';
+      const eta = pair.eta >= 0 ? (row[pair.eta] ?? '') : '';
+      if (!code && !eta) {
+        etas[n] = null;
+        return;
+      }
+      if (eta) etas[n] = eta;
+      if (code) offByPair[n].push({ code, codes: expandCode(code), eta: etas[n] });
+      else odd = true;
+    });
     if (onColumn >= 0 && row[onColumn]) on.push(row[onColumn]);
-    const stray = row.filter((cell, i) => cell && i > 1 && i !== onColumn);
-    if (stray.length || (!code && rowEta)) unread.push(asText(row));
+    if (odd) unread.push(asText(row));
   }
-  return { off, on, unread };
+  return { off: offByPair.flat(), on, unread };
 }
 
 /** Temporarily Turned Off Fabric/Bundles: when it's as of, covers back on, covers off, and rows it couldn't read. */
