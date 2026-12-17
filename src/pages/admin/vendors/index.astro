@@ -600,6 +600,7 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
   type PriceListAnswer = {
     error?: string; saved?: boolean; listed?: number; priced?: number; skipped_rows?: number;
     columns?: { item: string; cost: string | null; map: string | null; grades: string[] } | null;
+    other_headers?: string[][]; duplicates?: number;
     not_in_catalog?: { count: number; skus: string[] }; still_unpriced?: { count: number; skus: string[] };
   };
   const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
@@ -639,6 +640,8 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
     if (nic?.count) line(`${count(nic.count, 'item')} in the list ${nic.count === 1 ? 'isn’t' : 'aren’t'} in ${plName}’s catalog: ${nic.skus.join(', ')}${nic.count > nic.skus.length ? '…' : ''}`);
     const su = answer.still_unpriced;
     if (su?.count) line(`${count(su.count, `${plName} item`)} still ${su.count === 1 ? 'has' : 'have'} no cost: ${su.skus.join(', ')}${su.count > su.skus.length ? '…' : ''}`);
+    if (answer.other_headers?.length) line(`Some pages have other columns: ${answer.other_headers.map((h) => h.filter(Boolean).join(', ')).join('; ')}. Check those items' costs.`);
+    if (answer.duplicates) line(`${count(answer.duplicates, 'item')} ${answer.duplicates === 1 ? 'is' : 'are'} listed more than once: the last one listed is used.`);
     if (answer.skipped_rows) line(`${count(answer.skipped_rows, 'row')} had an item but no cost that could be read.`);
   }
   async function sendPriceList(dryRun: boolean) {
