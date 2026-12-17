@@ -131,6 +131,14 @@ export default defineConfig({
     inlineStylesheets: 'always',
   },
 
+  // Never inline compiled JS bundles into HTML: admin CSP (`script-src 'self'`) blocks inline scripts.
+  vite: {
+    build: {
+      assetsInlineLimit: (filePath, content) =>
+        filePath.endsWith('.js') || filePath.endsWith('.mjs') ? false : content.length < 4096,
+    },
+  },
+
   // Prefetch on hover — avoids bandwidth competition with LCP on slow connections
   prefetch: {
     defaultStrategy: 'hover',

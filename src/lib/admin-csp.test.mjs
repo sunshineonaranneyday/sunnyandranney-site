@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { ADMIN_CSP, imageAllowed } from './admin-csp.mjs';
 
 test('the emails written in Kit’s own editor show their pictures on the sent page', () => {
@@ -40,4 +41,10 @@ test('the store’s own pictures still load, and nothing else does', () => {
 test('the policy is the same as it was otherwise: no scripts, styles or frames from anywhere else', () => {
   assert.match(ADMIN_CSP, /^default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src /);
   assert.match(ADMIN_CSP, /; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'$/);
+});
+
+test('astro.config.mjs never inlines compiled JS bundles so admin CSP script-src self allows every page script', () => {
+  const cfg = readFileSync(new URL('../../astro.config.mjs', import.meta.url), 'utf8');
+  assert.match(cfg, /assetsInlineLimit/);
+  assert.match(cfg, /filePath\.endsWith\('\.js'\)/);
 });

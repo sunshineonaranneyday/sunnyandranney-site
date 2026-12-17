@@ -4,10 +4,12 @@ import test from 'node:test';
 import { BOOKS_PAGES } from './books.ts';
 import { MEDUSA_PATH } from './medusa-admin.ts';
 import {
+  PAYBACK_METHODS,
   caseTypeLabel,
   eventKindLabel,
   formatPhone,
   isBouncedCheckCase,
+  isFailedRefundCase,
   oneOf,
   otbUsedPercent,
 } from './operations.ts';
@@ -65,12 +67,22 @@ test('BOOKS_PAGES includes Cases & stuck sales tab', () => {
   assert.ok(BOOKS_PAGES.some((p) => p.href === '/admin/sales-tax/books/cases/'));
 });
 
+test('isFailedRefundCase identifies card_refund cases and PAYBACK_METHODS lists all supported methods', () => {
+  assert.equal(isFailedRefundCase({ type: 'card_refund' }), true);
+  assert.equal(isFailedRefundCase({ type: 'tie_out' }), false);
+  assert.deepEqual(
+    PAYBACK_METHODS.map((m) => m.value),
+    ['check', 'cash', 'store_credit'],
+  );
+});
+
 test('operations pages enforce manager role and only call allowed Medusa proxy paths', () => {
   const files = [
     'sales-tax/books/cases.astro',
     'customers/index.astro',
     'customers/[id].astro',
     'buying/open-to-buy.astro',
+    'buying/invoices/import.astro',
   ];
   for (const file of files) {
     const src = readFileSync(new URL(file, ADMIN_PAGES), 'utf8');

@@ -111,6 +111,16 @@ export function isBouncedCheckCase(c: Pick<LedgerCaseRow, 'type' | 'reference'>)
   return c.type === 'tender_mismatch' && c.reference.startsWith('bounced_check:');
 }
 
+export function isFailedRefundCase(c: Pick<LedgerCaseRow, 'type'>): boolean {
+  return c.type === 'card_refund';
+}
+
+export const PAYBACK_METHODS = [
+  { value: 'check', label: 'Check' },
+  { value: 'cash', label: 'Cash (from open drawer)' },
+  { value: 'store_credit', label: 'Store credit' },
+] as const;
+
 /** Formats E.164 US phone numbers like +14045550192 as (404) 555-0192. */
 export function formatPhone(phone: string | null | undefined): string {
   if (!phone) return '';

@@ -1,0 +1,469 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { money, type PurchaseOrderSummary, type Vendor } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import '@/lib/ops-ui.css';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+let vendors: Vendor[] = [];
+let orders: PurchaseOrderSummary[] = [];
+let problem = '';
+
+if (!medusaConfigured(env)) {
+  problem = 'not-connected';
+} else {
+  try {
+    const [vendorRes, orderRes] = await Promise.all([
+      medusaJson<{ vendors: Vendor[] }>(env, 'purchasing/vendors'),
+      medusaJson<{ purchase_orders: PurchaseOrderSummary[] }>(env, 'purchasing/orders'),
+    ]);
+    vendors = vendorRes.vendors ?? [];
+    orders = (orderRes.purchase_orders ?? []).filter((o) => o.status !== 'cancelled');
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+---
+
+<AdminBase title="Import vendor invoice">
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/buying/"><Fragment set:html={svg('left', 16)} />Purchase orders</a>
+      <h1>Import vendor invoice</h1>
+      <p class="muted">
+        Upload a vendor PDF or paste a Faire invoice. Every line is matched against your open purchase orders before anything posts to the books.
+      </p>
+    </div>
+    <div class="page-actions">
+      <a class="btn" href="/admin/buying/order-emails/">Order emails</a>
+    </div>
+  </div>
+
+  {
+    problem === 'not-connected' && (
+      <div class="notice">
+        <span>Invoice import runs on Medusa. Set <code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>.</span>
+      </div>
+    )
+  }
+  {problem && problem !== 'not-connected' && <div class="notice"><span>Couldn't load purchasing data: {problem}</span></div>}
+
+  {
+    !problem && (
+      <div class="inv-grid">
+        <section class="card">
+          <h2>1. Upload PDF or paste invoice text</h2>
+          <p class="form-error" id="inv-err" role="alert"></p>
+          <form id="inv-form" class="ops-form">
+            <div class="field">
+              <label for="inv-file">Vendor invoice PDF (optional, up to 10 MB)</label>
+              <input id="inv-file" name="file" type="file" accept="application/pdf,.pdf" />
+              <p class="muted small" id="inv-file-note">Or paste Faire or vendor invoice text below.</p>
+            </div>
+
+            <div class="field">
+              <label for="inv-text">Invoice text (Faire email, invoice copy, or plain text)</label>
+              <textarea
+                id="inv-text"
+                name="text"
+                rows="8"
+                placeholder="Paste the Faire order invoice or vendor invoice text here..."
+              ></textarea>
+            </div>
+
+            <div class="ops-grid-2">
+              <div class="field">
+                <label for="inv-source">Source format</label>
+                <select id="inv-source" name="source">
+                  <option value="">Auto-detect</option>
+                  <option value="faire">Faire</option>
+                  <option value="pdf">Vendor PDF</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="inv-vendor">Vendor override (optional)</label>
+                <select id="inv-vendor" name="vendor_id">
+                  <option value="">Detect from document</option>
+                  {vendors.map((v) => <option value={v.id}>{v.name}{v.code ? ` (${v.code})` : ''}</option>)}
+                </select>
+              </div>
+            </div>
+
+            <div class="ops-grid-2">
+              <div class="field">
+                <label for="inv-po">Purchase order override (optional)</label>
+                <select id="inv-po" name="purchase_order_id">
+                  <option value="">Match PO number(s) automatically</option>
+                  {orders.map((o) => (
+                    <option value={o.id}>
+                      {o.display_number} · {o.vendor_name} ({money(o.total_cents)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div class="field">
+                <label for="inv-notes">Bookkeeper note (optional)</label>
+                <input id="inv-notes" name="notes" type="text" maxlength="2000" placeholder="Optional note saved on the vendor invoice" />
+              </div>
+            </div>
+
+            <div class="inv-actions">
+              <button type="submit" class="btn btn-primary" id="inv-preview-btn">Preview &amp; match</button>
+              <button type="button" class="btn" id="inv-commit-btn" disabled>Record vendor invoice</button>
+              <button type="button" class="btn btn-ghost" id="inv-clear-btn">Clear</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="card" id="inv-result" hidden>
+          <div class="inv-result-head">
+            <div>
+              <h2 id="inv-result-title">2. Matched preview</h2>
+              <p class="muted" id="inv-result-sub"></p>
+            </div>
+            <span class="badge" id="inv-status-badge"></span>
+          </div>
+
+          <div class="stats inv-stats" id="inv-stats"></div>
+          <div id="inv-recorded-banner" class="notice" hidden></div>
+
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>SKU</th>
+                  <th>Description</th>
+                  <th class="num">Qty</th>
+                  <th class="num">Invoice cost</th>
+                  <th class="num">PO cost</th>
+                  <th>PO</th>
+                  <th>Match</th>
+                </tr>
+              </thead>
+              <tbody id="inv-lines-body"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    )
+  }
+</AdminBase>
+
+<style>
+  .inv-grid { display: flex; flex-direction: column; gap: 1rem; }
+  .inv-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+  .inv-result-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1rem; }
+  .inv-stats { margin-bottom: 1rem; }
+  .small { font-size: 0.85rem; }
+</style>
+
+<script>
+  import { toast } from '@/lib/admin/shell';
+
+  type MatchedLine = {
+    sku: string | null;
+    description: string;
+    quantity: number;
+    unit_cost_cents: number;
+    line_total_cents: number;
+    purchase_order_id: string | null;
+    purchase_order_number: number | null;
+    po_unit_cost_cents: number | null;
+    match_status: 'matched' | 'cost_differs' | 'unmatched';
+  };
+
+  type ImportResponse = {
+    error?: string;
+    parsed: {
+      source: 'faire' | 'pdf';
+      invoice_number: string | null;
+      invoice_date: string | null;
+      due_date: string | null;
+      po_numbers: number[];
+      vendor_hint: string | null;
+      freight_cents: number;
+      tax_cents: number;
+      discount_cents: number;
+      total_cents: number | null;
+    };
+    purchase_orders: { id: string; number: number; vendor_name: string }[];
+    lines: MatchedLine[];
+    summary: {
+      total_lines: number;
+      matched_lines: number;
+      cost_differs_lines: number;
+      unmatched_lines: number;
+    };
+    recorded_invoices?: {
+      purchase_order_id: string;
+      created: boolean;
+      invoice: { number: string; total_cents: number };
+      cases: unknown[];
+    }[];
+  };
+
+  const form = document.getElementById('inv-form') as HTMLFormElement | null;
+  const fileInput = document.getElementById('inv-file') as HTMLInputElement | null;
+  const fileNote = document.getElementById('inv-file-note') as HTMLElement | null;
+  const errEl = document.getElementById('inv-err') as HTMLElement | null;
+  const previewBtn = document.getElementById('inv-preview-btn') as HTMLButtonElement | null;
+  const commitBtn = document.getElementById('inv-commit-btn') as HTMLButtonElement | null;
+  const clearBtn = document.getElementById('inv-clear-btn') as HTMLButtonElement | null;
+  const resultEl = document.getElementById('inv-result') as HTMLElement | null;
+  const resultTitle = document.getElementById('inv-result-title') as HTMLElement | null;
+  const resultSub = document.getElementById('inv-result-sub') as HTMLElement | null;
+  const statusBadge = document.getElementById('inv-status-badge') as HTMLElement | null;
+  const statsEl = document.getElementById('inv-stats') as HTMLElement | null;
+  const recordedBanner = document.getElementById('inv-recorded-banner') as HTMLElement | null;
+  const linesBody = document.getElementById('inv-lines-body') as HTMLTableSectionElement | null;
+
+  let cachedPdfBase64: string | null = null;
+  let lastPreviewReady = false;
+
+  const fmtMoney = (cents: number | null | undefined) => {
+    if (cents == null) return '-';
+    const sign = cents < 0 ? '-' : '';
+    return `${sign}$${(Math.abs(cents) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
+
+  fileInput?.addEventListener('change', () => {
+    cachedPdfBase64 = null;
+    lastPreviewReady = false;
+    if (commitBtn) commitBtn.disabled = true;
+    const file = fileInput.files?.[0];
+    if (!file) {
+      if (fileNote) fileNote.textContent = 'Or paste Faire or vendor invoice text below.';
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      if (errEl) errEl.textContent = 'PDF must be 10 MB or smaller.';
+      fileInput.value = '';
+      return;
+    }
+    if (errEl) errEl.textContent = '';
+    if (fileNote) fileNote.textContent = `Selected: ${file.name} (${Math.round(file.size / 1024)} KB)`;
+  });
+
+  function readPdfAsBase64(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const idx = result.indexOf(',');
+        resolve(idx >= 0 ? result.slice(idx + 1) : result);
+      };
+      reader.onerror = () => reject(new Error('Could not read PDF file.'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function buildPayload(commit: boolean) {
+    if (!form) throw new Error('Form missing.');
+    const fd = new FormData(form);
+    const text = String(fd.get('text') ?? '').trim();
+    const file = fileInput?.files?.[0] ?? null;
+    if (file && !cachedPdfBase64) {
+      cachedPdfBase64 = await readPdfAsBase64(file);
+    }
+    if (!cachedPdfBase64 && text.length < 10) {
+      throw new Error('Upload a PDF or paste at least 10 characters of invoice text.');
+    }
+    const payload: Record<string, unknown> = { commit };
+    if (cachedPdfBase64) payload.pdf_base64 = cachedPdfBase64;
+    if (text) payload.text = text;
+    const source = String(fd.get('source') ?? '').trim();
+    if (source) payload.source = source;
+    const vendorId = String(fd.get('vendor_id') ?? '').trim();
+    if (vendorId) payload.vendor_id = vendorId;
+    const poId = String(fd.get('purchase_order_id') ?? '').trim();
+    if (poId) payload.purchase_order_id = poId;
+    const notes = String(fd.get('notes') ?? '').trim();
+    if (notes) payload.notes = notes;
+    return payload;
+  }
+
+  function addStat(label: string, value: string, note: string, accent = false) {
+    if (!statsEl) return;
+    const card = document.createElement('div');
+    card.className = accent ? 'stat stat-accent' : 'stat';
+    const p1 = document.createElement('p');
+    p1.className = 'stat-label';
+    p1.textContent = label;
+    const p2 = document.createElement('p');
+    p2.className = 'stat-value';
+    p2.textContent = value;
+    const p3 = document.createElement('p');
+    p3.className = 'stat-note';
+    p3.textContent = note;
+    card.appendChild(p1);
+    card.appendChild(p2);
+    card.appendChild(p3);
+    statsEl.appendChild(card);
+  }
+
+  function renderResult(data: ImportResponse, committed: boolean) {
+    if (!resultEl || !statsEl || !linesBody) return;
+    resultEl.hidden = false;
+    const canCommit =
+      !committed &&
+      Boolean(data.parsed.invoice_number) &&
+      data.purchase_orders.length > 0 &&
+      data.summary.total_lines > 0 &&
+      data.summary.unmatched_lines === 0;
+    lastPreviewReady = canCommit;
+    if (commitBtn) commitBtn.disabled = !canCommit;
+
+    if (resultTitle) {
+      resultTitle.textContent = committed ? 'Vendor invoice recorded' : '2. Matched preview';
+    }
+    if (resultSub) {
+      const pos = data.purchase_orders.map((po) => `PO-${po.number} (${po.vendor_name})`).join(', ') || 'No PO matched yet';
+      resultSub.textContent = `Invoice ${data.parsed.invoice_number ?? '(not found)'} · ${data.parsed.source.toUpperCase()} · ${pos}`;
+    }
+    if (statusBadge) {
+      if (committed) {
+        statusBadge.className = 'badge badge-approved';
+        statusBadge.textContent = 'Recorded';
+      } else if (canCommit) {
+        statusBadge.className = 'badge badge-approved';
+        statusBadge.textContent = 'Ready to record';
+      } else {
+        statusBadge.className = 'badge badge-pending';
+        statusBadge.textContent = data.summary.unmatched_lines > 0 ? `${data.summary.unmatched_lines} unmatched` : 'Needs PO or invoice #';
+      }
+    }
+
+    statsEl.replaceChildren();
+    addStat('Invoice total', fmtMoney(data.parsed.total_cents), `Freight ${fmtMoney(data.parsed.freight_cents)} · Tax ${fmtMoney(data.parsed.tax_cents)}`);
+    addStat('Invoice date', data.parsed.invoice_date ?? 'Today', data.parsed.due_date ? `Due ${data.parsed.due_date}` : 'No due date parsed');
+    addStat('Matched lines', `${data.summary.matched_lines + data.summary.cost_differs_lines} / ${data.summary.total_lines}`, `${data.summary.cost_differs_lines} with cost difference`, data.summary.cost_differs_lines > 0);
+    addStat('Unmatched lines', String(data.summary.unmatched_lines), data.summary.unmatched_lines > 0 ? 'Match every line before recording' : 'All lines matched', data.summary.unmatched_lines > 0);
+
+    if (recordedBanner) {
+      const rec = data.recorded_invoices ?? [];
+      if (committed && rec.length > 0) {
+        recordedBanner.hidden = false;
+        recordedBanner.replaceChildren();
+        const span = document.createElement('span');
+        span.textContent = `Recorded ${rec.length} vendor invoice${rec.length === 1 ? '' : 's'}: `;
+        recordedBanner.appendChild(span);
+        rec.forEach((item, idx) => {
+          if (idx > 0) recordedBanner.appendChild(document.createTextNode(', '));
+          const a = document.createElement('a');
+          a.href = `/admin/buying/${encodeURIComponent(item.purchase_order_id)}/`;
+          a.textContent = `${item.invoice.number} (${fmtMoney(item.invoice.total_cents)})`;
+          recordedBanner.appendChild(a);
+          if (item.cases.length > 0) {
+            recordedBanner.appendChild(document.createTextNode(` [${item.cases.length} cost variance case${item.cases.length === 1 ? '' : 's'}]`));
+          }
+        });
+      } else {
+        recordedBanner.hidden = true;
+      }
+    }
+
+    linesBody.replaceChildren();
+    for (const line of data.lines) {
+      const tr = document.createElement('tr');
+      const tdSku = document.createElement('td');
+      tdSku.textContent = line.sku ?? '-';
+      const tdDesc = document.createElement('td');
+      tdDesc.textContent = line.description;
+      const tdQty = document.createElement('td');
+      tdQty.className = 'num';
+      tdQty.textContent = String(line.quantity);
+      const tdCost = document.createElement('td');
+      tdCost.className = 'num';
+      tdCost.textContent = fmtMoney(line.unit_cost_cents);
+      const tdPoCost = document.createElement('td');
+      tdPoCost.className = 'num';
+      tdPoCost.textContent = fmtMoney(line.po_unit_cost_cents);
+      const tdPo = document.createElement('td');
+      if (line.purchase_order_id && line.purchase_order_number != null) {
+        const a = document.createElement('a');
+        a.href = `/admin/buying/${encodeURIComponent(line.purchase_order_id)}/`;
+        a.textContent = `PO-${line.purchase_order_number}`;
+        tdPo.appendChild(a);
+      } else {
+        tdPo.textContent = '-';
+      }
+      const tdMatch = document.createElement('td');
+      const badge = document.createElement('span');
+      if (line.match_status === 'matched') {
+        badge.className = 'badge badge-approved';
+        badge.textContent = 'Matched';
+      } else if (line.match_status === 'cost_differs') {
+        badge.className = 'badge badge-pending';
+        badge.textContent = 'Cost differs';
+      } else {
+        badge.className = 'badge badge-warn';
+        badge.textContent = 'Unmatched';
+      }
+      tdMatch.appendChild(badge);
+      tr.appendChild(tdSku);
+      tr.appendChild(tdDesc);
+      tr.appendChild(tdQty);
+      tr.appendChild(tdCost);
+      tr.appendChild(tdPoCost);
+      tr.appendChild(tdPo);
+      tr.appendChild(tdMatch);
+      linesBody.appendChild(tr);
+    }
+  }
+
+  async function runImport(commit: boolean) {
+    if (!previewBtn || !commitBtn) return;
+    if (errEl) errEl.textContent = '';
+    previewBtn.disabled = true;
+    commitBtn.disabled = true;
+    try {
+      const payload = await buildPayload(commit);
+      const res = await fetch('/api/admin/medusa/purchasing/invoices/import/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as ImportResponse;
+      if (!res.ok) throw new Error(data.error ?? `Invoice import failed (${res.status}).`);
+      renderResult(data, commit);
+      if (commit) {
+        toast('Vendor invoice recorded.');
+      } else {
+        toast(data.summary.unmatched_lines === 0 ? 'All invoice lines matched.' : `${data.summary.unmatched_lines} line(s) unmatched.`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Something went wrong.';
+      if (errEl) errEl.textContent = msg;
+      toast(msg, 'error');
+      commitBtn.disabled = !lastPreviewReady;
+    } finally {
+      previewBtn.disabled = false;
+    }
+  }
+
+  form?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    void runImport(false);
+  });
+
+  commitBtn?.addEventListener('click', () => {
+    if (!lastPreviewReady) return;
+    void runImport(true);
+  });
+
+  clearBtn?.addEventListener('click', () => {
+    form?.reset();
+    cachedPdfBase64 = null;
+    lastPreviewReady = false;
+    if (commitBtn) commitBtn.disabled = true;
+    if (errEl) errEl.textContent = '';
+    if (fileNote) fileNote.textContent = 'Or paste Faire or vendor invoice text below.';
+    if (resultEl) resultEl.hidden = true;
+  });
+</script>
