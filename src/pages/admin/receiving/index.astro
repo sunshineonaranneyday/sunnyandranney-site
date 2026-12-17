@@ -1,6 +1,7 @@
 ---
 export const prerender = false;
 
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { daysUntil, whenLabel, type PurchaseOrderSummary, type Vendor } from '@/lib/buying';
@@ -40,7 +41,7 @@ if (!problem) {
           <a class="btn" href="/admin/receiving/store-buy/">
             Bought at a store
           </a>
-          <button type="button" class="btn btn-primary" data-no-po>
+          <button type="button" class="btn" data-no-po>
             Delivery with no order
           </button>
         </div>
@@ -48,20 +49,7 @@ if (!problem) {
     }
   </div>
 
-  {
-    !problem && (
-      <nav class="subnav" aria-label="Receiving and warehouse sections">
-        <a class="subnav-link" href="/admin/receiving/" aria-current="page">Deliveries</a>
-        <a class="subnav-link" href="/admin/receiving/pickups/">Pickups</a>
-        <a class="subnav-link" href="/admin/receiving/transfers/">Transfers</a>
-        <a class="subnav-link" href="/admin/receiving/sold-furniture/">Sold furniture</a>
-        <a class="subnav-link" href="/admin/receiving/vendor-returns/">Vendor returns</a>
-        <a class="subnav-link" href="/admin/receiving/claims/">Freight claims</a>
-        <a class="subnav-link" href="/admin/receiving/counts/">Cycle counts</a>
-        <a class="subnav-link" href="/admin/receiving/printers/">Printers</a>
-      </nav>
-    )
-  }
+  {!problem && <SectionSubnav section="receiving" current="/admin/receiving/" />}
 
   {problem && <div class="notice"><span>{problem}</span></div>}
 

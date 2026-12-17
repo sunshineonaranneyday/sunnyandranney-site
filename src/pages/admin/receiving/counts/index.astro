@@ -1,6 +1,7 @@
 ---
 export const prerender = false;
 
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { day } from '@/lib/buying';
@@ -66,7 +67,6 @@ const tabCounts: Record<View, number> = {
 <AdminBase title="Cycle counts">
   <div class="page-header">
     <div>
-      <a class="back" href="/admin/receiving/"><Fragment set:html={svg('left', 16)} />Receiving</a>
       <h1>Cycle counts</h1>
       <p class="muted">Run blind counts by bin or building, review variances and recounts, and post stock adjustments to the ledger.</p>
     </div>
@@ -81,6 +81,8 @@ const tabCounts: Record<View, number> = {
       )
     }
   </div>
+
+  <SectionSubnav section="receiving" current="/admin/receiving/counts/" />
 
   {
     problem === 'not-connected' && (

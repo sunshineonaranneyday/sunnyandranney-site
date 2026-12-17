@@ -1,0 +1,63 @@
+---
+/**
+ * Shared persistent sub-navigation tabs for Buying and Receiving workspaces.
+ * Rendered on both the section index and every sub-page so switching views feels
+ * like one unified workspace instead of leaving the room.
+ */
+interface Tab {
+  href: string;
+  label: string;
+}
+
+const SECTIONS: Record<'buying' | 'receiving', { label: string; tabs: Tab[] }> = {
+  buying: {
+    label: 'Buying sections',
+    tabs: [
+      { href: '/admin/buying/', label: 'Orders' },
+      { href: '/admin/buying/to-buy/', label: 'What to buy' },
+      { href: '/admin/buying/products/', label: 'Products' },
+      { href: '/admin/buying/order-emails/', label: 'Order emails' },
+      { href: '/admin/buying/open-to-buy/', label: 'Open-to-buy' },
+      { href: '/admin/buying/costs/', label: 'Costs to match' },
+      { href: '/admin/receiving/store-buy/', label: 'Bought at a store' },
+    ],
+  },
+  receiving: {
+    label: 'Receiving and warehouse sections',
+    tabs: [
+      { href: '/admin/receiving/', label: 'Deliveries' },
+      { href: '/admin/receiving/pickups/', label: 'Pickups' },
+      { href: '/admin/receiving/transfers/', label: 'Transfers' },
+      { href: '/admin/receiving/sold-furniture/', label: 'Sold furniture' },
+      { href: '/admin/receiving/vendor-returns/', label: 'Vendor returns' },
+      { href: '/admin/receiving/claims/', label: 'Freight claims' },
+      { href: '/admin/receiving/counts/', label: 'Cycle counts' },
+      { href: '/admin/receiving/printers/', label: 'Label printers' },
+    ],
+  },
+};
+
+interface Props {
+  section: 'buying' | 'receiving';
+  current: string;
+  badges?: Record<string, number>;
+}
+
+const { section, current, badges = {} } = Astro.props;
+const config = SECTIONS[section];
+---
+
+<nav class="subnav" aria-label={config.label}>
+  {
+    config.tabs.map((tab) => {
+      const count = badges[tab.href] ?? 0;
+      const isCurrent = tab.href === current;
+      return (
+        <a class="subnav-link" href={tab.href} aria-current={isCurrent ? 'page' : undefined}>
+          {tab.label}
+          {count > 0 && <span class="subnav-badge">{count}</span>}
+        </a>
+      );
+    })
+  }
+</nav>

@@ -7,10 +7,11 @@
 /** The Books pages, in the order their tabs show. */
 export const BOOKS_PAGES = [
   { href: '/admin/sales-tax/books/', label: 'Journal export' },
-  { href: '/admin/sales-tax/books/close/', label: 'Close a month' },
-  { href: '/admin/sales-tax/books/liabilities/', label: 'Liabilities' },
+  { href: '/admin/sales-tax/books/reports/', label: 'Store reports' },
   { href: '/admin/sales-tax/books/tie-out/', label: 'Tie-out' },
   { href: '/admin/sales-tax/books/cases/', label: 'Cases & stuck sales' },
+  { href: '/admin/sales-tax/books/liabilities/', label: 'Liabilities' },
+  { href: '/admin/sales-tax/books/close/', label: 'Close a month' },
 ] as const;
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;

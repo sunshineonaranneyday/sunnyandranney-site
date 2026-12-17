@@ -10,7 +10,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const FILES = ['../../layouts/AdminBase.astro', '../../components/email/email.css'];
+const FILES = [
+  '../../layouts/AdminBase.astro',
+  '../../components/email/email.css',
+  '../../pages/admin/index.astro',
+  '../../pages/admin/sales-tax/books/reports/index.astro',
+];
 
 /** The CSS in a file: an .astro file's <style> blocks, or the whole stylesheet, without comments. */
 function cssOf(path) {

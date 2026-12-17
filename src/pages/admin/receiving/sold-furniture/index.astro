@@ -1,6 +1,7 @@
 ---
 export const prerender = false;
 
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
@@ -95,17 +96,14 @@ const pager = data ? pageRange(offset, data.items.length, data.total, PAGE_SIZE)
 <AdminBase title="Sold furniture">
   <div class="page-header">
     <div>
-      <a class="back" href="/admin/receiving/"><Fragment set:html={svg('left', 16)} />Receiving</a>
       <h1>Sold furniture</h1>
       <p class="muted">
         Settle every furniture piece sold before cutover: scan out pieces that left, open a pickup for pieces still here, or mark pre-tagging sales gone. Every line must be settled before an opening count can post.
       </p>
     </div>
-    <div class="page-actions">
-      <a class="btn" href="/admin/receiving/pickups/">Customer pickups</a>
-      <a class="btn" href="/admin/receiving/counts/">Counts</a>
-    </div>
   </div>
+
+  <SectionSubnav section="receiving" current="/admin/receiving/sold-furniture/" />
 
   {problem && <div class="notice"><span>{problem}</span></div>}
 

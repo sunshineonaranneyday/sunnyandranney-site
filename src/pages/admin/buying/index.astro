@@ -1,6 +1,7 @@
 ---
 export const prerender = false;
 
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import VendorPicker from '@/components/buying/VendorPicker.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
@@ -84,18 +85,11 @@ const counts: Record<View, number> = {
 
   {
     !problem && (
-      <nav class="subnav" aria-label="Buying sections">
-        <a class="subnav-link" href="/admin/buying/" aria-current="page">Orders</a>
-        <a class="subnav-link" href="/admin/buying/to-buy/">What to buy</a>
-        <a class="subnav-link" href="/admin/buying/products/">Products</a>
-        <a class="subnav-link" href="/admin/buying/order-emails/">
-          Order emails
-          {emailReviewCount > 0 && <span class="subnav-badge">{emailReviewCount}</span>}
-        </a>
-        <a class="subnav-link" href="/admin/buying/open-to-buy/">Open-to-buy</a>
-        <a class="subnav-link" href="/admin/buying/costs/">Costs to match</a>
-        <a class="subnav-link" href="/admin/receiving/store-buy/">Bought at a store</a>
-      </nav>
+      <SectionSubnav
+        section="buying"
+        current="/admin/buying/"
+        badges={{ '/admin/buying/order-emails/': emailReviewCount }}
+      />
     )
   }
 

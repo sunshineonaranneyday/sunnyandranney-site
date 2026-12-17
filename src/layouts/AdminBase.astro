@@ -246,7 +246,7 @@ const icon = (name: string) =>
     left: 0;
     right: 0;
     height: 3px;
-    z-index: 300;
+    z-index: 150;
     background: linear-gradient(90deg, var(--gold), var(--teal));
     transform-origin: 0 50%;
     transform: scaleX(0);
@@ -255,6 +255,7 @@ const icon = (name: string) =>
     transition: transform 0.35s var(--ease), opacity 0.2s var(--ease);
   }
   .nav-progress.active { opacity: 1; transform: scaleX(0.78); }
+  @media (prefers-reduced-motion: reduce) { .nav-progress { transition: none; } }
 
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -770,9 +771,10 @@ const icon = (name: string) =>
     gap: 1rem 1.5rem;
     margin-bottom: 1.5rem;
   }
+  .page-header > div:first-child { flex: 1 1 20rem; min-width: 0; }
   .page-header h1 { font-size: 1.75rem; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; }
-  .page-header .muted { margin-top: 0.25rem; }
-  .page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .page-header .muted { margin-top: 0.25rem; max-width: 62ch; }
+  .page-actions, .header-actions { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 
   .muted { color: var(--ink-3); font-size: 0.9375rem; }
 
@@ -784,7 +786,7 @@ const icon = (name: string) =>
     align-items: center;
     justify-content: center;
     gap: 0.45rem;
-    min-height: 42px;
+    min-height: 44px;
     padding: 0.5rem 1rem;
     border: 1px solid var(--line);
     border-radius: 10px;
@@ -821,29 +823,28 @@ const icon = (name: string) =>
   /* The link above a sub-page's title back to the page it's under. */
   .back { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--ink-3); font-weight: 600; font-size: 0.875rem; text-decoration: none; margin-bottom: 0.5rem; }
   @media (hover: hover) { .back:hover { color: var(--ink); } }
-  .btn-icon { width: 42px; padding: 0; }
+  .btn-icon { width: 44px; padding: 0; }
   .btn-small { min-height: 36px; padding: 0.375rem 0.8125rem; font-size: 0.8125rem; border-radius: 9px; }
   .btn svg { flex: none; }
 
   /* ── Section sub-navigation tabs ───────────────────────── */
   .subnav {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.375rem;
-    overflow-x: auto;
-    scrollbar-width: none;
+    gap: 0.25rem;
     padding: 0.25rem;
     margin: -0.5rem 0 1.25rem;
     background: var(--sunk);
     border: 1px solid var(--line);
     border-radius: 12px;
   }
-  .subnav::-webkit-scrollbar { display: none; }
   .subnav-link {
     display: inline-flex;
     align-items: center;
     gap: 0.45rem;
-    padding: 0.45rem 0.875rem;
+    min-height: 44px;
+    padding: 0.375rem 0.875rem;
     border-radius: 9px;
     color: var(--ink-2);
     text-decoration: none;
@@ -852,14 +853,12 @@ const icon = (name: string) =>
     white-space: nowrap;
     transition: background-color 0.15s var(--ease), color 0.15s var(--ease), box-shadow 0.15s var(--ease);
   }
-  .subnav-link svg { width: 15px; height: 15px; color: var(--ink-3); flex: none; }
   @media (hover: hover) { .subnav-link:hover { color: var(--ink); background: color-mix(in srgb, var(--panel) 65%, transparent); } }
   .subnav-link[aria-current='page'] {
     background: var(--panel);
     color: var(--ink);
     box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--line);
   }
-  .subnav-link[aria-current='page'] svg { color: var(--teal); }
   .subnav-badge {
     padding: 0.0625rem 0.4375rem;
     border-radius: 999px;
@@ -1119,7 +1118,10 @@ const icon = (name: string) =>
   th:first-child, td:first-child { padding-left: 0; }
   th:last-child, td:last-child { padding-right: 0; }
   tbody tr { transition: background-color 0.12s var(--ease); }
-  @media (hover: hover) { tbody tr:hover td { background: color-mix(in srgb, var(--sunk) 55%, transparent); } }
+  @media (hover: hover) {
+    tbody tr:has(a):hover td,
+    tbody tr[data-href]:hover td { background: color-mix(in srgb, var(--sunk) 55%, transparent); }
+  }
   tbody tr:last-child td { border-bottom: 0; }
   tfoot td { font-weight: 700; border-top: 1px solid var(--line); border-bottom: 0; }
   .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }

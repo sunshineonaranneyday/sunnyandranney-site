@@ -1,6 +1,7 @@
 ---
 export const prerender = false;
 
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { day, daysUntil, money } from '@/lib/buying';
@@ -70,7 +71,6 @@ const counts: Record<View, number> = {
 <AdminBase title="Freight claims">
   <div class="page-header">
     <div>
-      <a class="back" href="/admin/receiving/"><Fragment set:html={svg('left', 16)} />Receiving</a>
       <h1>Freight claims</h1>
       <p class="muted">Track carrier damage claims, 5-day concealed-damage notices, and 9-month filing deadlines.</p>
     </div>
@@ -85,6 +85,8 @@ const counts: Record<View, number> = {
       )
     }
   </div>
+
+  <SectionSubnav section="receiving" current="/admin/receiving/claims/" />
 
   {
     problem === 'not-connected' && (
