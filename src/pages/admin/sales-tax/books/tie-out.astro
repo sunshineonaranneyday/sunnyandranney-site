@@ -71,6 +71,8 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
       </div>
     )
   }
+  {/* One block, so Check now's refresh brings back the notice when the read after it fails. */}
+  <div id="tie-out-live">
   {tieProblem && <div class="notice"><span>The daily tie-out couldn’t be read just now: {tieProblem}</span></div>}
 
   {
@@ -83,11 +85,12 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
         <p class="form-error" id="tie-out-err" role="alert"></p>
         <p class="muted intro">
           Each night, the last 7 days of sales, tax and payments here are checked against the old register’s own sales report. A day that’s off opens a case with the
-          difference, and it stays open until the day matches. A day the known reasons fully account for is marked explained, with the reasons.
+          difference, and it stays open until the day matches. A day the known reasons fully account for is marked explained, with the reasons. Check now runs the same
+          check of the 7 days before today right away, for a day you’ve just fixed. It waits while the nightly import is still going.
         </p>
 
         {week.length === 0 ? (
-          <p class="muted empty">Nothing checked yet. The first check runs after the nightly import.</p>
+          <p class="muted empty">Nothing checked yet. Press Check now, or the first check runs after the nightly import.</p>
         ) : (
           <>
             <div class="status">
@@ -168,6 +171,7 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
       </section>
     )
   }
+  </div>
 
   {filesProblem && <div class="notice"><span>The daily journal files couldn’t be read just now: {filesProblem}</span></div>}
 
@@ -251,7 +255,7 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
   document.addEventListener('click', async (event) => {
     const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('#tie-out-run');
     if (!btn || btn.disabled) return;
-    const card = document.getElementById('tie-out-card');
+    const card = document.getElementById('tie-out-live');
     const errEl = document.getElementById('tie-out-err');
     btn.disabled = true;
     btn.textContent = 'Checking...';
@@ -265,8 +269,12 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? `Tie-out check failed (${res.status}).`);
-      await refreshParts('#tie-out-card');
-      toast('Daily tie-out updated.');
+      // The check is saved; the page shows it once it reads it again, or reloads whole to.
+      if (!(await refreshParts('#tie-out-live'))) {
+        window.location.reload();
+        return;
+      }
+      toast('Daily tie-out checked.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not run tie-out check.';
       if (errEl) errEl.textContent = msg;
@@ -282,8 +290,7 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
   .section-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 0.25rem; }
   section h2 { margin-bottom: 0.25rem; }
   .section-head h2 { margin-bottom: 0; }
-  .form-error { color: var(--red); font-size: 0.875rem; margin-bottom: 0.5rem; }
-  .form-error:empty { display: none; }
+  #tie-out-err { margin-bottom: 0.75rem; }
   .intro { margin-bottom: 1rem; max-width: 70ch; }
   .empty { margin-top: 0.5rem; }
   .foot { margin-top: 0.75rem; font-size: 0.9375rem; }

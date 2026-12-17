@@ -85,12 +85,15 @@ export const PORTAL_MEDUSA_PATH = /^vendor-catalogs\/[A-Z0-9]{2,8}\/portal-lists
 /**
  * How long Medusa gets. A store buy hosts its photos and, until the flip, makes the product in
  * Shopify before it's received, so it gets longer. Emailing an order waits up to 15 seconds for the mail service, so
- * asking for less than that plus Medusa's own work would give up on emails that went.
+ * asking for less than that plus Medusa's own work would give up on emails that went. The
+ * tie-out's Check now (a POST; the page's own GET of the same path is a quick read) gives
+ * Shopify's reports 30 seconds before it gives up saving nothing, then sums and saves the week,
+ * so it gets 45 (CHECK_NOW_READ_MS in Medusa's reports/tie-out route).
  */
-export const patience = (path: string) =>
+export const patience = (path: string, method: 'GET' | 'POST' = 'GET') =>
   /^(purchasing\/store-buys|purchasing\/shopify-import-product|warehouse\/sold-furniture\/config)\/?$/.test(path)
     ? 60_000
-    : /^(catalog\/products(\/[^/]+)?|purchasing\/invoices\/import|reports\/tie-out)\/?$/.test(path)
+    : /^(catalog\/products(\/[^/]+)?|purchasing\/invoices\/import)\/?$/.test(path) || (method === 'POST' && /^reports\/tie-out\/?$/.test(path))
       ? 45_000
       : /^purchasing\/orders\/[^/]+\/email\/?$/.test(path)
         ? 30_000
@@ -119,7 +122,7 @@ export async function medusaFetch(
         ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-      signal: init.signal ?? AbortSignal.timeout(patience(path)),
+      signal: init.signal ?? AbortSignal.timeout(patience(path, init.method ?? 'GET')),
     });
   } catch (err) {
     const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
