@@ -545,21 +545,23 @@ const medusaReady = medusaConfigured(Astro.locals.runtime.env);
     box-shadow: var(--shadow-sm);
     transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease), color 0.15s var(--ease), transform 0.12s var(--ease);
   }
+  .dock-pill:focus-visible { outline-offset: -2px; }
   @media (min-width: 1024px) and (pointer: fine) {
     .dock-pill { min-height: 34px; padding: 0.25rem 0.75rem; }
   }
   @media (max-width: 640px) {
     .quick-dock {
       flex-wrap: nowrap;
-      width: 100%;
+      width: calc(100% + 8px);
       overflow-x: auto;
       overscroll-behavior-x: contain;
       -webkit-overflow-scrolling: touch;
       scrollbar-width: none;
-      padding-bottom: 2px;
+      padding: 4px;
+      margin: -4px;
     }
     .quick-dock::-webkit-scrollbar { display: none; }
-    .dock-pill { min-height: 40px; padding: 0.3125rem 0.8125rem; }
+    .dock-pill { min-height: 44px; padding: 0.375rem 0.875rem; }
   }
   @media (hover: hover) {
     .dock-pill:hover { border-color: var(--line-strong); color: var(--ink); transform: translateY(-1px); }
@@ -587,7 +589,7 @@ const medusaReady = medusaConfigured(Astro.locals.runtime.env);
     display: inline-flex;
     flex-wrap: nowrap;
     gap: 0.1875rem;
-    padding: 0.1875rem;
+    padding: 4px;
     border-radius: 999px;
     background: var(--sunk);
     border: 1px solid var(--line);
@@ -603,13 +605,14 @@ const medusaReady = medusaConfigured(Astro.locals.runtime.env);
     font: inherit;
     font-size: 0.78rem;
     font-weight: 600;
-    min-height: 40px;
+    min-height: 44px;
     padding: 0.25rem 0.75rem;
     border-radius: 999px;
     white-space: nowrap;
     cursor: pointer;
     transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
   }
+  .preset-pill:focus-visible { outline-offset: -2px; }
   @media (min-width: 1024px) and (pointer: fine) {
     .preset-pill { min-height: 30px; padding: 0.2rem 0.6875rem; }
   }

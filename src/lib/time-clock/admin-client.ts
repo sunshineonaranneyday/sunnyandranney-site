@@ -5,7 +5,7 @@
  * that have no imports, and the admin's Content-Security-Policy blocks inline
  * scripts, so a page with its own standalone script would silently stop working.
  */
-export async function post<T = unknown>(url: string, body: object): Promise<{ data: T | null; error: string | null }> {
+export async function post<T = unknown>(url: string, body: object): Promise<{ data: T | null; error: string | null; status?: number }> {
   try {
     const res = await fetch(url, {
       method: 'POST',
@@ -13,8 +13,8 @@ export async function post<T = unknown>(url: string, body: object): Promise<{ da
       body: JSON.stringify(body),
     });
     const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
-    if (res.ok) return { data, error: null };
-    return { data: null, error: data?.error ?? 'Something went wrong. Try again.' };
+    if (res.ok) return { data, error: null, status: res.status };
+    return { data: null, error: data?.error ?? 'Something went wrong. Try again.', status: res.status };
   } catch {
     return { data: null, error: 'Could not reach the server. Check the connection and try again.' };
   }

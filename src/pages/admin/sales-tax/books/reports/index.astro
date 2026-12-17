@@ -189,7 +189,7 @@ const connected = medusaConfigured(env);
     display: inline-flex;
     flex-wrap: nowrap;
     gap: 0.1875rem;
-    padding: 0.1875rem;
+    padding: 4px;
     border-radius: 999px;
     background: var(--sunk);
     border: 1px solid var(--line);
@@ -205,13 +205,14 @@ const connected = medusaConfigured(env);
     font: inherit;
     font-size: 0.78rem;
     font-weight: 600;
-    min-height: 40px;
+    min-height: 44px;
     padding: 0.25rem 0.75rem;
     border-radius: 999px;
     white-space: nowrap;
     cursor: pointer;
     transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
   }
+  .preset-pill:focus-visible, .seg-btn:focus-visible { outline-offset: -2px; }
   @media (min-width: 1024px) and (pointer: fine) {
     .preset-pill, .seg-btn { min-height: 30px; padding: 0.2rem 0.6875rem; }
   }
