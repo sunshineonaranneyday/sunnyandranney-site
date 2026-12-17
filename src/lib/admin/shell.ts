@@ -4,6 +4,7 @@
  * Loaded once by AdminBase as a bundled module, so the admin's CSP holds.
  */
 
+import { avatarLoadFailed, shouldPendAvatar } from "./avatar-state.mjs";
 import { dedupeByHref } from "./pulse";
 
 // ─── Toasts ──────────────────────────────────────────────────
@@ -676,17 +677,24 @@ if (subnav && activeSubnav) {
 }
 observeHorizontalScrollRows();
 
-// Fade in avatar photos once loaded, or hide them on error so initials stay visible (CSP blocks inline onerror).
+// Fade in still-loading avatar photos once loaded, and hide only on a genuine load error so
+// initials stay visible (CSP blocks inline onerror). Default opacity is 1, so cached images or
+// unstarted fetches never get stuck invisible.
 export function watchAvatarImages(root: Document | Element = document): void {
   for (const img of root.querySelectorAll<HTMLImageElement>(".avatar-img, .who-avatar img")) {
     if (img.dataset.avatarBound) continue;
     img.dataset.avatarBound = "1";
-    if (img.complete) {
-      if (img.naturalWidth > 0) img.classList.add("loaded");
-      else img.hidden = true;
-    } else {
-      img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
-      img.addEventListener("error", () => { img.hidden = true; }, { once: true });
+    if (shouldPendAvatar(img)) img.classList.add("pending");
+    img.addEventListener("load", () => {
+      img.hidden = false;
+      img.classList.remove("pending");
+    });
+    img.addEventListener("error", () => {
+      img.classList.remove("pending");
+      img.hidden = true;
+    });
+    if (avatarLoadFailed(img)) {
+      img.hidden = true;
     }
   }
 }

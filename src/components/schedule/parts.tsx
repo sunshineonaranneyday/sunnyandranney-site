@@ -1,5 +1,6 @@
 /** @jsxImportSource preact */
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { avatarLoadFailed, shouldPendAvatar } from '@/lib/admin/avatar-state.mjs';
 import {
   clock,
   clockLong,
@@ -21,23 +22,43 @@ export function PersonAvatar({
   person: Pick<Person, 'name' | 'color' | 'avatarUrl' | 'avatarUrl2x'>;
   size?: number;
 }) {
-  const [broken, setBroken] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const broken = Boolean(person.avatarUrl && brokenUrl === person.avatarUrl);
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img || !person.avatarUrl) {
+      setPending(false);
+      return;
+    }
+    if (avatarLoadFailed(img)) {
+      setBrokenUrl(person.avatarUrl);
+      setPending(false);
+    } else {
+      setPending(shouldPendAvatar(img));
+    }
+  }, [person.avatarUrl, broken]);
+
   return (
     <span class={`s-avatar c${person.color}`} aria-hidden="true">
       {initials(person.name)}
       {person.avatarUrl && !broken && (
         <img
-          class={loaded ? 'loaded' : undefined}
+          ref={imgRef}
+          class={pending ? 'pending' : undefined}
           src={person.avatarUrl}
           srcSet={person.avatarUrl2x ? `${person.avatarUrl} 1x, ${person.avatarUrl2x} 2x` : undefined}
           alt=""
           width={size}
           height={size}
-          loading="lazy"
           decoding="async"
-          onLoad={() => setLoaded(true)}
-          onError={() => setBroken(true)}
+          onLoad={() => setPending(false)}
+          onError={() => {
+            setPending(false);
+            setBrokenUrl(person.avatarUrl ?? null);
+          }}
         />
       )}
     </span>
