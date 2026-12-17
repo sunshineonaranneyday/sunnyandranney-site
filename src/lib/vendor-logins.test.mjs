@@ -7,6 +7,8 @@ import {
   loginFor,
   loginsForChecker,
   openPassword,
+  portalsToLookAt,
+  recordCheck,
   removeLogin,
   saveLogin,
   sealPassword,
@@ -34,7 +36,7 @@ test('the admin list never carries the password', async () => {
   const { db, sqlite } = database();
   assert.equal(await saveLogin(db, key, best, 'manager@example.com'), null);
   const [row] = await listLogins(db);
-  assert.deepEqual(Object.keys(row).sort(), ['has_password', 'updated_at', 'updated_by', 'username', 'vendor_id', 'vendor_name']);
+  assert.deepEqual(Object.keys(row).sort(), ['check_note', 'check_ok', 'checked_at', 'has_password', 'updated_at', 'updated_by', 'username', 'vendor_id', 'vendor_name']);
   assert.equal(row.has_password, true);
   assert.equal(row.updated_by, 'manager@example.com');
   const stored = sqlite.prepare('SELECT password_sealed FROM vendor_logins').get().password_sealed;
@@ -99,4 +101,22 @@ test('loginFor opens one vendor’s login, and gives nothing until it has a pass
   await saveLogin(db, key, best, 'a');
   assert.deepEqual(await loginFor(db, key, 'ven_best'), { username: 'sunny', password: 'hunter2' });
   assert.equal(await loginFor(db, key, 'ven_other'), null);
+});
+
+test('each portal check is kept, and a failed, missing or day-old one is flagged', async () => {
+  const { db } = database();
+  await saveLogin(db, key, best, 'manager@example.com');
+  await saveLogin(db, key, { vendor_id: 'ven_jofran', vendor_name: 'Jofran', username: 'sunny', password: 'pw' }, 'manager@example.com');
+  const portals = new Map([['ven_best', 'Best Home Furnishings'], ['ven_jofran', 'Jofran']]);
+  const now = new Date('2026-12-16T12:00:00Z');
+  assert.deepEqual(portalsToLookAt(await listLogins(db), portals, now).map((p) => p.problem), ['hasn’t been checked yet', 'hasn’t been checked yet']);
+
+  await recordCheck(db, 'ven_best', { ok: true, note: 'On the register: …' }, new Date('2026-12-16T08:00:00Z'));
+  await recordCheck(db, 'ven_jofran', { ok: false, note: 'The register wasn’t updated: Medusa didn’t answer.' }, new Date('2026-12-16T08:00:00Z'));
+  const [bestRow] = await listLogins(db);
+  assert.deepEqual([bestRow.checked_at, bestRow.check_ok, bestRow.check_note], ['2026-12-16T08:00:00.000Z', true, 'On the register: …']);
+  assert.deepEqual(portalsToLookAt(await listLogins(db), portals, now), [{ vendor_id: 'ven_jofran', name: 'Jofran', problem: 'The register wasn’t updated: Medusa didn’t answer.' }]);
+  assert.deepEqual(portalsToLookAt(await listLogins(db), portals, new Date('2026-12-17T21:00:00Z')).map((p) => p.name), ['Best Home Furnishings', 'Jofran']);
+  // A vendor whose portal the admin doesn't read isn't flagged.
+  assert.deepEqual(portalsToLookAt(await listLogins(db), new Map(), now), []);
 });

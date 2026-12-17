@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { sameSecret } from '@/lib/secrets.mjs';
 import { env } from 'cloudflare:workers';
 import { batchSetProductAvailability, pruneStaleAvailability, batchSetInventoryItemMap, pruneStaleInventoryMap } from '@/lib/db';
 import { ensureProductRedirect } from '@/lib/shopify-redirects';
@@ -278,16 +279,6 @@ function productMetadata(node: any, textHash: string) {
   };
 }
 
-/** Constant-time string equality — avoids the timing side channel of `!==`. */
-function timingSafeEqualStr(a: string, b: string): boolean {
-  const enc = new TextEncoder();
-  const ab = enc.encode(a);
-  const bb = enc.encode(b);
-  if (ab.length !== bb.length) return false;
-  let r = 0;
-  for (let i = 0; i < ab.length; i++) r |= ab[i] ^ bb[i];
-  return r === 0;
-}
 
 /** The whole catalog: embeds what changed, clears what's gone, refreshes availability. */
 async function runFullSync({ ai, vectorize, domain, token, origin, syncSecret }: {
@@ -557,7 +548,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         headers: { 'Content-Type': 'application/json' },
       });
     }
-  } else if (!manualSecret || !timingSafeEqualStr(manualSecret, syncSecret)) {
+  } else if (!sameSecret(manualSecret, syncSecret)) {
     return new Response(JSON.stringify({ error: 'Unauthorized' }), {
       status: 401,
       headers: { 'Content-Type': 'application/json' },
