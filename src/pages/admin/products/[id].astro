@@ -1,0 +1,5 @@
+---
+export const prerender = false;
+const id = encodeURIComponent(Astro.params.id ?? '');
+return Astro.redirect(`/admin/buying/products/${id}/${Astro.url.search}`, 301);
+---

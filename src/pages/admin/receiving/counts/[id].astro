@@ -1,0 +1,350 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { day, money } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import '@/lib/ops-ui.css';
+import type { WarehouseStockItem } from '@/lib/transfers';
+import {
+  COUNT_PURPOSE,
+  COUNT_STATUS,
+  accuracyPercent,
+  countNumber,
+  type CountPurpose,
+  type CountReviewResponse,
+  type CountStatus,
+} from '@/lib/warehouse-ops';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const id = Astro.params.id ?? '';
+const staffEmail = Astro.locals.admin.email;
+let review: CountReviewResponse | null = null;
+let locationName = '';
+let stockItems: Array<{ variant_id: string; title: string; sku: string | null }> = [];
+let problem = medusaConfigured(env) ? '' : 'The admin isn’t connected to Medusa yet.';
+
+if (!problem) {
+  try {
+    const [revRes, locRes, stockRes] = await Promise.all([
+      medusaJson<CountReviewResponse>(env, `warehouse/counts/${encodeURIComponent(id)}/review`),
+      medusaJson<{ locations: Array<{ id: string; name: string }> }>(env, 'purchasing/locations').catch(() => ({ locations: [] })),
+      medusaJson<{ items: WarehouseStockItem[] }>(env, 'warehouse/stock').catch(() => ({ items: [] })),
+    ]);
+    review = revRes;
+    locationName = locRes.locations.find((l) => l.id === revRes.count.location_id)?.name ?? revRes.count.location_id;
+    stockItems = (stockRes.items ?? []).map((item) => ({
+      variant_id: item.variant_id,
+      title: item.title,
+      sku: item.sku ?? item.vendor_sku ?? null,
+    }));
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    if (err.status === 404) return new Response('No such count', { status: 404 });
+    problem = err.message;
+  }
+}
+
+const cnt = review?.count ?? null;
+const st = cnt ? COUNT_STATUS[cnt.status as CountStatus] ?? { label: cnt.status, badge: 'badge' } : null;
+const lines = review?.lines ?? [];
+const netVarianceCents = lines.reduce((sum, l) => sum + (l.variance_cents ?? 0), 0);
+---
+
+<AdminBase title={cnt ? `${countNumber(cnt.number)} · Cycle count` : 'Cycle count'}>
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/receiving/counts/"><Fragment set:html={svg('left', 16)} />Cycle counts</a>
+      {
+        cnt && st && (
+          <>
+            <h1>{countNumber(cnt.number)} · {locationName}</h1>
+            <p class="status-line">
+              <span class={st.badge}>{st.label}</span>
+              <span class="muted">
+                {COUNT_PURPOSE[cnt.purpose as CountPurpose] ?? cnt.purpose} · Started {day(cnt.started_at)} by {cnt.started_by}
+                {cnt.posted_at ? ` · Posted ${day(cnt.posted_at)}` : ''}
+              </span>
+            </p>
+          </>
+        )
+      }
+    </div>
+    {
+      cnt && cnt.status === 'counting' && (
+        <div class="page-actions">
+          <button type="button" class="btn btn-danger" id="cancel-count" data-id={cnt.id}>Cancel count</button>
+          <button type="button" class="btn btn-primary" id="post-count" data-id={cnt.id} data-recounts={review?.needs_recount ?? 0}>
+            Post count
+          </button>
+        </div>
+      )
+    }
+  </div>
+
+  {problem && <div class="notice"><span>{problem}</span></div>}
+
+  {
+    cnt && review && (
+      <div id="count-detail">
+        <div class="stats">
+          <div class="stat">
+            <p class="stat-label">Items reviewed</p>
+            <p class="stat-value">{lines.length}</p>
+            <p class="stat-note">Item accuracy: {accuracyPercent(review.item_accuracy_bps)}</p>
+          </div>
+          <div class:list={['stat', { 'stat-accent': review.needs_recount > 0 }]}>
+            <p class="stat-label">Recounts needed</p>
+            <p class="stat-value">{review.needs_recount}</p>
+            <p class="stat-note">{review.needs_recount > 0 ? 'enter round 2 counts before posting' : 'ready to post'}</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Net variance</p>
+            <p class="stat-value">{money(netVarianceCents)}</p>
+            <p class="stat-note">Piece bin accuracy: {accuracyPercent(review.unit_accuracy_bps)}</p>
+          </div>
+        </div>
+
+        {cnt.status === 'counting' && (
+          <section class="card action-card">
+            <h2>Record a count entry</h2>
+            <p class="muted">Pick a product by title or SKU and enter what you counted, or enter a furniture piece tag code. Use round 2 for recounts.</p>
+            <p class="form-error" id="entry-error" role="alert"></p>
+            <form id="entry-form" class="ops-form" data-id={cnt.id} data-staff={staffEmail}>
+              <input type="hidden" name="variant_id" id="cnt-variant-id" />
+              <div class="ops-grid-2">
+                <div class="field">
+                  <label for="cnt-round">Round</label>
+                  <select id="cnt-round" name="round">
+                    <option value="1">Round 1 (initial)</option>
+                    <option value="2">Round 2 (recount)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="cnt-qty">Quantity (for bulk items)</label>
+                  <input id="cnt-qty" name="quantity" type="number" value="1" />
+                </div>
+              </div>
+              <div class="ops-grid-2">
+                <div class="field">
+                  <label for="cnt-item-search">Search item by title or SKU</label>
+                  <input id="cnt-item-search" type="search" placeholder="Type product name or SKU..." autocomplete="off" />
+                  <ul class="picker-results" id="cnt-search-results"></ul>
+                  <p class="small muted" id="cnt-picked-label"></p>
+                </div>
+                <div class="field">
+                  <label for="cnt-code">Or scan/type piece tag code</label>
+                  <input id="cnt-code" name="code" type="text" placeholder="2100000000012" />
+                </div>
+              </div>
+              <div>
+                <button type="submit" class="btn btn-primary" id="entry-btn">Add count entry</button>
+              </div>
+            </form>
+          </section>
+        )}
+
+        <section class="card section-card">
+          <h2>Manager variance review</h2>
+          {lines.length === 0 ? (
+            <p class="muted">No expected or counted items recorded yet.</p>
+          ) : (
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th class="num">Expected</th>
+                    <th class="num">Counted</th>
+                    <th class="num">Variance</th>
+                    <th class="num">Value diff</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lines.map((line) => (
+                    <tr>
+                      <td>
+                        <strong>{line.title ?? line.variant_id}</strong>
+                        {line.sku && <div class="muted small">{line.sku}</div>}
+                      </td>
+                      <td class="num">{line.expected}</td>
+                      <td class="num">{line.counted}{line.recounted ? ' (R2)' : ''}</td>
+                      <td class:list={['num', { urgent: line.variance !== 0 }]}>{line.variance > 0 ? `+${line.variance}` : line.variance}</td>
+                      <td class="num">{money(line.variance_cents)}</td>
+                      <td>
+                        {line.needs_recount ? (
+                          <span class="badge badge-pending">Needs recount</span>
+                        ) : line.variance === 0 ? (
+                          <span class="badge badge-approved">Match</span>
+                        ) : (
+                          <span class="badge badge-sent">Reviewed</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+    )
+  }
+  <script type="application/json" id="cnt-stock-data" is:inline set:html={JSON.stringify(stockItems)} />
+</AdminBase>
+
+<script>
+  import { refreshParts, toast } from '@/lib/admin/shell';
+
+  type StockItem = { variant_id: string; title: string; sku: string | null };
+  const catalog: StockItem[] = JSON.parse(document.getElementById('cnt-stock-data')?.textContent ?? '[]');
+
+  document.addEventListener('input', (e) => {
+    const input = (e.target as HTMLElement | null)?.closest<HTMLInputElement>('#cnt-item-search');
+    if (!input) return;
+    const resultsList = document.getElementById('cnt-search-results');
+    const hiddenId = document.getElementById('cnt-variant-id') as HTMLInputElement | null;
+    const pickedLabel = document.getElementById('cnt-picked-label');
+    if (!resultsList) return;
+    if (hiddenId) hiddenId.value = '';
+    if (pickedLabel) pickedLabel.textContent = '';
+    resultsList.replaceChildren();
+    const q = input.value.trim().toLowerCase();
+    if (!q) return;
+    const matches = catalog
+      .filter((item) => `${item.title} ${item.sku ?? ''}`.toLowerCase().includes(q))
+      .slice(0, 12);
+    for (const item of matches) {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const left = document.createElement('span');
+      left.textContent = item.title;
+      const right = document.createElement('span');
+      right.className = 'muted small';
+      right.textContent = item.sku ?? '';
+      btn.appendChild(left);
+      btn.appendChild(right);
+      btn.addEventListener('click', () => {
+        if (hiddenId) hiddenId.value = item.variant_id;
+        input.value = item.title;
+        if (pickedLabel) pickedLabel.textContent = item.sku ? `Selected: ${item.title} (${item.sku})` : `Selected: ${item.title}`;
+        resultsList.replaceChildren();
+      });
+      li.appendChild(btn);
+      resultsList.appendChild(li);
+    }
+  });
+
+  document.addEventListener('submit', async (e) => {
+    const entryForm = (e.target as HTMLElement | null)?.closest<HTMLFormElement>('#entry-form');
+    if (!entryForm) return;
+    e.preventDefault();
+    const id = entryForm.dataset.id;
+    const staff = entryForm.dataset.staff ?? 'admin';
+    const btn = entryForm.querySelector<HTMLButtonElement>('#entry-btn');
+    const errEl = document.getElementById('entry-error');
+    if (!id || !btn) return;
+    const fd = new FormData(entryForm);
+    const code = String(fd.get('code') ?? '').trim();
+    const variantId = String(fd.get('variant_id') ?? '').trim();
+    if (Boolean(code) === Boolean(variantId)) {
+      const msg = 'Pick a product from the search list OR enter a piece tag code (not both).';
+      if (errEl) errEl.textContent = msg;
+      toast(msg, 'error');
+      return;
+    }
+    btn.disabled = true;
+    if (errEl) errEl.textContent = '';
+    try {
+      const entry = code
+        ? {
+            client_entry_id: `adm_ent_${crypto.randomUUID()}`,
+            round: Number(fd.get('round') ?? 1),
+            code,
+            counted_by: staff,
+            counted_at: new Date().toISOString(),
+          }
+        : {
+            client_entry_id: `adm_ent_${crypto.randomUUID()}`,
+            round: Number(fd.get('round') ?? 1),
+            variant_id: variantId,
+            quantity: Number(fd.get('quantity') ?? 1),
+            counted_by: staff,
+            counted_at: new Date().toISOString(),
+          };
+      const res = await fetch(`/api/admin/medusa/warehouse/counts/${encodeURIComponent(id)}/entries/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entries: [entry] }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not save count entry.');
+      toast('Count entry recorded.');
+      await refreshParts('.page-header', '#count-detail');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Something went wrong.';
+      if (errEl) errEl.textContent = msg;
+      toast(msg, 'error');
+      btn.disabled = false;
+    }
+  });
+
+  document.addEventListener('click', async (e) => {
+    const target = e.target as HTMLElement | null;
+    const postBtn = target?.closest<HTMLButtonElement>('#post-count');
+    if (postBtn) {
+      const id = postBtn.dataset.id;
+      const recounts = Number(postBtn.dataset.recounts ?? 0);
+      if (!id) return;
+      let skip = false;
+      if (recounts > 0) {
+        skip = window.confirm(`${recounts} item(s) still owe a recount. Post anyway as manager?`);
+        if (!skip) return;
+      } else if (!window.confirm('Post this count and adjust on-hand stock?')) {
+        return;
+      }
+      postBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/admin/medusa/warehouse/counts/${encodeURIComponent(id)}/post/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ skip_recount: skip }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) throw new Error(data.error ?? 'Could not post count.');
+        toast('Count posted to the stock ledger.');
+        await refreshParts('.page-header', '#count-detail');
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Could not post count.', 'error');
+        postBtn.disabled = false;
+      }
+      return;
+    }
+
+    const cancelBtn = target?.closest<HTMLButtonElement>('#cancel-count');
+    if (cancelBtn) {
+      const id = cancelBtn.dataset.id;
+      if (!id || !window.confirm('Cancel this count without posting any stock changes?')) return;
+      cancelBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/admin/medusa/warehouse/counts/${encodeURIComponent(id)}/cancel/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) throw new Error(data.error ?? 'Could not cancel count.');
+        toast('Count cancelled.');
+        await refreshParts('.page-header', '#count-detail');
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Could not cancel count.', 'error');
+        cancelBtn.disabled = false;
+      }
+    }
+  });
+</script>

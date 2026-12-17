@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { fetchShopData } from '@/lib/shop-data';
-import { getBestSellingHandles } from '@/lib/shopify';
+import { getBestSellingHandles } from '@/lib/storefront';
 import { toCatalog } from '@/lib/sunny-side/catalog.mjs';
 
 // Built with the site, from the same products the shop lists, so the email's product picker

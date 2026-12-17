@@ -1,3 +1,16 @@
+import { STAFF_MEDUSA_PATH } from './staff-pins.mjs';
+
+export {
+  checkRegisterStaffPermission,
+  isRegisterRole,
+  isRegisterStaffId,
+  planRegisterStaffSync,
+  REGISTER_PIN_RE,
+  REGISTER_ROLES,
+  ROLE_LABELS,
+  STAFF_MEDUSA_PATH,
+} from './staff-pins.mjs';
+
 /**
  * The admin's line to the Medusa backend, where purchasing, receiving and the
  * warehouse live. Server-side only: the secret key never reaches a browser.
@@ -8,6 +21,34 @@
 export interface MedusaEnv {
   MEDUSA_BACKEND_URL?: string;
   MEDUSA_ADMIN_KEY?: string;
+}
+
+export type RegisterStaffRole = 'associate' | 'manager' | 'owner';
+
+export interface RegisterStaffMember {
+  id: string;
+  staff_id: string;
+  display_name: string;
+  role: RegisterStaffRole;
+  active: boolean;
+  has_pin: boolean;
+  has_approval_code: boolean;
+}
+
+export interface DirectoryUser {
+  id: string;
+  email: string;
+  name: string;
+  domain: string;
+  org_unit: string | null;
+  title: string | null;
+}
+
+export interface DirectoryResult {
+  configured: boolean;
+  domains: string[];
+  users: DirectoryUser[];
+  errors: string[];
 }
 
 /** Medusa answered with an error, or couldn't be reached. `message` is fit to show. */
@@ -26,7 +67,7 @@ export function medusaConfigured(env: MedusaEnv): boolean {
 }
 
 /** Only these parts of Medusa's admin API are reachable from the combined admin. */
-export const MEDUSA_PATH = /^(purchasing|warehouse|labels|reports|printers)(\/[A-Za-z0-9_\-]+)*\/?$/;
+export const MEDUSA_PATH = /^(purchasing|warehouse|labels|reports|printers|operations|catalog)(\/[A-Za-z0-9_\-]+)*\/?$/;
 
 /**
  * Settings only the owner may change, reached through their own owner-checked
@@ -36,20 +77,34 @@ export const MEDUSA_PATH = /^(purchasing|warehouse|labels|reports|printers)(\/[A
 export const OWNER_MEDUSA_PATH = /^giving\/zeffy\/?$/;
 
 /**
- * How long Medusa gets. Emailing an order waits up to 15 seconds for the mail service, so
+ * Where the admin sends what a vendor's dealer portal lists (turned off, dropped), from its
+ * own server-side portal check and never through the general proxy.
+ */
+export const PORTAL_MEDUSA_PATH = /^vendor-catalogs\/[A-Z0-9]{2,8}\/portal-lists\/?$/;
+
+/**
+ * How long Medusa gets. A store buy hosts its photos and, until the flip, makes the product in
+ * Shopify before it's received, so it gets longer. Emailing an order waits up to 15 seconds for the mail service, so
  * asking for less than that plus Medusa's own work would give up on emails that went.
  */
-export const patience = (path: string) => (/^purchasing\/orders\/[^/]+\/email\/?$/.test(path) ? 30_000 : 15_000);
+export const patience = (path: string) =>
+  /^(purchasing\/store-buys|purchasing\/shopify-import-product|warehouse\/sold-furniture\/config)\/?$/.test(path)
+    ? 60_000
+    : /^(catalog\/products(\/[^/]+)?|purchasing\/invoices\/import)\/?$/.test(path)
+      ? 45_000
+      : /^purchasing\/orders\/[^/]+\/email\/?$/.test(path)
+        ? 30_000
+        : 15_000;
 
 export async function medusaFetch(
   env: MedusaEnv,
   path: string,
-  init: { method?: 'GET' | 'POST'; body?: unknown; search?: string; signal?: AbortSignal } = {},
+  init: { method?: 'GET' | 'POST'; body?: unknown; search?: string; signal?: AbortSignal; actor?: string } = {},
 ): Promise<Response> {
   if (!medusaConfigured(env)) {
     throw new MedusaProblem('The admin isn’t connected to Medusa yet. Set MEDUSA_BACKEND_URL and MEDUSA_ADMIN_KEY.', 503);
   }
-  if (!MEDUSA_PATH.test(path) && !OWNER_MEDUSA_PATH.test(path)) {
+  if (!MEDUSA_PATH.test(path) && !OWNER_MEDUSA_PATH.test(path) && !PORTAL_MEDUSA_PATH.test(path) && !STAFF_MEDUSA_PATH.test(path)) {
     throw new MedusaProblem(`Not an admin path the admin may use: ${path}`, 400);
   }
   const base = env.MEDUSA_BACKEND_URL!.replace(/\/+$/, '');
@@ -60,6 +115,7 @@ export async function medusaFetch(
       method: init.method ?? 'GET',
       headers: {
         Authorization: `Basic ${btoa(`${env.MEDUSA_ADMIN_KEY}:`)}`,
+        ...(init.actor ? { 'X-Admin-Actor': init.actor } : {}),
         ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
@@ -85,4 +141,13 @@ export async function medusaJson<T>(env: MedusaEnv, path: string, init: Paramete
     throw new MedusaProblem(message, res.status);
   }
   return body as T;
+}
+
+export async function listRegisterStaff(env: MedusaEnv): Promise<RegisterStaffMember[]> {
+  const res = await medusaJson<{ staff: RegisterStaffMember[] }>(env, 'register-staff');
+  return (res.staff ?? []).filter((person) => person.active);
+}
+
+export async function listDirectoryUsers(env: MedusaEnv, actor: string): Promise<DirectoryResult> {
+  return medusaJson<DirectoryResult>(env, 'register-staff/directory', { actor });
 }

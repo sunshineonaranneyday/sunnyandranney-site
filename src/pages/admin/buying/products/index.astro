@@ -1,0 +1,274 @@
+---
+export const prerender = false;
+
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import {
+  formatPriceRange,
+  productStatusBadge,
+  type AdminCatalogMeta,
+  type AdminProductRow,
+} from '@/lib/catalog';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { oneOf } from '@/lib/operations';
+import '@/lib/ops-ui.css';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const PAGE_SIZE = 50;
+const q = Astro.url.searchParams.get('q')?.trim() ?? '';
+const status = oneOf(Astro.url.searchParams.get('status'), ['all', 'published', 'draft'] as const, 'all');
+const channel = oneOf(Astro.url.searchParams.get('channel'), ['all', 'website', 'pos_only'] as const, 'all');
+const vendorId = Astro.url.searchParams.get('vendor_id')?.trim() ?? '';
+const collectionId = Astro.url.searchParams.get('collection_id')?.trim() ?? '';
+const rawOffset = Number(Astro.url.searchParams.get('offset') ?? '0');
+const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+
+interface ProductsResponse {
+  products: AdminProductRow[];
+  total: number;
+  summary: { total: number; published: number; draft: number; website: number; pos_only?: number };
+}
+
+let list: ProductsResponse | null = null;
+let meta: AdminCatalogMeta = { vendors: [], collections: [], product_types: [], sales_channels: [] };
+let problem = medusaConfigured(env) ? '' : 'The admin is not connected to Medusa yet.';
+
+if (!problem) {
+  try {
+    const qs = new URLSearchParams();
+    if (q) qs.set('q', q);
+    if (status !== 'all') qs.set('status', status);
+    if (channel !== 'all') qs.set('channel', channel);
+    if (vendorId) qs.set('vendor_id', vendorId);
+    if (collectionId) qs.set('collection_id', collectionId);
+    qs.set('limit', String(PAGE_SIZE));
+    if (offset > 0) qs.set('offset', String(offset));
+
+    const [prodRes, metaRes] = await Promise.all([
+      medusaJson<ProductsResponse>(env, 'catalog/products', { search: `?${qs}` }),
+      medusaJson<AdminCatalogMeta>(env, 'catalog/meta'),
+    ]);
+    list = prodRes;
+    meta = metaRes;
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+
+const filterHref = (overrides: Record<string, string>) => {
+  const next = new URLSearchParams();
+  const merged: Record<string, string> = {
+    q,
+    status,
+    channel,
+    vendor_id: vendorId,
+    collection_id: collectionId,
+    offset: '',
+    ...overrides,
+  };
+  for (const [k, v] of Object.entries(merged)) {
+    if (v && v !== 'all' && !(k === 'offset' && v === '0')) next.set(k, v);
+  }
+  const s = next.toString();
+  return s ? `/admin/buying/products/?${s}` : '/admin/buying/products/';
+};
+
+const pageStart = list && list.total > 0 ? offset + 1 : 0;
+const pageEnd = list ? Math.min(offset + list.products.length, list.total) : 0;
+const hasPrev = offset > 0;
+const hasNext = Boolean(list && offset + list.products.length < list.total);
+---
+
+<AdminBase title="Products">
+  <div class="page-header">
+    <div>
+      <h1>Products</h1>
+      <p class="muted">Create and edit items, prices, photos, tax classes, vendors, and what sells on the website and registers.</p>
+    </div>
+    <div class="header-actions">
+      <a class="btn btn-primary" href="/admin/buying/products/new/">New product</a>
+    </div>
+  </div>
+
+  <SectionSubnav section="buying" current="/admin/buying/products/" />
+
+  {problem && <div class="notice"><span>{problem}</span></div>}
+
+  {list && (
+    <>
+      <div class="stats">
+        <div class="stat">
+          <p class="stat-label">All products</p>
+          <p class="stat-value">{list.summary.total.toLocaleString('en-US')}</p>
+        </div>
+        <div class="stat">
+          <p class="stat-label">Active</p>
+          <p class="stat-value">{list.summary.published.toLocaleString('en-US')}</p>
+        </div>
+        <div class="stat">
+          <p class="stat-label">On website</p>
+          <p class="stat-value">{list.summary.website.toLocaleString('en-US')}</p>
+        </div>
+        <div class="stat">
+          <p class="stat-label">Drafts</p>
+          <p class="stat-value">{list.summary.draft.toLocaleString('en-US')}</p>
+        </div>
+      </div>
+
+      <div class="card filter-card">
+        <form method="get" action="/admin/buying/products/" class="filter-bar">
+          <input
+            type="search"
+            name="q"
+            value={q}
+            placeholder="Search title, SKU, barcode, vendor..."
+            aria-label="Search products"
+            class="filter-search"
+          />
+          <select name="vendor_id" aria-label="Filter by vendor">
+            <option value="">All vendors</option>
+            {meta.vendors.map((v) => (
+              <option value={v.id} selected={vendorId === v.id}>{v.name}</option>
+            ))}
+          </select>
+          <select name="collection_id" aria-label="Filter by collection">
+            <option value="">All collections</option>
+            {meta.collections.map((c) => (
+              <option value={c.id} selected={collectionId === c.id}>{c.title}</option>
+            ))}
+          </select>
+          {status !== 'all' && <input type="hidden" name="status" value={status} />}
+          {channel !== 'all' && <input type="hidden" name="channel" value={channel} />}
+          <button type="submit" class="btn btn-secondary btn-small">Filter</button>
+        </form>
+
+        <nav class="views" aria-label="Product views">
+          <a class="view-chip" href={filterHref({ status: 'all', channel: 'all' })} aria-current={status === 'all' && channel === 'all' ? 'page' : undefined}>
+            All ({list.summary.total})
+          </a>
+          <a class="view-chip" href={filterHref({ status: 'published', channel: 'all' })} aria-current={status === 'published' && channel === 'all' ? 'page' : undefined}>
+            Active ({list.summary.published})
+          </a>
+          <a class="view-chip" href={filterHref({ status: 'published', channel: 'website' })} aria-current={channel === 'website' ? 'page' : undefined}>
+            Website ({list.summary.website})
+          </a>
+          <a class="view-chip" href={filterHref({ status: 'published', channel: 'pos_only' })} aria-current={channel === 'pos_only' ? 'page' : undefined}>
+            Register only{typeof list.summary.pos_only === 'number' ? ` (${list.summary.pos_only})` : ''}
+          </a>
+          <a class="view-chip" href={filterHref({ status: 'draft', channel: 'all' })} aria-current={status === 'draft' ? 'page' : undefined}>
+            Drafts ({list.summary.draft})
+          </a>
+        </nav>
+      </div>
+
+      {list.products.length === 0 ? (
+        <div class="card empty-state">
+          <p><strong>No products match these filters.</strong></p>
+          <p class="muted small">Try clearing the search, or create a new product directly here.</p>
+        </div>
+      ) : (
+        <div class="card table-card">
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Product</th>
+                  <th>Vendor &amp; collection</th>
+                  <th class="num">Price</th>
+                  <th class="num">Stock</th>
+                  <th>Channels</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.products.map((p) => {
+                  const badge = productStatusBadge(p.status);
+                  return (
+                    <tr>
+                      <td>
+                        <a class="prod-row-link" href={`/admin/buying/products/${encodeURIComponent(p.id)}/`}>
+                          {p.thumbnail ? (
+                            <img class="prod-thumb" src={p.thumbnail} alt="" loading="lazy" />
+                          ) : (
+                            <span class="prod-thumb prod-thumb-empty" aria-hidden="true" />
+                          )}
+                          <span>
+                            <strong>{p.title}</strong>
+                            <span class="muted small prod-sub">
+                              {p.sku ? `SKU ${p.sku}` : `/shop/${p.handle}/`}
+                              {p.variant_count > 1 ? ` · ${p.variant_count} variants` : ''}
+                            </span>
+                          </span>
+                        </a>
+                      </td>
+                      <td>
+                        <div>{p.vendor_name ?? <span class="muted">Unassigned</span>}</div>
+                        {p.collection_title && <div class="muted small">{p.collection_title}</div>}
+                      </td>
+                      <td class="num">
+                        <strong>{formatPriceRange(p.min_price_cents, p.max_price_cents)}</strong>
+                      </td>
+                      <td class="num">
+                        <span class={p.stock_available <= 0 ? 'muted' : ''}>{p.stock_available}</span>
+                      </td>
+                      <td>
+                        <div class="channel-badges">
+                          {p.website && <span class="badge badge-approved">Website</span>}
+                          {p.pos && <span class="badge">Register</span>}
+                          {!p.website && !p.pos && <span class="muted small">None</span>}
+                        </div>
+                      </td>
+                      <td><span class={badge.cls}>{badge.label}</span></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {(hasPrev || hasNext) && (
+            <div class="table-foot">
+              <span class="muted small">Showing {pageStart}-{pageEnd} of {list.total.toLocaleString('en-US')}</span>
+              <div class="pager-actions">
+                {hasPrev && (
+                  <a class="btn btn-secondary btn-small" href={filterHref({ offset: String(Math.max(0, offset - PAGE_SIZE)) })}>
+                    Previous
+                  </a>
+                )}
+                {hasNext && (
+                  <a class="btn btn-secondary btn-small" href={filterHref({ offset: String(offset + PAGE_SIZE) })}>
+                    Next
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  )}
+</AdminBase>
+
+<style>
+  .filter-card { display: flex; flex-direction: column; gap: 0.75rem; margin-bottom: 1rem; }
+  .filter-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+  .filter-search { flex: 1 1 240px; min-width: 200px; width: auto; }
+  .filter-bar select { width: auto; min-width: 170px; flex: 0 1 200px; }
+  .table-card { padding: 0; overflow: hidden; }
+  .table-card th:first-child, .table-card td:first-child { padding-left: 1rem; }
+  .table-card th:last-child, .table-card td:last-child { padding-right: 1rem; }
+  .table-foot { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.75rem 1rem; border-top: 1px solid var(--line); }
+  .pager-actions { display: flex; gap: 0.5rem; }
+  .prod-row-link { display: flex; align-items: center; gap: 0.75rem; text-decoration: none; color: inherit; }
+  @media (hover: hover) {
+    .prod-row-link:hover strong { text-decoration: underline; }
+  }
+  .prod-thumb { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; flex: 0 0 auto; border: 1px solid var(--line); background: var(--sunk); }
+  .prod-thumb-empty { display: inline-block; }
+  .prod-sub { display: block; }
+  .channel-badges { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+  .empty-state { text-align: center; padding: 2rem 1rem; }
+</style>

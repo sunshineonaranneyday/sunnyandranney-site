@@ -172,8 +172,8 @@ export function stockNote({ stock }: StockRead, now = new Date()): { text: strin
   const read = at.toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
   const old = now.getTime() - at.getTime() > COUNTS_OLD_MS;
   return old
-    ? { text: `These stock counts are from Shopify on ${read}, and what's sold since isn't in them. The nightly import hasn't finished since then. Run it in Medusa, under Settings, Shopify import.`, old }
-    : { text: `Stock counts are Shopify's, as of ${read}.`, old };
+    ? { text: `These stock counts are from ${read}, and what's sold since isn't in them. The nightly import hasn't finished since then. Run it in Medusa, under Settings.`, old }
+    : { text: `Stock counts as of ${read}.`, old };
 }
 
 export interface ToBuy extends StockRead {

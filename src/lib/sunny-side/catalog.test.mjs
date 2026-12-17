@@ -30,7 +30,7 @@ test('a product comes with its customer name, price, stock and every photo', () 
 test('only a product sold out or with no photo at all can’t be picked, and it says why', () => {
   const p = entry(product({ images: { edges: [] } }));
   assert.deepEqual(p.photos, []);
-  assert.equal(unpickable(p), 'No photo in Shopify');
+  assert.equal(unpickable(p), 'No photo yet');
   assert.equal(unpickable({ ...p, qty: 0 }), 'Sold out');
   assert.equal(unpickable(entry(product())), '');
 });

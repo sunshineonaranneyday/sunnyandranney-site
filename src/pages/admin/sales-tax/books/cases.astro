@@ -1,0 +1,754 @@
+---
+export const prerender = false;
+
+import BooksTabs from '@/components/admin/BooksTabs.astro';
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { money } from '@/lib/books';
+import { day } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import {
+  BANK_RETURN_REASONS,
+  PAYBACK_METHODS,
+  caseTypeLabel,
+  eventKindLabel,
+  isBouncedCheckCase,
+  isFailedRefundCase,
+  oneOf,
+  paybackMethodLabel,
+  type CheckTenderRow,
+  type LedgerCaseRow,
+  type StuckSaleRow,
+} from '@/lib/operations';
+import '@/lib/ops-ui.css';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const tab = oneOf(Astro.url.searchParams.get('tab'), ['cases', 'stuck', 'checks'] as const, 'cases');
+const caseFilter = oneOf(Astro.url.searchParams.get('status'), ['open', 'resolved', 'all'] as const, 'open');
+const checkQuery = (Astro.url.searchParams.get('q') ?? '').trim();
+
+let cases: LedgerCaseRow[] = [];
+let caseCounts = { open: 0, resolved: 0 };
+let stuckEvents: StuckSaleRow[] = [];
+let stuckCounts = { dead: 0, pending: 0 };
+let checks: CheckTenderRow[] = [];
+let checkCounts = { total: 0, bounced: 0, open_bounced: 0 };
+let problem = '';
+
+if (!medusaConfigured(env)) {
+  problem = 'not-connected';
+} else {
+  try {
+    const [caseRes, stuckRes, checkRes] = await Promise.all([
+      medusaJson<{ cases: LedgerCaseRow[]; counts: { open: number; resolved: number } }>(
+        env,
+        'operations/cases',
+        { search: caseFilter === 'all' ? '' : `?status=${caseFilter}` },
+      ),
+      medusaJson<{ events: StuckSaleRow[]; counts: { dead: number; pending: number } }>(env, 'operations/stuck-sales'),
+      medusaJson<{ checks: CheckTenderRow[]; counts: { total: number; bounced: number; open_bounced: number } }>(
+        env,
+        'operations/checks',
+        { search: checkQuery ? `?q=${encodeURIComponent(checkQuery)}` : '' },
+      ),
+    ]);
+    cases = caseRes.cases ?? [];
+    caseCounts = caseRes.counts ?? caseCounts;
+    stuckEvents = stuckRes.events ?? [];
+    stuckCounts = stuckRes.counts ?? stuckCounts;
+    checks = checkRes.checks ?? [];
+    checkCounts = checkRes.counts ?? checkCounts;
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+---
+
+<AdminBase title="Cases & stuck sales">
+  <div class="page-header">
+    <div>
+      <a class="back" href="/admin/sales-tax/"><Fragment set:html={svg('left', 16)} />Sales tax</a>
+      <h1>Books</h1>
+      <p class="muted">Resolve ledger exceptions, pay back failed card refunds, resend stuck register events, and record bounced checks or ACH returns.</p>
+    </div>
+    <div class="page-actions">
+      <a class="btn" href="/admin/customers/">Customers &amp; tax certificates</a>
+    </div>
+  </div>
+
+  <BooksTabs current="/admin/sales-tax/books/cases/" />
+
+  {
+    problem === 'not-connected' && (
+      <div class="notice">
+        <span>Cases and stuck sales run on Medusa. Set <code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>.</span>
+      </div>
+    )
+  }
+  {problem && problem !== 'not-connected' && <div class="notice"><span>Couldn’t load operations data: {problem}</span></div>}
+
+  {
+    !problem && (
+      <div id="ops-board">
+        <div class="stats">
+          <div class:list={['stat', { 'stat-accent': caseCounts.open > 0 }]}>
+            <p class="stat-label">Open cases</p>
+            <p class="stat-value">{caseCounts.open}</p>
+            <p class="stat-note">{caseCounts.resolved} resolved</p>
+          </div>
+          <div class:list={['stat', { 'stat-accent': stuckCounts.dead > 0 }]}>
+            <p class="stat-label">Stuck register events</p>
+            <p class="stat-value">{stuckCounts.dead}</p>
+            <p class="stat-note">{stuckCounts.pending} pending retry</p>
+          </div>
+          <div class:list={['stat', { 'stat-accent': checkCounts.open_bounced > 0 }]}>
+            <p class="stat-label">Bounced checks &amp; ACH</p>
+            <p class="stat-value">{checkCounts.open_bounced}</p>
+            <p class="stat-note">{checkCounts.total} check tender{checkCounts.total === 1 ? '' : 's'}</p>
+          </div>
+        </div>
+
+        <nav class="views" aria-label="Operations queue">
+          <a href="/admin/sales-tax/books/cases/" class="view-chip" aria-current={tab === 'cases' ? 'page' : undefined}>
+            Cases <span class="view-count">{caseCounts.open}</span>
+          </a>
+          <a href="/admin/sales-tax/books/cases/?tab=stuck" class="view-chip" aria-current={tab === 'stuck' ? 'page' : undefined}>
+            Stuck sales <span class="view-count">{stuckCounts.dead + stuckCounts.pending}</span>
+          </a>
+          <a href="/admin/sales-tax/books/cases/?tab=checks" class="view-chip" aria-current={tab === 'checks' ? 'page' : undefined}>
+            Checks &amp; ACH <span class="view-count">{checkCounts.total}</span>
+          </a>
+        </nav>
+
+        {tab === 'cases' && (
+          <>
+            <div class="sub-filter">
+              <a href="/admin/sales-tax/books/cases/?tab=cases&status=open" class:list={['chip-sm', { active: caseFilter === 'open' }]}>Open ({caseCounts.open})</a>
+              <a href="/admin/sales-tax/books/cases/?tab=cases&status=resolved" class:list={['chip-sm', { active: caseFilter === 'resolved' }]}>Resolved ({caseCounts.resolved})</a>
+              <a href="/admin/sales-tax/books/cases/?tab=cases&status=all" class:list={['chip-sm', { active: caseFilter === 'all' }]}>All</a>
+            </div>
+            {cases.length === 0 ? (
+              <div class="card empty">
+                <h2>{caseFilter === 'open' ? 'No open cases' : 'No cases here'}</h2>
+                <p>Exceptions from register sales, drawers, stock counts, and bounced checks appear here when a person needs to look.</p>
+              </div>
+            ) : (
+              <ul class="ops-list">
+                {cases.map((c) => {
+                  const detail = c.detail as {
+                    resolution?: { note?: string; by?: string; at?: string; outcome?: string; tender?: string };
+                    payback?: { method?: string; by?: string; at?: string; note?: string | null };
+                    bank_fee_cents?: number;
+                    receipt_number?: string;
+                    customer_id?: string | null;
+                    customer_name?: string | null;
+                  } | null;
+                  const bounced = isBouncedCheckCase(c);
+                  const failedRefund = isFailedRefundCase(c);
+                  const resInfo = detail?.resolution;
+                  const paybackInfo = detail?.payback;
+                  const actor = paybackInfo?.by ?? resInfo?.by ?? null;
+                  const notes = [paybackInfo?.note, resInfo?.note].filter(
+                    (n, i, arr): n is string => Boolean(n && n.trim() && arr.indexOf(n) === i),
+                  );
+                  return (
+                    <li class="card ops-row">
+                      <div class="ops-main">
+                        <div class="ops-title">
+                          <span>{caseTypeLabel(c.type)}</span>
+                          <span class={c.status === 'open' ? 'badge badge-pending' : 'badge badge-approved'}>
+                            {c.status === 'open' ? 'Open' : 'Resolved'}
+                          </span>
+                          {detail?.receipt_number && <strong>Receipt #{detail.receipt_number}</strong>}
+                          {!detail?.receipt_number && <code class="small muted">{c.reference}</code>}
+                        </div>
+                        <p class="muted ops-sub">
+                          Opened {day(c.created_at)}
+                          {detail?.bank_fee_cents ? ` · Bank fee ${money(detail.bank_fee_cents)}` : ''}
+                          {resInfo?.outcome ? ` · ${resInfo.outcome === 'collected' ? `Collected by ${resInfo.tender ?? 'payment'}` : 'Written off'}` : ''}
+                          {paybackInfo?.method ? ` · Paid back by ${paybackMethodLabel(paybackInfo.method)}` : ''}
+                          {actor ? ` · ${paybackInfo?.by ? 'Recorded' : c.status === 'resolved' ? 'Resolved' : 'Updated'} by ${actor}` : ''}
+                          {notes.map((n) => ` · "${n}"`).join('')}
+                        </p>
+                      </div>
+                      <div class="ops-right">
+                        {c.amount_cents !== 0 && (
+                          <div class="ops-amount">
+                            <span class="num">{money(c.amount_cents)}</span>
+                            <span class="muted">
+                              {bounced ? 'in suspense' : failedRefund ? (c.status === 'resolved' ? 'paid back' : 'refund owed') : 'impact'}
+                            </span>
+                          </div>
+                        )}
+                        {c.status === 'open' ? (
+                          failedRefund ? (
+                            <button
+                              type="button"
+                              class="btn btn-primary"
+                              data-payback-case={c.id}
+                              data-payback-amount={money(c.amount_cents)}
+                              data-payback-customer={detail?.customer_id ?? ''}
+                              data-payback-customer-name={detail?.customer_name ?? ''}
+                              data-payback-ref={detail?.receipt_number ? `Receipt #${detail.receipt_number}` : c.reference}
+                            >
+                              Pay back
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              class="btn btn-primary"
+                              data-resolve-case={c.id}
+                              data-case-label={caseTypeLabel(c.type)}
+                              data-bounced={bounced ? '1' : '0'}
+                            >
+                              {bounced ? 'Settle' : 'Resolve'}
+                            </button>
+                          )
+                        ) : !bounced && !failedRefund ? (
+                          <button type="button" class="btn" data-reopen-case={c.id}>
+                            Reopen
+                          </button>
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </>
+        )}
+
+        {tab === 'stuck' && (
+          stuckEvents.length === 0 ? (
+            <div class="card empty">
+              <h2>No stuck sales or register events</h2>
+              <p>Every event sent by the registers has finished posting to the ledger.</p>
+            </div>
+          ) : (
+            <ul class="ops-list">
+              {stuckEvents.map((ev) => (
+                <li class="card ops-row" data-event-row={ev.id}>
+                  <div class="ops-main">
+                    <div class="ops-title">
+                      <span>{eventKindLabel(ev.kind)}</span>
+                      <span class={ev.status === 'dead' ? 'badge badge-alert' : 'badge badge-pending'}>
+                        {ev.status === 'dead'
+                          ? `Stopped after ${ev.attempts} ${ev.attempts === 1 ? 'try' : 'tries'}`
+                          : 'Waiting to retry'}
+                      </span>
+                      {ev.receipt_number && <strong>Receipt #{ev.receipt_number}</strong>}
+                      <span class="muted">{ev.device_name ?? ev.device_id}</span>
+                    </div>
+                    <p class="muted ops-sub">
+                      Received {day(ev.created_at)}
+                      {ev.occurred_at ? ` · Rung ${day(ev.occurred_at)}` : ''}
+                    </p>
+                    {ev.last_error && (
+                      <p class="err-msg" data-event-error>
+                        Why it stopped: {ev.last_error}
+                      </p>
+                    )}
+                  </div>
+                  <div class="ops-right">
+                    {ev.total_cents !== null && (
+                      <div class="ops-amount">
+                        <span class="num">{money(ev.total_cents)}</span>
+                        <span class="muted">total</span>
+                      </div>
+                    )}
+                    <button type="button" class="btn btn-primary" data-retry-event={ev.id}>
+                      Send again
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )
+        )}
+
+        {tab === 'checks' && (
+          <>
+            <form method="get" class="search-bar">
+              <input type="hidden" name="tab" value="checks" />
+              <input type="search" name="q" value={checkQuery} placeholder="Search receipt #, check #, or customer" aria-label="Search checks" />
+              <button type="submit" class="btn btn-primary">Search</button>
+              {checkQuery && <a class="btn" href="/admin/sales-tax/books/cases/?tab=checks">Clear</a>}
+            </form>
+            {checks.length === 0 ? (
+              <div class="card empty">
+                <h2>{checkQuery ? 'No matching checks' : 'No check or ACH tenders yet'}</h2>
+                <p>Check and ACH payments rung at the register appear here so any returned payment can be reversed in one step.</p>
+              </div>
+            ) : (
+              <ul class="ops-list">
+                {checks.map((chk) => (
+                  <li class="card ops-row">
+                    <div class="ops-main">
+                      <div class="ops-title">
+                        <strong>Receipt #{chk.receipt_number}</strong>
+                        {chk.bounced ? (
+                          <span class={chk.case_status === 'resolved' ? 'badge badge-approved' : 'badge badge-alert'}>
+                            {chk.case_status === 'resolved' ? 'Bounced, settled' : 'Bounced'}
+                          </span>
+                        ) : (
+                          <span class="badge badge-approved">Cleared</span>
+                        )}
+                        {chk.customer_name && <span>{chk.customer_name}</span>}
+                        {chk.processor_ref && <span class="muted">Check #{chk.processor_ref}</span>}
+                      </div>
+                      <p class="muted ops-sub">
+                        Rung {day(chk.occurred_at)}
+                        {chk.bounced && chk.bounce_reason ? ` · ${chk.bounce_reason}` : ''}
+                        {chk.bounced && chk.bank_fee_cents > 0 ? ` · Bank fee ${money(chk.bank_fee_cents)}` : ''}
+                      </p>
+                    </div>
+                    <div class="ops-right">
+                      <div class="ops-amount">
+                        <span class="num">{money(chk.amount_cents)}</span>
+                        <span class="muted">check / ACH</span>
+                      </div>
+                      {!chk.bounced && (
+                        <button
+                          type="button"
+                          class="btn btn-danger"
+                          data-bounce-check={chk.tender_id}
+                          data-bounce-label={`Receipt #${chk.receipt_number} (${money(chk.amount_cents)})`}
+                        >
+                          Mark bounced
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </div>
+    )
+  }
+
+  <dialog id="resolve-dialog" aria-labelledby="resolve-title">
+    <h2 id="resolve-title">Resolve case</h2>
+    <p class="muted" id="resolve-sub"></p>
+    <p class="form-error" id="resolve-err" role="alert"></p>
+    <form id="resolve-form" class="ops-form">
+      <input type="hidden" name="case_id" />
+      <input type="hidden" name="is_bounced" value="0" />
+      <div id="bounced-settle-fields" class="ops-grid-2" hidden>
+        <div class="field">
+          <label for="settle-outcome">How was this settled?</label>
+          <select id="settle-outcome" name="outcome">
+            <option value="collected">Collected from customer</option>
+            <option value="written_off">Written off as bad debt</option>
+          </select>
+        </div>
+        <div class="field" id="settle-tender-wrap">
+          <label for="settle-tender">Replacement payment</label>
+          <select id="settle-tender" name="tender">
+            <option value="card">Card</option>
+            <option value="cash">Cash</option>
+            <option value="check">Replacement check</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="resolve-note">Resolution note</label>
+        <textarea id="resolve-note" name="note" rows="3" placeholder="Explain how this was reconciled or collected"></textarea>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="resolve-submit">Mark resolved</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="payback-dialog" aria-labelledby="payback-title">
+    <h2 id="payback-title">Pay back failed card refund</h2>
+    <p class="muted" id="payback-sub"></p>
+    <p class="form-error" id="payback-err" role="alert"></p>
+    <form id="payback-form" class="ops-form">
+      <input type="hidden" name="case_id" />
+      <input type="hidden" name="customer_id" id="payback-customer-id" />
+      <div class="field">
+        <label for="payback-method">Payback method</label>
+        <select id="payback-method" name="method" required>
+          {PAYBACK_METHODS.map((m) => <option value={m.value}>{m.label}</option>)}
+        </select>
+      </div>
+      <div class="field" id="payback-customer-wrap" hidden>
+        <label for="payback-customer-search">Customer for store credit</label>
+        <p class="muted small" id="payback-customer-picked" hidden></p>
+        <input
+          id="payback-customer-search"
+          type="search"
+          autocomplete="off"
+          placeholder="Search customer by name, email, or phone..."
+        />
+        <ul class="picker-results" id="payback-customer-results"></ul>
+      </div>
+      <div class="field">
+        <label for="payback-note">Note (check #, reason, or reference)</label>
+        <textarea id="payback-note" name="note" rows="3" placeholder="e.g. Check #1042 mailed to customer"></textarea>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="payback-submit">Record payback</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="bounce-dialog" aria-labelledby="bounce-title">
+    <h2 id="bounce-title">Record bounced check or ACH</h2>
+    <p class="muted" id="bounce-sub">Reverses the check from checks on hand to suspense and opens a case to track collection.</p>
+    <p class="form-error" id="bounce-err" role="alert"></p>
+    <form id="bounce-form" class="ops-form">
+      <input type="hidden" name="tender_id" />
+      <div class="field">
+        <label for="bounce-reason">Bank return reason</label>
+        <select id="bounce-reason" name="reason_code" required>
+          <option value="">Choose bank return reason</option>
+          {BANK_RETURN_REASONS.map((r) => <option value={r}>{r}</option>)}
+        </select>
+      </div>
+      <div class="field">
+        <label for="bounce-detail">Bank memo or detail (optional)</label>
+        <input id="bounce-detail" name="reason_detail" type="text" placeholder="e.g. Return item #4821 on Dec 13 statement" maxlength="300" />
+      </div>
+      <div class="field">
+        <label for="bounce-fee">Bank return fee ($)</label>
+        <input id="bounce-fee" name="bank_fee_dollars" type="number" min="0" step="0.01" placeholder="0.00" />
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-danger" id="bounce-submit">Record bounced check</button>
+      </div>
+    </form>
+  </dialog>
+</AdminBase>
+
+<style>
+  .search-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
+  .search-bar input[type='search'] { flex: 1; min-width: 220px; }
+</style>
+
+<script>
+  import { refreshParts, toast } from '@/lib/admin/shell';
+  import { buildPaybackPayload } from '@/lib/operations';
+
+  const resDialog = document.getElementById('resolve-dialog') as HTMLDialogElement | null;
+  const resForm = document.getElementById('resolve-form') as HTMLFormElement | null;
+  const resTitle = document.getElementById('resolve-title') as HTMLElement | null;
+  const resSub = document.getElementById('resolve-sub') as HTMLElement | null;
+  const resErr = document.getElementById('resolve-err') as HTMLElement | null;
+  const resSubmit = document.getElementById('resolve-submit') as HTMLButtonElement | null;
+  const bouncedWrap = document.getElementById('bounced-settle-fields') as HTMLElement | null;
+  const outcomeEl = document.getElementById('settle-outcome') as HTMLSelectElement | null;
+  const tenderWrap = document.getElementById('settle-tender-wrap') as HTMLElement | null;
+
+  const bounceDialog = document.getElementById('bounce-dialog') as HTMLDialogElement | null;
+  const bounceForm = document.getElementById('bounce-form') as HTMLFormElement | null;
+  const bounceSub = document.getElementById('bounce-sub') as HTMLElement | null;
+  const bounceErr = document.getElementById('bounce-err') as HTMLElement | null;
+  const bounceSubmit = document.getElementById('bounce-submit') as HTMLButtonElement | null;
+
+  const paybackDialog = document.getElementById('payback-dialog') as HTMLDialogElement | null;
+  const paybackForm = document.getElementById('payback-form') as HTMLFormElement | null;
+  const paybackSub = document.getElementById('payback-sub') as HTMLElement | null;
+  const paybackErr = document.getElementById('payback-err') as HTMLElement | null;
+  const paybackSubmit = document.getElementById('payback-submit') as HTMLButtonElement | null;
+  const paybackMethodEl = document.getElementById('payback-method') as HTMLSelectElement | null;
+  const paybackCustomerWrap = document.getElementById('payback-customer-wrap') as HTMLElement | null;
+  const paybackCustomerIdInput = document.getElementById('payback-customer-id') as HTMLInputElement | null;
+  const paybackCustomerPicked = document.getElementById('payback-customer-picked') as HTMLElement | null;
+  const paybackCustomerSearch = document.getElementById('payback-customer-search') as HTMLInputElement | null;
+  const paybackCustomerResults = document.getElementById('payback-customer-results') as HTMLUListElement | null;
+
+  let customerSearchTimer: number | null = null;
+
+  function setPickedCustomer(id: string, label: string) {
+    if (paybackCustomerIdInput) paybackCustomerIdInput.value = id;
+    if (paybackCustomerPicked) {
+      if (id) {
+        paybackCustomerPicked.textContent = `Selected: ${label}`;
+        paybackCustomerPicked.hidden = false;
+      } else {
+        paybackCustomerPicked.textContent = '';
+        paybackCustomerPicked.hidden = true;
+      }
+    }
+    paybackCustomerResults?.replaceChildren();
+  }
+
+  const syncPaybackFields = () => {
+    const method = paybackMethodEl?.value ?? 'check';
+    if (paybackCustomerWrap) paybackCustomerWrap.hidden = method !== 'store_credit';
+  };
+  paybackMethodEl?.addEventListener('change', syncPaybackFields);
+
+  paybackCustomerSearch?.addEventListener('input', () => {
+    if (customerSearchTimer) window.clearTimeout(customerSearchTimer);
+    const q = paybackCustomerSearch.value.trim();
+    if (q.length < 2) {
+      paybackCustomerResults?.replaceChildren();
+      return;
+    }
+    customerSearchTimer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/admin/medusa/operations/customers/?q=${encodeURIComponent(q)}&limit=8`);
+        const data = (await res.json().catch(() => ({}))) as {
+          customers?: { id: string; name: string; email: string | null; phone: string | null }[];
+        };
+        if (!paybackCustomerResults) return;
+        paybackCustomerResults.replaceChildren();
+        for (const c of data.customers ?? []) {
+          const li = document.createElement('li');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const label = [c.name, c.email, c.phone].filter(Boolean).join(' · ');
+          btn.textContent = label || c.id;
+          btn.addEventListener('click', () => {
+            setPickedCustomer(c.id, label || c.name || c.id);
+            if (paybackCustomerSearch) paybackCustomerSearch.value = '';
+          });
+          li.appendChild(btn);
+          paybackCustomerResults.appendChild(li);
+        }
+      } catch {
+        paybackCustomerResults?.replaceChildren();
+      }
+    }, 200);
+  });
+
+  const syncTenderVis = () => {
+    if (!outcomeEl || !tenderWrap) return;
+    tenderWrap.hidden = outcomeEl.value !== 'collected';
+  };
+  outcomeEl?.addEventListener('change', syncTenderVis);
+
+  document.addEventListener('click', async (event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target) return;
+
+    const resolveBtn = target.closest<HTMLButtonElement>('[data-resolve-case]');
+    if (resolveBtn && resForm && resDialog) {
+      resForm.reset();
+      const isBounced = resolveBtn.dataset.bounced === '1';
+      (resForm.elements.namedItem('case_id') as HTMLInputElement).value = resolveBtn.dataset.resolveCase ?? '';
+      (resForm.elements.namedItem('is_bounced') as HTMLInputElement).value = isBounced ? '1' : '0';
+      if (bouncedWrap) bouncedWrap.hidden = !isBounced;
+      syncTenderVis();
+      if (resTitle) resTitle.textContent = isBounced ? 'Settle bounced check' : 'Resolve case';
+      if (resSubmit) resSubmit.textContent = isBounced ? 'Post settlement' : 'Mark resolved';
+      if (resSub) {
+        resSub.textContent = isBounced
+          ? 'Clears the check from suspense (1900) in the journal when collected or written off.'
+          : (resolveBtn.dataset.caseLabel ?? '');
+      }
+      if (resErr) resErr.textContent = '';
+      resDialog.showModal();
+      return;
+    }
+
+    const reopenBtn = target.closest<HTMLButtonElement>('[data-reopen-case]');
+    if (reopenBtn) {
+      const id = reopenBtn.dataset.reopenCase;
+      if (!id) return;
+      reopenBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/admin/medusa/operations/cases/${encodeURIComponent(id)}/resolve/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: 'open', note: 'Reopened in admin' }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) throw new Error(data.error ?? 'Could not reopen case.');
+        toast('Case reopened.');
+        await refreshParts('#ops-board');
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Something went wrong.', 'error');
+        reopenBtn.disabled = false;
+      }
+      return;
+    }
+
+    const retryBtn = target.closest<HTMLButtonElement>('[data-retry-event]');
+    if (retryBtn) {
+      const id = retryBtn.dataset.retryEvent;
+      if (!id) return;
+      retryBtn.disabled = true;
+      retryBtn.textContent = 'Sending...';
+      try {
+        const res = await fetch(`/api/admin/medusa/operations/stuck-sales/${encodeURIComponent(id)}/retry/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          event?: { status: string; last_error: string | null };
+        };
+        if (!res.ok) throw new Error(data.error ?? 'Retry failed.');
+        if (data.event?.status === 'done') {
+          toast('Posted to the ledger.');
+          await refreshParts('#ops-board');
+        } else {
+          const reason = data.event?.last_error ?? 'Still waiting to post.';
+          toast(`Still stuck: ${reason}`, 'error');
+          const row = document.querySelector(`[data-event-row="${CSS.escape(id)}"]`);
+          const errNode = row?.querySelector('[data-event-error]');
+          if (errNode) errNode.textContent = `Why it stopped: ${reason}`;
+          await refreshParts('#ops-board');
+        }
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Retry failed.', 'error');
+        retryBtn.disabled = false;
+        retryBtn.textContent = 'Send again';
+      }
+      return;
+    }
+
+    const paybackBtn = target.closest<HTMLButtonElement>('[data-payback-case]');
+    if (paybackBtn && paybackForm && paybackDialog) {
+      paybackForm.reset();
+      (paybackForm.elements.namedItem('case_id') as HTMLInputElement).value = paybackBtn.dataset.paybackCase ?? '';
+      const existingCustomerId = paybackBtn.dataset.paybackCustomer ?? '';
+      const existingCustomerName = paybackBtn.dataset.paybackCustomerName ?? '';
+      setPickedCustomer(existingCustomerId, existingCustomerName || 'Customer on file');
+      if (paybackCustomerSearch) paybackCustomerSearch.value = '';
+      syncPaybackFields();
+      if (paybackSub) {
+        paybackSub.textContent = `Pay back ${paybackBtn.dataset.paybackAmount ?? ''} (${paybackBtn.dataset.paybackRef ?? ''}) and resolve this case.`;
+      }
+      if (paybackErr) paybackErr.textContent = '';
+      paybackDialog.showModal();
+      return;
+    }
+
+    const bounceBtn = target.closest<HTMLButtonElement>('[data-bounce-check]');
+    if (bounceBtn && bounceForm && bounceDialog) {
+      bounceForm.reset();
+      (bounceForm.elements.namedItem('tender_id') as HTMLInputElement).value = bounceBtn.dataset.bounceCheck ?? '';
+      if (bounceSub) bounceSub.textContent = `${bounceBtn.dataset.bounceLabel ?? ''} will move from checks on hand to suspense and open a case.`;
+      if (bounceErr) bounceErr.textContent = '';
+      bounceDialog.showModal();
+    }
+  });
+
+  resDialog?.querySelector('[data-close]')?.addEventListener('click', () => resDialog.close());
+  bounceDialog?.querySelector('[data-close]')?.addEventListener('click', () => bounceDialog.close());
+  paybackDialog?.querySelector('[data-close]')?.addEventListener('click', () => paybackDialog.close());
+
+  paybackForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!paybackForm || !paybackSubmit) return;
+    const fd = new FormData(paybackForm);
+    const id = String(fd.get('case_id') ?? '');
+    const built = buildPaybackPayload({
+      method: String(fd.get('method') ?? 'check'),
+      customerId: String(fd.get('customer_id') ?? ''),
+      note: String(fd.get('note') ?? ''),
+    });
+    if (!built.ok) {
+      if (paybackErr) paybackErr.textContent = built.error;
+      return;
+    }
+    paybackSubmit.disabled = true;
+    paybackSubmit.textContent = 'Recording...';
+    if (paybackErr) paybackErr.textContent = '';
+    try {
+      const res = await fetch(`/api/admin/medusa/operations/failed-refunds/${encodeURIComponent(id)}/payback/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(built.payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not record failed refund payback.');
+      paybackDialog?.close();
+      toast('Failed refund payback recorded and case resolved.');
+      await refreshParts('#ops-board');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Something went wrong.';
+      if (paybackErr) paybackErr.textContent = msg;
+      toast(msg, 'error');
+    } finally {
+      paybackSubmit.disabled = false;
+      paybackSubmit.textContent = 'Record payback';
+    }
+  });
+
+  resForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!resForm || !resSubmit) return;
+    const fd = new FormData(resForm);
+    const id = String(fd.get('case_id') ?? '');
+    const isBounced = String(fd.get('is_bounced')) === '1';
+    const outcome = String(fd.get('outcome') ?? '');
+    const tender = String(fd.get('tender') ?? '');
+    resSubmit.disabled = true;
+    if (resErr) resErr.textContent = '';
+    try {
+      const payload: Record<string, unknown> = {
+        status: 'resolved',
+        note: String(fd.get('note') ?? '').trim() || null,
+      };
+      if (isBounced) {
+        payload.outcome = outcome;
+        if (outcome === 'collected') payload.tender = tender;
+      }
+      const res = await fetch(`/api/admin/medusa/operations/cases/${encodeURIComponent(id)}/resolve/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not resolve case.');
+      resDialog?.close();
+      toast(isBounced ? 'Bounced check settled and cleared from suspense.' : 'Case resolved.');
+      await refreshParts('#ops-board');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Something went wrong.';
+      if (resErr) resErr.textContent = msg;
+      toast(msg, 'error');
+    } finally {
+      resSubmit.disabled = false;
+    }
+  });
+
+  bounceForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!bounceForm || !bounceSubmit) return;
+    const fd = new FormData(bounceForm);
+    const id = String(fd.get('tender_id') ?? '');
+    const code = String(fd.get('reason_code') ?? '').trim();
+    const detail = String(fd.get('reason_detail') ?? '').trim();
+    const reason = [code, detail].filter(Boolean).join(': ');
+    const feeRaw = String(fd.get('bank_fee_dollars') ?? '').trim();
+    bounceSubmit.disabled = true;
+    if (bounceErr) bounceErr.textContent = '';
+    try {
+      const res = await fetch(`/api/admin/medusa/operations/checks/${encodeURIComponent(id)}/bounce/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reason,
+          bank_fee_cents: feeRaw ? Math.round(Number(feeRaw) * 100) : 0,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not record bounced check.');
+      bounceDialog?.close();
+      toast('Bounced check recorded and case opened.');
+      await refreshParts('#ops-board');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Something went wrong.';
+      if (bounceErr) bounceErr.textContent = msg;
+      toast(msg, 'error');
+    } finally {
+      bounceSubmit.disabled = false;
+    }
+  });
+</script>

@@ -1,0 +1,24 @@
+---
+/**
+ * The Books & Store Reports tabs: journal export, live store reports, tie-out,
+ * cases & stuck sales, liabilities, and closing a month. Uses the shared .subnav
+ * segmented control from AdminBase so Books, Buying, and Receiving share one language.
+ */
+import { BOOKS_PAGES } from '@/lib/books';
+
+interface Props {
+  current: (typeof BOOKS_PAGES)[number]['href'];
+}
+
+const { current } = Astro.props;
+---
+
+<nav class="subnav" aria-label="Books and store reports">
+  {
+    BOOKS_PAGES.map((page) => (
+      <a href={page.href} class="subnav-link" aria-current={page.href === current ? 'page' : undefined}>
+        {page.label}
+      </a>
+    ))
+  }
+</nav>

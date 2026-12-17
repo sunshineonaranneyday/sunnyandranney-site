@@ -169,7 +169,7 @@ async function sendMonth(env, month, { now, iso, fetchImpl, send, alert }) {
         await alert(env, {
           title: `${monthName(month)} sales tax numbers didn’t go to the store`,
           detail: `The store admin couldn’t send the store its Georgia sales tax numbers for ${monthName(month)}: ${why}`,
-          fix: 'It keeps trying every 30 minutes. Until it goes, the store can print Shopify’s Total sales breakdown and Copy of Taxes reports for the month by hand.',
+          fix: 'It keeps trying every 30 minutes. Until it goes, the store can print the Total sales breakdown and Copy of Taxes reports for the month by hand.',
         });
         await DB.prepare('UPDATE sales_tax_months SET alerted_at = ? WHERE month = ?').bind(iso, month).run();
       } catch (e) {

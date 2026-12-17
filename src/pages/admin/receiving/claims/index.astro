@@ -1,0 +1,374 @@
+---
+export const prerender = false;
+
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
+import AdminBase from '@/layouts/AdminBase.astro';
+import { svg } from '@/lib/admin-ui';
+import { day, daysUntil, money } from '@/lib/buying';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { oneOf } from '@/lib/operations';
+import '@/lib/ops-ui.css';
+import {
+  CLAIM_STATUS,
+  claimNumber,
+  deadlineWords,
+  type ClaimStatus,
+  type DamagedReceiptSummary,
+  type FreightClaimRow,
+} from '@/lib/warehouse-ops';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const VIEWS = {
+  active: { label: 'Active', status: 'open,filed' },
+  open: { label: 'To file', status: 'open' },
+  filed: { label: 'Filed', status: 'filed' },
+  closed: { label: 'Closed', status: 'settled,denied,withdrawn' },
+  all: { label: 'All', status: '' },
+} as const;
+type View = keyof typeof VIEWS;
+const view = oneOf(Astro.url.searchParams.get('view'), Object.keys(VIEWS) as View[], 'active');
+const current = VIEWS[view];
+
+let allClaims: FreightClaimRow[] = [];
+let claims: FreightClaimRow[] = [];
+let damagedReceipts: DamagedReceiptSummary[] = [];
+let problem = '';
+
+if (!medusaConfigured(env)) {
+  problem = 'not-connected';
+} else {
+  try {
+    const [claimsRes, recRes] = await Promise.all([
+      medusaJson<{ claims: FreightClaimRow[] }>(env, 'warehouse/claims'),
+      medusaJson<{ receipts: DamagedReceiptSummary[] }>(env, 'warehouse/claims/receipts').catch(() => ({ receipts: [] })),
+    ]);
+    allClaims = claimsRes.claims ?? [];
+    damagedReceipts = recRes.receipts ?? [];
+    claims = current.status ? allClaims.filter((c) => current.status.split(',').includes(c.status)) : allClaims;
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+
+const openList = allClaims.filter((c) => c.status === 'open');
+const filedList = allClaims.filter((c) => c.status === 'filed');
+const settledList = allClaims.filter((c) => c.status === 'settled');
+const activeClaimedCents = [...openList, ...filedList].reduce((s, c) => s + (c.claimed_cents ?? 0), 0);
+const settledCents = settledList.reduce((s, c) => s + (c.settled_cents ?? 0), 0);
+
+const counts: Record<View, number> = {
+  active: openList.length + filedList.length,
+  open: openList.length,
+  filed: filedList.length,
+  closed: allClaims.filter((c) => ['settled', 'denied', 'withdrawn'].includes(c.status)).length,
+  all: allClaims.length,
+};
+---
+
+<AdminBase title="Freight claims">
+  <div class="page-header">
+    <div>
+      <h1>Freight claims</h1>
+      <p class="muted">Track carrier damage claims, 5-day concealed-damage notices, and 9-month filing deadlines.</p>
+    </div>
+    {
+      !problem && (
+        <div class="page-actions">
+          <button type="button" class="btn btn-primary" data-new-claim>
+            <Fragment set:html={svg('plus', 18)} />
+            Open freight claim
+          </button>
+        </div>
+      )
+    }
+  </div>
+
+  <SectionSubnav section="receiving" current="/admin/receiving/claims/" />
+
+  {
+    problem === 'not-connected' && (
+      <div class="notice">
+        <span>Freight claims run on Medusa. Set <code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>.</span>
+      </div>
+    )
+  }
+  {problem && problem !== 'not-connected' && <div class="notice"><span>Couldn’t load freight claims: {problem}</span></div>}
+
+  {
+    !problem && (
+      <>
+        <div class="stats">
+          <div class:list={['stat', { 'stat-accent': openList.length > 0 }]}>
+            <p class="stat-label">Waiting to file</p>
+            <p class="stat-value">{openList.length}</p>
+            <p class="stat-note">watch 5-day notice deadline</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Active claimed</p>
+            <p class="stat-value">{money(activeClaimedCents)}</p>
+            <p class="stat-note">{filedList.length} filed with carrier</p>
+          </div>
+          <div class="stat">
+            <p class="stat-label">Settled recovered</p>
+            <p class="stat-value">{money(settledCents)}</p>
+            <p class="stat-note">{settledList.length} claim{settledList.length === 1 ? '' : 's'} settled</p>
+          </div>
+        </div>
+
+        <nav class="views" aria-label="Filter freight claims">
+          {(Object.keys(VIEWS) as View[]).map((key) => (
+            <a href={key === 'active' ? '/admin/receiving/claims/' : `/admin/receiving/claims/?view=${key}`} class="view-chip" aria-current={key === view ? 'page' : undefined}>
+              {VIEWS[key].label}
+              <span class="view-count">{counts[key]}</span>
+            </a>
+          ))}
+        </nav>
+
+        {claims.length === 0 ? (
+          <div class="card empty">
+            <div class="empty-icon"><Fragment set:html={svg('history', 24)} /></div>
+            <h2>{view === 'active' ? 'No active freight claims' : 'No freight claims here'}</h2>
+            <p>Open a claim whenever a truck delivery arrives damaged so the 5-day notice and 9-month filing clocks stay visible.</p>
+          </div>
+        ) : (
+          <ul class="ops-list">
+            {claims.map((c) => {
+              const st = CLAIM_STATUS[c.status as ClaimStatus] ?? { label: c.status, badge: 'badge' };
+              const noticeDays = c.status === 'open' ? daysUntil(c.notice_by) : null;
+              const fileDays = c.status === 'open' ? daysUntil(c.file_by) : null;
+              return (
+                <li class="card ops-row">
+                  <div class="ops-main">
+                    <div class="ops-title">
+                      <a href={`/admin/receiving/claims/${c.id}/`} class="ops-link">{claimNumber(c.number)}</a>
+                      <span class={st.badge}>{st.label}</span>
+                      <span>{c.carrier}</span>
+                      {c.carrier_reference && (
+                        <span class="muted">
+                          {/^(PRO|BOL)/i.test(c.carrier_reference) ? c.carrier_reference : `PRO ${c.carrier_reference}`}
+                        </span>
+                      )}
+                    </div>
+                    <p class="muted ops-sub">
+                      Delivered {day(c.delivered_on)}
+                      {c.status === 'open' && (
+                        <>
+                          {' · '}
+                          <span class:list={[{ urgent: noticeDays !== null && noticeDays <= 2 }]}>
+                            Notice by {day(c.notice_by)} ({deadlineWords(noticeDays)})
+                          </span>
+                          {' · '}
+                          <span class:list={[{ urgent: fileDays !== null && fileDays <= 14 }]}>
+                            File by {day(c.file_by)} ({deadlineWords(fileDays)})
+                          </span>
+                        </>
+                      )}
+                      {c.filed_on && ` · Filed ${day(c.filed_on)}`}
+                      {c.settled_on && ` · Settled ${day(c.settled_on)}`}
+                    </p>
+                  </div>
+                  <div class="ops-right">
+                    <div class="ops-amount">
+                      <span class="num">{money(c.settled_cents ?? c.claimed_cents)}</span>
+                      <span class="muted">{c.settled_cents !== null && c.settled_cents !== undefined ? 'settled' : 'claimed'}</span>
+                    </div>
+                    <a class="btn" href={`/admin/receiving/claims/${c.id}/`}>Open</a>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </>
+    )
+  }
+
+  <dialog id="new-claim-dialog" aria-labelledby="new-claim-title">
+    <h2 id="new-claim-title">Open a freight claim</h2>
+    <p class="muted">Pick a delivery that arrived with damaged units and tick the items you are claiming against the carrier.</p>
+    <p class="form-error" id="claim-error" role="alert"></p>
+    <form id="new-claim-form" class="ops-form">
+      <div class="field">
+        <label for="claim-receipt">Delivery with damaged units</label>
+        <select id="claim-receipt" name="receipt_id" required>
+          <option value="">Choose a delivery</option>
+          {damagedReceipts.map((r) => (
+            <option value={r.receipt_id}>
+              {[r.po_display_number ?? 'Delivery', r.vendor_name, day(r.delivered_on), r.reference ? `Ref ${r.reference}` : null]
+                .filter(Boolean)
+                .join(' · ')}
+            </option>
+          ))}
+        </select>
+      </div>
+      {damagedReceipts.length === 0 && (
+        <p class="muted small">No recent deliveries have damaged units recorded yet. Record damaged units while receiving a delivery first.</p>
+      )}
+      <div class="ops-grid-2">
+        <div class="field">
+          <label for="claim-carrier">Carrier name</label>
+          <input id="claim-carrier" name="carrier" type="text" required placeholder="Estes, XPO, FedEx Freight" maxlength="120" />
+        </div>
+        <div class="field">
+          <label for="claim-pro">PRO / BOL / Tracking (optional)</label>
+          <input id="claim-pro" name="carrier_reference" type="text" placeholder="PRO-982341" maxlength="100" />
+        </div>
+      </div>
+
+      <div id="claim-lines-wrap" hidden>
+        <p class="small muted">Damaged items on this delivery (check every item on this claim):</p>
+        <ul class="picked-lines" id="claim-lines-list"></ul>
+      </div>
+
+      <div class="field">
+        <label for="claim-notes">Notes (optional)</label>
+        <textarea id="claim-notes" name="notes" rows="2" placeholder="Describe damage noted on BOL and photos taken"></textarea>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="claim-submit" disabled={damagedReceipts.length === 0}>Open claim</button>
+      </div>
+    </form>
+  </dialog>
+  <script type="application/json" id="damaged-receipts-data" is:inline set:html={JSON.stringify(damagedReceipts)} />
+</AdminBase>
+
+<script>
+  import { toast } from '@/lib/admin/shell';
+  import { buildFreightClaimBody, type DamagedReceiptSummary } from '@/lib/warehouse-ops';
+
+  const receipts: DamagedReceiptSummary[] = JSON.parse(
+    document.getElementById('damaged-receipts-data')?.textContent ?? '[]',
+  );
+  const byId = new Map(receipts.map((r) => [r.receipt_id, r]));
+
+  const dialog = document.getElementById('new-claim-dialog') as HTMLDialogElement | null;
+  const form = document.getElementById('new-claim-form') as HTMLFormElement | null;
+  const errEl = document.getElementById('claim-error') as HTMLElement | null;
+  const submitBtn = document.getElementById('claim-submit') as HTMLButtonElement | null;
+  const receiptSelect = document.getElementById('claim-receipt') as HTMLSelectElement | null;
+  const linesWrap = document.getElementById('claim-lines-wrap') as HTMLElement | null;
+  const linesList = document.getElementById('claim-lines-list') as HTMLUListElement | null;
+
+  function renderDeliveryLines(receiptId: string) {
+    if (!linesWrap || !linesList) return;
+    linesList.replaceChildren();
+    const rec = byId.get(receiptId);
+    if (!rec) {
+      linesWrap.hidden = true;
+      return;
+    }
+    linesWrap.hidden = false;
+    for (const line of rec.lines) {
+      const li = document.createElement('li');
+      li.className = 'picked-line';
+
+      const checkLabel = document.createElement('label');
+      checkLabel.style.display = 'flex';
+      checkLabel.style.alignItems = 'center';
+      checkLabel.style.gap = '0.5rem';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = true;
+      cb.dataset.lineId = line.receipt_line_id;
+      const text = document.createElement('span');
+      text.textContent = line.sku ? `${line.title} (${line.sku})` : line.title;
+      checkLabel.appendChild(cb);
+      checkLabel.appendChild(text);
+
+      const controls = document.createElement('div');
+      controls.className = 'picked-controls';
+      const qty = document.createElement('input');
+      qty.type = 'number';
+      qty.min = '1';
+      qty.max = String(line.damaged);
+      qty.value = String(line.damaged);
+      qty.dataset.qtyFor = line.receipt_line_id;
+      qty.setAttribute('aria-label', `Damaged qty for ${line.title}`);
+
+      const val = document.createElement('input');
+      val.type = 'number';
+      val.min = '0';
+      val.step = '0.01';
+      val.placeholder = 'Value $';
+      val.value = ((line.unit_cost_cents * line.damaged) / 100).toFixed(2);
+      val.dataset.valFor = line.receipt_line_id;
+      val.setAttribute('aria-label', `Claim value for ${line.title}`);
+
+      controls.appendChild(qty);
+      controls.appendChild(val);
+      li.appendChild(checkLabel);
+      li.appendChild(controls);
+      linesList.appendChild(li);
+    }
+  }
+
+  receiptSelect?.addEventListener('change', () => renderDeliveryLines(receiptSelect.value));
+
+  document.querySelector('[data-new-claim]')?.addEventListener('click', () => {
+    form?.reset();
+    if (linesWrap) linesWrap.hidden = true;
+    if (linesList) linesList.replaceChildren();
+    if (errEl) errEl.textContent = '';
+    dialog?.showModal();
+  });
+  dialog?.querySelector('[data-close]')?.addEventListener('click', () => dialog.close());
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!form || !submitBtn) return;
+    const fd = new FormData(form);
+    const receiptId = String(fd.get('receipt_id') ?? '');
+    const rec = byId.get(receiptId);
+    const selectedLines: Array<{ receipt_line_id: string; quantity: number; value_cents: number | null }> = [];
+    linesList?.querySelectorAll<HTMLInputElement>('input[type="checkbox"][data-line-id]').forEach((cb) => {
+      if (!cb.checked) return;
+      const lineId = cb.dataset.lineId!;
+      const qtyEl = linesList.querySelector<HTMLInputElement>(`input[data-qty-for="${CSS.escape(lineId)}"]`);
+      const valEl = linesList.querySelector<HTMLInputElement>(`input[data-val-for="${CSS.escape(lineId)}"]`);
+      const valRaw = valEl?.value.trim() ?? '';
+      selectedLines.push({
+        receipt_line_id: lineId,
+        quantity: Math.max(1, Math.trunc(Number(qtyEl?.value) || 1)),
+        value_cents: valRaw ? Math.round(Number(valRaw) * 100) : null,
+      });
+    });
+
+    if (selectedLines.length === 0) {
+      const msg = 'Select at least one damaged item on the delivery.';
+      if (errEl) errEl.textContent = msg;
+      toast(msg, 'error');
+      return;
+    }
+
+    submitBtn.disabled = true;
+    if (errEl) errEl.textContent = '';
+    try {
+      const payload = buildFreightClaimBody({
+        clientId: `adm_clm_${crypto.randomUUID()}`,
+        receiptId,
+        carrier: String(fd.get('carrier') ?? ''),
+        carrierReference: String(fd.get('carrier_reference') ?? '').trim() || null,
+        deliveredOn: rec?.delivered_on ?? null,
+        notes: String(fd.get('notes') ?? '').trim() || null,
+        lines: selectedLines,
+      });
+      const res = await fetch('/api/admin/medusa/warehouse/claims/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; claim?: { id: string } };
+      if (!res.ok) throw new Error(data.error ?? 'Could not open freight claim.');
+      window.location.href = data.claim?.id ? `/admin/receiving/claims/${data.claim.id}/` : '/admin/receiving/claims/';
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Something went wrong.';
+      if (errEl) errEl.textContent = msg;
+      toast(msg, 'error');
+      submitBtn.disabled = false;
+    }
+  });
+</script>

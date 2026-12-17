@@ -1,11 +1,12 @@
 ---
 import Base from '@/layouts/Base.astro';
 import GoogleReviews from '@/components/GoogleReviews.astro';
-import { getProducts, getCollectionByHandle, getProductByHandle, formatPriceShort as fmt } from '@/lib/shopify';
+import { getProducts, getCollectionByHandle, getProductByHandle, formatPriceShort as fmt } from '@/lib/storefront';
 import { cfImage, cfSrcset } from '@/lib/images';
 import { getHeroStatic, getReviewsStatic } from '@/lib/settings';
 import { fetchGooglePlaceData } from '@/lib/google-places';
 import { getSoardStats, plus } from '@/lib/soard-stats.mjs';
+import { loadHero } from '@/lib/hero.mjs';
 
 // SOARD's numbers, from SOARD's own site at build time (src/lib/soard-stats.mjs): left off if they can't be read
 const soard = await getSoardStats();
@@ -15,53 +16,26 @@ const livePlace = await fetchGooglePlaceData();
 const savedReviews = await getReviewsStatic();
 const googleRating = livePlace?.rating ?? savedReviews?.googleRating ?? 5.0;
 
-let products: any[] = [];
-let staffPickProducts: any[] = [];
-let hasShopify = false;
-
-// Load hero setting (fallback image + product handle)
+// Load hero setting (optional pinned product handle + fallback collection handle)
 const heroSetting = await getHeroStatic();
-const HERO_DEFAULT_IMAGE = 'https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ/about/sunny-ranney-storefront';
 const HERO_QUALITY = 75;
 const HERO_SIZES = '(max-width: 767px) 280px, (max-width: 1023px) 400px, 440px';
 
-let heroProduct: any = null;
-let heroImageBase = heroSetting?.imageUrl?.trim().replace(/\/$/, '') || HERO_DEFAULT_IMAGE;
+const pinnedHandle = heroSetting?.productHandle?.trim() || '';
+const fallbackCollectionHandle = heroSetting?.collectionHandle?.trim() || 'living';
 
-try {
-  // Load newest products sorted by creation date (no Shopify collection needed)
-  const result = await getProducts(8, undefined, 'CREATED_AT');
-  products = result.products;
-  hasShopify = products.length > 0;
+const { hero, staffPickProducts } = await loadHero({
+  fetchHeroCollection: async () => (await getCollectionByHandle('homepage-hero', 10))?.products ?? [],
+  fetchPinnedProduct: pinnedHandle ? () => getProductByHandle(pinnedHandle) : null,
+  fetchStaffPicks: async () => (await getCollectionByHandle('staff-picks', 8))?.products ?? [],
+  fetchCategoryCollection: async () => (await getCollectionByHandle(fallbackCollectionHandle, 12))?.products ?? [],
+  fetchCatalog: async () => (await getProducts(20, undefined, 'CREATED_AT'))?.products ?? [],
+});
 
-  // Load hero product — smart collection "homepage-hero" (tag: hero) → hero.json → first product
-  const heroCollection = await getCollectionByHandle('homepage-hero', 1);
-  if (heroCollection && heroCollection.products.length > 0) {
-    heroProduct = heroCollection.products[0];
-    // Use the product's first image as the hero image
-    const heroImg = heroProduct.images?.edges?.[0]?.node?.url || heroProduct.images?.[0]?.url;
-    if (heroImg) {
-      heroImageBase = heroImg;
-    }
-  }
-  if (!heroProduct && heroSetting?.productHandle) {
-    heroProduct = await getProductByHandle(heroSetting.productHandle);
-  }
-  if (!heroProduct && products.length > 0) {
-    heroProduct = products[0];
-  }
-
-  // Load staff picks from Shopify "staff-picks" manual collection
-  const staffPicksCollection = await getCollectionByHandle('staff-picks', 8);
-  if (staffPicksCollection && staffPicksCollection.products.length > 0) {
-    staffPickProducts = staffPicksCollection.products;
-  }
-} catch (e) {
-  console.log('Shopify API not configured.');
-}
-
-const heroSrc = cfImage(heroImageBase, { width: 480, height: 480, quality: HERO_QUALITY });
-const heroSrcset = cfSrcset(heroImageBase, [280, 480, 880], HERO_QUALITY);
+const heroSrc = hero.product
+  ? cfImage(hero.imageUrl, { width: 880, quality: HERO_QUALITY })
+  : cfImage(hero.imageUrl, { width: 880, height: 880, quality: HERO_QUALITY });
+const heroSrcset = cfSrcset(hero.imageUrl, [320, 560, 880], HERO_QUALITY);
 
 
 ---
@@ -95,13 +69,18 @@ const heroSrcset = cfSrcset(heroImageBase, [280, 480, 880], HERO_QUALITY);
         </div>
       </div>
       <div class="hero__media">
-        <div class="hero__img-wrap">
-          <a href={hasShopify && heroProduct ? `/shop/${heroProduct.handle}/` : '/shop/'} data-astro-prefetch>
+        <div class={`hero__img-wrap${hero.product ? ' hero__img-wrap--product' : ''}`}>
+          <a
+            href={hero.href}
+            data-astro-prefetch
+            aria-hidden={hero.card ? 'true' : undefined}
+            tabindex={hero.card ? -1 : undefined}
+          >
             <img
               src={heroSrc}
               srcset={heroSrcset}
               sizes={HERO_SIZES}
-              alt="The Sunny & Ranney storefront in historic Roswell, Georgia"
+              alt={hero.card ? '' : hero.imageAlt}
               width="480"
               height="480"
               fetchpriority="high"
@@ -109,30 +88,29 @@ const heroSrcset = cfSrcset(heroImageBase, [280, 480, 880], HERO_QUALITY);
           </a>
         </div>
         <div class="hero__accent" aria-hidden="true"></div>
-        {hasShopify && heroProduct && (() => {
-          const fp = heroProduct;
-          const fpImg = fp.images.edges[0]?.node;
-          const fpPrice = fp.priceRange.minVariantPrice;
-          return (
-            <a href={`/shop/${fp.handle}/`} class="hero__product-card" data-astro-prefetch>
-              {fpImg && (
-                <img
-                  src={cfImage(fpImg.url, { width: 200 })}
-                  alt=""
-                  width="80"
-                  height="80"
-                  loading="lazy"
-                  decoding="async"
-                />
-              )}
-              <div class="hero__product-info">
-                <span class="hero__product-label">Bestseller</span>
-                <span class="hero__product-name">{fp.title}</span>
-                <span class="hero__product-price">${parseFloat(fpPrice.amount).toFixed(0)}</span>
-              </div>
-            </a>
-          );
-        })()}
+        {hero.card && (
+          <a href={hero.card.href} class="hero__product-card" data-astro-prefetch>
+            <div class="hero__product-info">
+              <span class="hero__product-label">{hero.card.badge}</span>
+              <span class="hero__product-name">{hero.card.title}</span>
+              <span class="hero__product-pricing">
+                {hero.card.compareAtFormatted && <span class="sr-only">Sale price </span>}
+                <span class="hero__product-price">{hero.card.priceFormatted}</span>
+                {hero.card.compareAtFormatted && (
+                  <>
+                    <span class="sr-only">, was </span>
+                    <s class="hero__product-compare">{hero.card.compareAtFormatted}</s>
+                  </>
+                )}
+              </span>
+            </div>
+            <span class="hero__product-arrow" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 18 18" fill="none">
+                <path d="M4 9h10m0 0-3.5-3.5M14 9l-3.5 3.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+          </a>
+        )}
       </div>
     </div>
   </section>
@@ -492,13 +470,26 @@ const heroSrcset = cfSrcset(heroImageBase, [280, 480, 880], HERO_QUALITY);
     background: #f0ede8;
   }
 
+  .hero__img-wrap--product {
+    background: #fff;
+  }
+
+  .hero__img-wrap a {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
   .hero__img-wrap img {
     width: 100%;
-    height: auto;
+    height: 100%;
     display: block;
-    aspect-ratio: 1;
     object-fit: cover;
     transition: transform 1.2s var(--ease-out);
+  }
+
+  .hero__img-wrap--product img {
+    object-fit: contain;
   }
 
   .hero__img-wrap:hover img {
@@ -520,38 +511,32 @@ const heroSrcset = cfSrcset(heroImageBase, [280, 480, 880], HERO_QUALITY);
   /* Hero floating product card */
   .hero__product-card {
     position: absolute;
-    bottom: 2rem;
+    bottom: 1.5rem;
     left: -1rem;
     z-index: 2;
     display: flex;
     align-items: center;
-    gap: 0.65rem;
-    background: white;
-    border-radius: 8px;
-    padding: 0.5rem 0.75rem 0.5rem 0.5rem;
-    box-shadow: 0 8px 32px rgba(0,0,0,0.15), 0 2px 8px rgba(0,0,0,0.08);
+    justify-content: space-between;
+    gap: 0.75rem;
+    background: rgba(255, 255, 255, 0.98);
+    border: 1px solid color-mix(in srgb, var(--color-link) 12%, transparent);
+    border-radius: 10px;
+    padding: 0.65rem 0.85rem;
+    box-shadow: 0 10px 32px rgba(0,0,0,0.16), 0 2px 8px rgba(0,0,0,0.08);
     text-decoration: none;
     transition: transform 0.3s var(--ease-out), box-shadow 0.3s;
-    max-width: 200px;
+    max-width: 248px;
   }
 
   .hero__product-card:hover {
     transform: translateY(-3px);
-    box-shadow: 0 12px 40px rgba(0,0,0,0.2), 0 4px 12px rgba(0,0,0,0.1);
-  }
-
-  .hero__product-card img {
-    width: 56px;
-    height: 56px;
-    object-fit: cover;
-    border-radius: 6px;
-    flex-shrink: 0;
+    box-shadow: 0 14px 40px rgba(0,0,0,0.2), 0 4px 12px rgba(0,0,0,0.1);
   }
 
   .hero__product-info {
     display: flex;
     flex-direction: column;
-    gap: 0.1rem;
+    gap: 0.14rem;
     min-width: 0;
   }
 
@@ -560,12 +545,12 @@ const heroSrcset = cfSrcset(heroImageBase, [280, 480, 880], HERO_QUALITY);
     font-weight: 700;
     letter-spacing: 0.12em;
     text-transform: uppercase;
-    color: #175870;
+    color: var(--color-link);
   }
 
   .hero__product-name {
     font-family: var(--font-display);
-    font-size: 0.75rem;
+    font-size: 0.82rem;
     font-weight: 600;
     color: var(--color-charcoal);
     line-height: 1.25;
@@ -575,22 +560,66 @@ const heroSrcset = cfSrcset(heroImageBase, [280, 480, 880], HERO_QUALITY);
     overflow: hidden;
   }
 
+  .hero__product-pricing {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.4rem;
+  }
+
   .hero__product-price {
-    font-size: 0.72rem;
+    font-size: 0.78rem;
     font-weight: 600;
     color: var(--color-slate);
   }
 
+  .hero__product-compare {
+    font-size: 0.72rem;
+    color: var(--color-stone);
+    text-decoration: line-through;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .hero__product-arrow {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-cyan) 12%, #fff);
+    color: var(--color-link);
+    flex-shrink: 0;
+    transition: transform 0.25s var(--ease-out), background-color 0.25s;
+  }
+
+  .hero__product-card:hover .hero__product-arrow {
+    transform: translateX(3px);
+    background: color-mix(in srgb, var(--color-cyan) 22%, #fff);
+  }
+
   @media (max-width: 767px) {
     .hero__product-card {
-      bottom: 1.5rem;
+      bottom: 1.15rem;
       left: -0.5rem;
-      max-width: 180px;
-      padding: 0.4rem 0.6rem 0.4rem 0.4rem;
+      max-width: 215px;
+      padding: 0.55rem 0.7rem;
+      gap: 0.55rem;
     }
-    .hero__product-card img {
-      width: 44px;
-      height: 44px;
+
+    .hero__product-arrow {
+      width: 22px;
+      height: 22px;
     }
   }
 

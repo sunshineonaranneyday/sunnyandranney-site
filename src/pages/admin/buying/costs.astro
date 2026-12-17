@@ -1,6 +1,7 @@
 ---
 export const prerender = false;
 
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { day, money, poNumber, type AwaitingCost } from '@/lib/buying';
@@ -51,7 +52,6 @@ function standing(line: AwaitingCost): { text: string; badge: string } {
 <AdminBase title="Costs to match">
   <div class="page-header">
     <div>
-      <a class="back" href="/admin/buying/"><Fragment set:html={svg('left', 16)} />Purchase orders</a>
       <h1>Costs to match</h1>
       <p class="muted">
         Sales still waiting for their cost. Costs only ever come from a PO line or a product's stock, never typed in. A special order gets its
@@ -59,6 +59,8 @@ function standing(line: AwaitingCost): { text: string; badge: string } {
       </p>
     </div>
   </div>
+
+  <SectionSubnav section="buying" current="/admin/buying/costs/" />
 
   {
     problem === 'not-connected' && (
@@ -188,8 +190,7 @@ function standing(line: AwaitingCost): { text: string; badge: string } {
               {products.length} product{products.length === 1 ? '' : 's'} sold without a cost on file
             </summary>
             <p class="muted">
-              Give each a cost on its vendor (in Shopify until the switch), and its next sales carry it. Received on a PO, it gets one
-              automatically.
+              Receive each on a PO and it gets its cost automatically, and its next sales carry it.
             </p>
             <ul>
               {products.slice(0, 40).map((p) => (

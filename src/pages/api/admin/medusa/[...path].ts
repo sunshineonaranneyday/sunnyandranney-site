@@ -1,8 +1,8 @@
 export const prerender = false;
 
 import type { APIRoute } from 'astro';
-import { json, readJson, requireRole } from '@/lib/admin-http';
-import { MEDUSA_PATH, MedusaProblem, medusaFetch } from '@/lib/medusa-admin';
+import { json, readJson, requireRole } from '../../../../lib/admin-http.ts';
+import { MEDUSA_PATH, MedusaProblem, medusaFetch } from '../../../../lib/medusa-admin.ts';
 
 /**
  * The browser's way to Medusa's purchasing, warehouse and label routes. Managers
@@ -42,7 +42,41 @@ export const ALL: APIRoute = async (context) => {
       })();
       return json({ error: message ?? `Medusa answered ${res.status}` }, res.status);
     }
-    return new Response(text, { status: res.status, headers: { 'Content-Type': type, 'Cache-Control': 'no-store' } });
+    // Product catalog writes queue a debounced website rebuild via DEPLOY_COORDINATOR
+    // so new products, copy, photos, and archived items reach the static storefront.
+    if (method === 'POST' && res.ok && /^catalog\/products(\/|$)/.test(path) && type.includes('json')) {
+      const runtimeEnv = context.locals.runtime?.env as {
+        DEPLOY_COORDINATOR?: { idFromName(name: string): unknown; get(id: unknown): { fetch(req: Request): Promise<Response> } };
+        SYNC_SECRET?: string;
+      } | undefined;
+      let rebuildQueued = false;
+      if (runtimeEnv?.DEPLOY_COORDINATOR && runtimeEnv.SYNC_SECRET) {
+        try {
+          const id = runtimeEnv.DEPLOY_COORDINATOR.idFromName('singleton');
+          const stub = runtimeEnv.DEPLOY_COORDINATOR.get(id);
+          const poke = await stub.fetch(new Request('https://do/poke', {
+            method: 'POST',
+            headers: { 'X-Poke-Secret': runtimeEnv.SYNC_SECRET },
+          }));
+          rebuildQueued = poke.ok;
+        } catch {
+          rebuildQueued = false;
+        }
+      }
+      try {
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        return json({ ...parsed, website_rebuild_queued: rebuildQueued }, res.status);
+      } catch {
+        // Fall through to raw response if body wasn't JSON.
+      }
+    }
+
+    // A download, like the journal export, keeps the file name Medusa gave it.
+    const disposition = res.headers.get('content-disposition');
+    return new Response(text, {
+      status: res.status,
+      headers: { 'Content-Type': type, 'Cache-Control': 'no-store', ...(disposition ? { 'Content-Disposition': disposition } : {}) },
+    });
   } catch (err) {
     if (err instanceof MedusaProblem) return json({ error: err.message }, err.status);
     throw err;

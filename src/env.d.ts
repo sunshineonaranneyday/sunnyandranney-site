@@ -30,9 +30,18 @@ declare namespace Cloudflare {
     GUSTO_MCP_CLIENT_ID?: string;
     GUSTO_MCP_CLIENT_SECRET?: string;
     GUSTO_TOKEN_KEY?: string;
+    /** Seals vendors' dealer portal passwords in D1 (src/lib/vendor-logins.mjs): 32 random bytes in base64. */
+    VENDOR_LOGIN_KEY?: string;
+    /** Medusa proves itself with this when it asks /api/vendor-login for a vendor's login: set once here and in Medusa Cloud. */
+    VENDOR_LOGIN_READ_KEY?: string;
     /** The Medusa backend the buying and warehouse pages call, and its secret admin key. */
     MEDUSA_BACKEND_URL?: string;
     MEDUSA_ADMIN_KEY?: string;
+    /**
+     * The key SOARD's site (sunshineonaranneyday.com/api/store-receipts) takes to put a store-buy receipt on its
+     * Mercury card charge: the store's buys go on SOARD's cards. The same secret is on the SOARD site.
+     */
+    STORE_RECEIPTS_KEY?: string;
     /** Photos uploaded for the weekly email (src/lib/sunny-side/photo-store.mjs). */
     PHOTOS?: R2Bucket;
     /**

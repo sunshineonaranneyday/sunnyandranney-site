@@ -14,6 +14,12 @@ Start the return, ST-3 Long Form (Part A), Calculate Total Sales Tax (Part B),
 Calculate Total Use Tax, Vendor's Compensation and Review, then Submit. Every number to type has a copy
 button that copies it the way the Tax Center takes it (`12345.67`). Every number
 the Tax Center works out is shown so its review screen can be checked against it.
+Calculate Total Use Tax is read live from the books in Medusa (`GET /admin/reports/tax`,
+`worksheet.use_tax`): stock written off for the store's own use or given away, owed on its
+cost at the store's rate, one row per place with each item listed. Lines 5, 8 and 13 and
+what to pay add it; vendor's compensation stays on sales tax. If Medusa can't be read, the
+page says so and marks every total that leaves it out. The emails can't read Medusa, so they
+say the page adds any use tax.
 Step 1 has the button to the Tax Center's sign-in (`https://gtc.dor.ga.gov/_/`;
 the bare `gtc.dor.ga.gov/` answers 404), the store's Tax Center username and
 sales tax number with copy buttons, who gets the two-step code, and what to do

@@ -207,7 +207,7 @@ test('the 1st: a short “ready to file” email, the amount and a button, the s
   assert.ok(!/<script|https?:\/\/(?!imagedelivery\.net|admin\.sunnyandranney\.com)/i.test(m.html), 'no script, no other links');
   assert.match(readyEmail(f, { link: LINK }).text, /Questions: reply to this email\./, 'no reply name, no promise of one');
   const flagged = figuresFrom('2026-10', { ...SAMPLE, regions: [...SAMPLE.regions, { shipping_region: 'Tennessee', net_sales: '500.00', shipping_charges: '0' }] });
-  assert.match(readyEmail(flagged, { link: LINK }).html, /Check first.*one thing to check in Shopify/s);
+  assert.match(readyEmail(flagged, { link: LINK }).html, /Check first.*one thing to check in the store’s sales report/s);
 });
 
 test('the reminder: not marked filed, due in so many days, the same button', () => {

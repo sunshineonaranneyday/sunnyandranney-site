@@ -1,0 +1,263 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import BooksTabs from '@/components/admin/BooksTabs.astro';
+import { nameFor, staffDirectory } from '@/lib/admin/staff-names.mjs';
+import { closeWords, dayLabel, money, monthLabel, newestFirst, nextToClose, sentence, type Periods } from '@/lib/books';
+import { salesTaxFacts } from '@/lib/sales-tax/status.mjs';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+let periods: Periods | null = null;
+let problem = '';
+if (!medusaConfigured(env)) {
+  problem = 'not-connected';
+} else {
+  try {
+    periods = await medusaJson<Periods>(env, 'reports/periods');
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+
+const names = periods?.months.some((m) => m.closed_by) ? await staffDirectory(env.DB) : {};
+const who = (email: string | null) => (email ? nameFor(email, names) : '');
+const shortDate = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' });
+const when = (iso: string | null) => (iso ? shortDate.format(new Date(iso)) : '');
+
+// Medusa decides what can close and what closes with it, over the whole ledger; the page only words it.
+const months = periods ? newestFirst(periods.months) : [];
+const next = nextToClose(months);
+
+// Whether each month's sales tax return is marked filed, from the Sales tax page's own records.
+// undefined when those records can't be read, so nothing is claimed either way.
+const taxFacts = periods ? await salesTaxFacts(env.DB, { now: Date.now() }) : null;
+const filedOn = (month: string): string | null | undefined =>
+  !taxFacts || taxFacts.unreadable ? undefined : (taxFacts.months.find((m) => m.month === month)?.filed?.at ?? null);
+---
+
+<AdminBase title="Close a month">
+  <div class="page-header">
+    <div>
+      <h1>Books</h1>
+      <p class="muted">For the bookkeeper and the accountant. Every sale, return and stock change posts an entry here, and every entry balances.</p>
+    </div>
+  </div>
+
+  <BooksTabs current="/admin/sales-tax/books/close/" />
+
+  {
+    problem === 'not-connected' && (
+      <div class="notice">
+        <span>The books need the Medusa connection (<code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>).</span>
+      </div>
+    )
+  }
+  {problem && problem !== 'not-connected' && <div class="notice"><span>The books couldn’t be read just now: {problem}</span></div>}
+
+  {
+    periods && (
+      <>
+        <section class="card">
+          <div class="status">
+            <div class="status-item">
+              <p class="status-label">Closed through</p>
+              <p class="status-value">{periods.closed_through ? dayLabel(periods.closed_through) : 'No month closed yet'}</p>
+              {periods.closed_through && (
+                <p class="muted">
+                  {periods.closed_by ? `By ${who(periods.closed_by)}, ` : ''}
+                  {when(periods.closed_at)}
+                </p>
+              )}
+            </div>
+            <div class="status-item">
+              <p class="status-label">Next to close</p>
+              <p class="status-value">{next.title}</p>
+              <p class="muted">
+                {next.month && filedOn(next.month) ? `Its return was marked filed ${when(filedOn(next.month)!)}` : next.note}
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Each month</h2>
+          <p class="muted intro">
+            Close a month once its sales tax return is filed. A closed month can’t change, so the return and the books always agree.
+          </p>
+          <div class="table-scroll">
+            <table class="months">
+              <thead>
+                <tr>
+                  <th scope="col">Month</th>
+                  <th scope="col" class="right">Entries</th>
+                  <th scope="col" class="right">Debits and credits</th>
+                  <th scope="col">State</th>
+                  <th scope="col"><span class="sr-only">Close</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {months.map((m) => {
+                  const filed = filedOn(m.month);
+                  const words = m.can_close ? closeWords(m, filed) : null;
+                  return (
+                    <tr>
+                      <td class="m-month">{monthLabel(m.month)}</td>
+                      <td class="right num m-entries">
+                        {m.entries.toLocaleString('en-US')}
+                        <span class="cell-word" aria-hidden="true"> {m.entries === 1 ? 'entry' : 'entries'}</span>
+                      </td>
+                      <td class="right num m-money">
+                        {m.balances ? money(m.debit_cents) : <span class="off">Off by {money(Math.abs(m.debit_cents - m.credit_cents))}</span>}
+                      </td>
+                      <td class="m-state">
+                        {m.closed ? (
+                          <>
+                            <span class="badge">Closed</span>
+                            {m.closed_by && <span class="muted by">by {who(m.closed_by)}, {when(m.closed_at)}</span>}
+                          </>
+                        ) : !m.over ? (
+                          <span class="badge badge-pending">In progress</span>
+                        ) : !m.balances ? (
+                          <span class="badge badge-alert">Doesn’t balance</span>
+                        ) : (
+                          <span class="badge badge-open">Open</span>
+                        )}
+                        {!m.closed && m.over && m.why_not && m.balances && <span class="muted by">{sentence(m.why_not)}</span>}
+                        {!m.closed && m.over && filed !== undefined && (
+                          <span class="muted by">{filed ? `Return marked filed ${when(filed)}` : 'Return not marked filed'}</span>
+                        )}
+                      </td>
+                      <td class="right m-action">
+                        {words && (
+                          <button
+                            type="button"
+                            class="btn btn-small"
+                            data-close={m.to}
+                            data-title={words.title}
+                            data-lines={JSON.stringify(words.lines)}
+                            data-warning={words.warning ?? ''}
+                            data-button={words.button}
+                          >
+                            Close
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p class="muted foot">This month and the 12 before it. Closing a month closes any open month before it too.</p>
+        </section>
+      </>
+    )
+  }
+
+  <dialog id="close-dialog" aria-labelledby="close-title">
+    <h2 id="close-title"></h2>
+    <div id="close-lines" class="close-lines"></div>
+    <p class="close-warning" id="close-warning" hidden></p>
+    <p class="form-error" id="close-error" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" data-cancel>Keep it open</button>
+      <button type="button" class="btn btn-danger" id="close-confirm"></button>
+    </div>
+  </dialog>
+</AdminBase>
+
+<script>
+  const dialog = document.getElementById('close-dialog') as HTMLDialogElement | null;
+  const title = document.getElementById('close-title');
+  const lines = document.getElementById('close-lines');
+  const error = document.getElementById('close-error');
+  const confirm = document.getElementById('close-confirm') as HTMLButtonElement | null;
+  const warning = document.getElementById('close-warning');
+  let through = '';
+  let label = '';
+
+  document.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-close]');
+    if (!button || !dialog || !title || !lines || !confirm) return;
+    through = button.dataset.close ?? '';
+    label = button.dataset.button ?? 'Close';
+    title.textContent = button.dataset.title ?? '';
+    lines.replaceChildren(
+      ...(JSON.parse(button.dataset.lines ?? '[]') as string[]).map((line) => {
+        const p = document.createElement('p');
+        p.textContent = line;
+        return p;
+      }),
+    );
+    if (warning) {
+      warning.textContent = button.dataset.warning ?? '';
+      warning.hidden = !button.dataset.warning;
+    }
+    if (error) error.textContent = '';
+    confirm.disabled = false;
+    confirm.textContent = label;
+    dialog.showModal();
+  });
+
+  dialog?.querySelector('[data-cancel]')?.addEventListener('click', () => dialog.close());
+
+  confirm?.addEventListener('click', async () => {
+    if (!through) return;
+    confirm.disabled = true;
+    confirm.textContent = 'Closing...';
+    try {
+      const res = await fetch('/api/admin/medusa/reports/periods/close/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ through }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error ? `${body.error}.` : `The month couldn’t be closed (${res.status}).`);
+      }
+      window.location.reload();
+    } catch (err) {
+      confirm.disabled = false;
+      confirm.textContent = label;
+      if (error) error.textContent = err instanceof Error ? err.message : 'The month couldn’t be closed.';
+    }
+  });
+</script>
+
+<style>
+  .status { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem 1.5rem; }
+  .status-label { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
+  .status-value { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.01em; margin-top: 0.25rem; }
+  section h2 { margin-bottom: 0.25rem; }
+  .intro { margin-bottom: 0.75rem; }
+  .foot { margin-top: 0.75rem; font-size: 0.9375rem; }
+  td { white-space: nowrap; }
+  .right { text-align: right; }
+  .off { color: var(--red); font-weight: 600; }
+  .by { display: block; margin-top: 0.25rem; font-size: 0.8125rem; white-space: normal; }
+  .cell-word { display: none; }
+  .close-lines { display: grid; gap: 0.625rem; color: var(--ink-2); }
+  .close-warning { margin-top: 0.75rem; padding: 0.625rem 0.75rem; border-radius: 8px; background: var(--clay-soft); color: var(--clay); font-weight: 600; }
+  /* The dialog's words are the point of the confirm step, so they get room. */
+  #close-dialog { width: min(520px, calc(100vw - 2rem)); }
+  /* A phone lists each month as a block: its name and the Close button, then its numbers, then its state. */
+  @media (max-width: 560px) {
+    .months thead tr { display: block; padding: 0; border: 0; }
+    .months th { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; padding: 0; border: 0; }
+    .months tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.375rem 1rem; padding: 0.75rem 0; border-bottom: 1px solid var(--line); }
+    .months tbody tr:last-child { border-bottom: 0; padding-bottom: 0; }
+    .months td { display: block; padding: 0; border: 0; white-space: normal; }
+    .m-month { font-weight: 600; grid-row: 1; grid-column: 1; }
+    .m-action { grid-row: 1; grid-column: 2; }
+    .m-action:empty { display: none; }
+    .m-entries { grid-row: 2; grid-column: 1; text-align: left; color: var(--ink-2); }
+    .m-money { grid-row: 2; grid-column: 2; }
+    .m-state { grid-row: 3; grid-column: 1 / -1; }
+    .cell-word { display: inline; }
+  }
+</style>

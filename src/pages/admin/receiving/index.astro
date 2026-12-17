@@ -1,6 +1,7 @@
 ---
 export const prerender = false;
 
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { daysUntil, whenLabel, type PurchaseOrderSummary, type Vendor } from '@/lib/buying';
@@ -32,24 +33,23 @@ if (!problem) {
   <div class="page-header">
     <div>
       <h1>Receiving</h1>
-      <p class="muted">Count what came off the truck. Its labels are ready to print the moment you finish: price tags at the store, piece and box labels at the warehouse.</p>
+      <p class="muted">Count what came off the truck. Labels are ready to print the moment you finish: price tags at the store, piece and box labels at the warehouse.</p>
     </div>
     {
       !problem && (
         <div class="page-actions">
-          <a class="btn btn-primary" href="/admin/receiving/transfers/">
-            Transfers
-          </a>
-          <a class="btn" href="/admin/receiving/pickups/">
-            Customer pickups
+          <a class="btn" href="/admin/receiving/store-buy/">
+            Bought at a store
           </a>
           <button type="button" class="btn" data-no-po>
-            A delivery with no order
+            Delivery with no order
           </button>
         </div>
       )
     }
   </div>
+
+  {!problem && <SectionSubnav section="receiving" current="/admin/receiving/" />}
 
   {problem && <div class="notice"><span>{problem}</span></div>}
 

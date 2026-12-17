@@ -28,11 +28,15 @@ const ADDRESS = STORE_ADDRESS;
 
 // ─── The emails ──────────────────────────────────────────────────────
 
+/** Use tax isn't in the sales report: the month's page adds it from the store's stock records */
+export const USE_TAX_LINE = 'Plus any use tax on stock the store took for itself or gave away, which the page adds.';
+
 /** The one number that matters, with the date and what filing on time keeps */
 function amountPanel(r, due) {
   return panel(
     `${label('To pay')}<p style="margin:0 0 6px;font-family:${SANS};font-size:34px;line-height:40px;font-weight:700;color:${C.ink};font-variant-numeric:tabular-nums;">${esc(money(r.pay))}</p>` +
-      `<p style="margin:0 0 8px;font-family:${SANS};font-size:15px;line-height:22px;color:${C.ink};">by ${esc(due.words)}. Filed and paid by then, the store keeps ${esc(money(r.comp))} of the tax as vendor’s compensation.</p>`,
+      `<p style="margin:0 0 8px;font-family:${SANS};font-size:15px;line-height:22px;color:${C.ink};">by ${esc(due.words)}. Filed and paid by then, the store keeps ${esc(money(r.comp))} of the tax as vendor’s compensation.</p>` +
+      `<p style="margin:0 0 8px;font-family:${SANS};font-size:15px;line-height:22px;color:${C.ink};">${esc(USE_TAX_LINE)}</p>`,
     { accent: true },
   );
 }
@@ -40,7 +44,7 @@ function amountPanel(r, due) {
 const checkFirst = (f) =>
   f.notes.length
     ? panel(
-        `${label('Check first')}<p style="margin:0 0 8px;font-family:${SANS};font-size:15px;line-height:22px;color:${C.ink};">${f.notes.length === 1 ? 'There’s one thing' : `There are ${f.notes.length} things`} to check in Shopify before filing. ${f.notes.length === 1 ? 'It’s' : 'They’re'} at the top of the page.</p>`,
+        `${label('Check first')}<p style="margin:0 0 8px;font-family:${SANS};font-size:15px;line-height:22px;color:${C.ink};">${f.notes.length === 1 ? 'There’s one thing' : `There are ${f.notes.length} things`} to check in the store’s sales report before filing. ${f.notes.length === 1 ? 'It’s' : 'They’re'} at the top of the page.</p>`,
         { wash: true },
       )
     : '';
@@ -60,14 +64,14 @@ export function readyEmail(f, { link, replyName = '' }) {
   const r = f.ret;
   const subject = `${name} sales tax is ready to file`;
   const preheader = `${money(r.pay)} to pay by ${due.words}.`;
-  const intro = `${short}’s numbers from Shopify are in the store admin, in the order the Georgia Tax Center asks for them, each with a copy button.`;
-  const footnote = `${signIn} Shopify’s report for ${short}, every day of it, is on the page as a PDF and a spreadsheet. ${replyLine(replyName)}`;
+  const intro = `${short}’s numbers from the store’s sales report are in the store admin, in the order the Georgia Tax Center asks for them, each with a copy button.`;
+  const footnote = `${signIn} The sales report for ${short}, every day of it, is on the page as a PDF and a spreadsheet. ${replyLine(replyName)}`;
   const html = shell({ title: subject, preheader, heading: `${name} is ready to file`, intro, body: amountPanel(r, due) + checkFirst(f) + button(link, `Open ${short}’s numbers`), footnote, address: ADDRESS });
   const text = [
     intro,
     '',
-    `To pay: ${money(r.pay)} by ${due.words}. Filed and paid by then, the store keeps ${money(r.comp)} of the tax as vendor’s compensation.`,
-    ...(f.notes.length ? ['', `Check first: ${f.notes.length === 1 ? 'one thing' : `${f.notes.length} things`} to check in Shopify before filing, at the top of the page.`] : []),
+    `To pay: ${money(r.pay)} by ${due.words}. Filed and paid by then, the store keeps ${money(r.comp)} of the tax as vendor’s compensation. ${USE_TAX_LINE}`,
+    ...(f.notes.length ? ['', `Check first: ${f.notes.length === 1 ? 'one thing' : `${f.notes.length} things`} to check in the store’s sales report before filing, at the top of the page.`] : []),
     '',
     `Open ${short}’s numbers: ${link}`,
     '',
@@ -88,7 +92,7 @@ export function reminderEmail(f, { link, daysLeft, replyName = '' }) {
   const intro = `Georgia’s sales tax return for ${short} is due ${due.words}, ${when}, and it isn’t marked filed in the store admin.`;
   const footnote = `Already filed? Mark it filed on the page with the Georgia Tax Center’s confirmation number, so the admin shows it. ${signIn} ${replyLine(replyName)}`;
   const html = shell({ title: subject, preheader, heading: `${short} isn’t marked filed yet`, intro, body: amountPanel(r, due) + button(link, `Open ${short}’s numbers`), footnote, address: ADDRESS });
-  const text = [intro, '', `To pay: ${money(r.pay)} by ${due.words}. Filed and paid by then, the store keeps ${money(r.comp)} of the tax as vendor’s compensation.`, '', `Open ${short}’s numbers: ${link}`, '', footnote].join('\n');
+  const text = [intro, '', `To pay: ${money(r.pay)} by ${due.words}. Filed and paid by then, the store keeps ${money(r.comp)} of the tax as vendor’s compensation. ${USE_TAX_LINE}`, '', `Open ${short}’s numbers: ${link}`, '', footnote].join('\n');
   return { subject, html, text };
 }
 
@@ -147,7 +151,7 @@ export async function salesPdf(f, { readAt = Date.now() } = {}) {
 
   text('SUNNY & RANNEY', M, y - 8, { size: 8, f: bold, color: GRAY });
   text('Total sales breakdown', M, y - 30, { size: 18, f: bold });
-  text(`${name}  ·  from Shopify, read ${read} Eastern`, M, y - 46, { size: 9, color: GRAY });
+  text(`${name}  ·  the store’s sales report, read ${read} Eastern`, M, y - 46, { size: 9, color: GRAY });
   y -= 64;
 
   // First what the return needs: the taxes and the return's lines, side by side
@@ -232,7 +236,7 @@ export async function salesPdf(f, { readAt = Date.now() } = {}) {
   pages.forEach((p, i) => {
     page = p;
     text(`Page ${i + 1} of ${pages.length}`, W - M, M - 18, { size: 7.5, color: GRAY, right: true });
-    text('Taxable sales are the tax Shopify collected divided by its rate.', M, M - 18, { size: 7.5, color: GRAY });
+    text('Taxable sales are the tax the store collected divided by its rate.', M, M - 18, { size: 7.5, color: GRAY });
   });
   doc.setTitle(`Sunny & Ranney sales ${name}`);
   doc.setAuthor('Sunny & Ranney');
