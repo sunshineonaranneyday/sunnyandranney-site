@@ -14,17 +14,15 @@
  * No Node or browser APIs: the page, the server and the tests share it.
  */
 
+import { cfImageId } from '../cf-images.mjs';
 import { typeset } from './special.mjs';
 
-const CF_PREFIX = 'https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ/';
 export const kidPage = (slug) => `https://sunshineonaranneyday.com/kids/${slug}/`;
 export const KID_SLUG = /^[a-z0-9][a-z0-9-]{0,80}$/;
 
 /** A Cloudflare Images address as the email's "cf:" source, without its variant: kids/x/1-a.jpg/public → kids/x/1-a.jpg. */
 export function cfIdOf(url) {
-  if (typeof url !== 'string' || !url.startsWith(CF_PREFIX)) return null;
-  const parts = url.slice(CF_PREFIX.length).split('/');
-  return parts.length > 1 ? parts.slice(0, -1).join('/') : null;
+  return cfImageId(url) || null;
 }
 
 /** "accessible bathroom", "dream bedroom and accessible bathroom", "chair lift, dream bedroom and accessible bathroom" */
