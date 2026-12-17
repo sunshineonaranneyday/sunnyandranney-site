@@ -818,12 +818,6 @@ const icon = (name: string) =>
   .btn:active:not(:disabled) { transform: translateY(0) scale(0.985); box-shadow: none; }
   .btn:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
   .btn-primary { background: var(--gold); border-color: color-mix(in srgb, var(--gold) 85%, #000); color: var(--on-gold); font-weight: 700; }
-  .btn-primary:disabled {
-    background: var(--sunk);
-    border-color: var(--line);
-    color: var(--ink-3);
-    opacity: 1;
-  }
   @media (hover: hover) { .btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--gold) 90%, #000); border-color: color-mix(in srgb, var(--gold) 75%, #000); color: var(--on-gold); } }
   .btn-dark { background: var(--ink); border-color: var(--ink); color: var(--bg); }
   @media (hover: hover) { .btn-dark:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 88%, var(--bg)); color: var(--bg); } }
@@ -870,8 +864,16 @@ const icon = (name: string) =>
     white-space: nowrap;
     transition: background-color 0.15s var(--ease), color 0.15s var(--ease), box-shadow 0.15s var(--ease);
   }
+  .subnav-link:focus-visible { outline-offset: -2px; }
   @media (min-width: 1024px) and (pointer: fine) {
     .subnav-link { min-height: 34px; padding: 0.3125rem 0.75rem; font-size: 0.8438rem; }
+  }
+  /* Horizontal scroll rows fade the edge that has more, matching the sidebar's vertical fades. */
+  .more-right { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 2rem), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 2rem), transparent); }
+  .more-left { -webkit-mask-image: linear-gradient(90deg, transparent, #000 2rem); mask-image: linear-gradient(90deg, transparent, #000 2rem); }
+  .more-left.more-right {
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
   }
   @media (hover: hover) { .subnav-link:hover { color: var(--ink); background: color-mix(in srgb, var(--panel) 65%, transparent); } }
   .subnav-link[aria-current='page'] {

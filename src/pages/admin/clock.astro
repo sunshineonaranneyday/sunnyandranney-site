@@ -88,8 +88,8 @@ const people = staff.map((person) => {
         </div>
       </div>
       <p id="pin-error" class="form-error" role="alert"></p>
-      <input id="pin-input" type="hidden" value="" />
-      <div class="pin-dots" id="pin-dots" role="status" aria-live="polite" aria-label="0 digits entered">
+      <span class="sr-only" id="pin-status" role="status" aria-live="polite">0 of 4 digits entered</span>
+      <div class="pin-dots" id="pin-dots" aria-hidden="true">
         <span class="pin-dot"></span>
         <span class="pin-dot"></span>
         <span class="pin-dot"></span>
@@ -220,9 +220,16 @@ const people = staff.map((person) => {
   .key-muted { background: var(--sunk); color: var(--ink-2); font-size: 0.9375rem; font-weight: 600; box-shadow: none; }
   .pin-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: 0; }
   .pin-actions .btn { min-height: 48px; }
+  #pin-submit:disabled {
+    background: var(--sunk);
+    border-color: var(--line);
+    color: var(--ink-3);
+    opacity: 1;
+  }
 </style>
 
 <script>
+  import { STORE_TIME_ZONE } from '@/lib/time-clock/hours.mjs';
   import { post } from '@/lib/time-clock/admin-client';
 
   const dialog = document.querySelector<HTMLDialogElement>('#pin-dialog')!;
@@ -231,48 +238,58 @@ const people = staff.map((person) => {
   const actionLabel = document.querySelector<HTMLElement>('#pin-action-label')!;
   const pinAvatar = document.querySelector<HTMLElement>('#pin-avatar')!;
   const error = document.querySelector<HTMLElement>('#pin-error')!;
-  const input = document.querySelector<HTMLInputElement>('#pin-input')!;
+  const pinStatus = document.querySelector<HTMLElement>('#pin-status')!;
   const dotsWrap = document.querySelector<HTMLElement>('#pin-dots')!;
   const submit = document.querySelector<HTMLButtonElement>('#pin-submit')!;
   const result = document.querySelector<HTMLElement>('#clock-result')!;
   const now = document.querySelector<HTMLElement>('#clock-now');
   const tick = () => {
-    if (now) now.textContent = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
+    if (now) now.textContent = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: STORE_TIME_ZONE });
   };
   tick();
   setInterval(tick, 15_000);
 
   let selected: { id: string; action: string } | null = null;
   let pinValue = '';
+  let inFlight = false;
+  let keepError = false;
 
   function renderPin() {
-    input.value = pinValue;
     const totalDots = Math.max(4, pinValue.length);
-    dotsWrap.textContent = '';
-    for (let i = 0; i < totalDots; i++) {
+    while (dotsWrap.children.length < totalDots) {
       const dot = document.createElement('span');
-      dot.className = i < pinValue.length ? 'pin-dot is-filled' : 'pin-dot';
+      dot.className = 'pin-dot';
       dotsWrap.appendChild(dot);
     }
-    dotsWrap.setAttribute('aria-label', `${pinValue.length} ${pinValue.length === 1 ? 'digit' : 'digits'} entered`);
-    submit.disabled = pinValue.length < 4;
+    while (dotsWrap.children.length > totalDots) {
+      dotsWrap.lastElementChild?.remove();
+    }
+    for (let i = 0; i < totalDots; i++) {
+      dotsWrap.children[i].classList.toggle('is-filled', i < pinValue.length);
+    }
+    pinStatus.textContent =
+      pinValue.length <= 4
+        ? `${pinValue.length} of 4 digits entered`
+        : `${pinValue.length} digits entered`;
+    submit.disabled = inFlight || pinValue.length < 4;
   }
 
   function pushDigit(digit: string) {
-    if (pinValue.length >= 8) return;
+    if (inFlight || pinValue.length >= 8) return;
     dotsWrap.classList.remove('is-bad');
-    error.textContent = '';
+    if (!keepError) error.textContent = '';
     pinValue += digit;
     renderPin();
   }
 
   function popDigit() {
-    if (!pinValue) return;
+    if (inFlight || !pinValue) return;
     pinValue = pinValue.slice(0, -1);
     renderPin();
   }
 
   function clearPin() {
+    if (inFlight) return;
     pinValue = '';
     dotsWrap.classList.remove('is-bad');
     renderPin();
@@ -291,12 +308,15 @@ const people = staff.map((person) => {
       title.textContent = name ?? '';
       submit.textContent = verb;
       error.textContent = '';
+      keepError = false;
+      inFlight = false;
       clearPin();
       dialog.showModal();
     });
   });
 
   dialog.querySelector('.keypad')?.addEventListener('click', (event) => {
+    if (inFlight) return;
     const btn = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
     if (!btn) return;
     if (btn.dataset.digit) pushDigit(btn.dataset.digit);
@@ -305,13 +325,18 @@ const people = staff.map((person) => {
   });
 
   dialog.addEventListener('keydown', (event) => {
+    if (inFlight) return;
+    const targetEl = event.target instanceof Element ? event.target : null;
+    const onButton = Boolean(targetEl?.closest('button'));
+    const onKeypad = Boolean(targetEl?.closest('.keypad button'));
+    if (onKeypad && (/^[0-9]$/.test(event.key) || event.key === 'Backspace' || event.key === 'Enter')) return;
     if (/^[0-9]$/.test(event.key)) {
       event.preventDefault();
       pushDigit(event.key);
     } else if (event.key === 'Backspace') {
       event.preventDefault();
       popDigit();
-    } else if (event.key === 'Enter' && pinValue.length >= 4 && !submit.disabled) {
+    } else if (event.key === 'Enter' && !onButton && pinValue.length >= 4 && !submit.disabled) {
       event.preventDefault();
       form.requestSubmit();
     }
@@ -321,22 +346,28 @@ const people = staff.map((person) => {
 
   // Clear the PIN however the dialog closes, including the Escape key.
   dialog.addEventListener('close', () => {
+    inFlight = false;
+    keepError = false;
     clearPin();
     selected = null;
   });
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (!selected || pinValue.length < 4) return;
-    submit.disabled = true;
+    if (!selected || inFlight || pinValue.length < 4) return;
+    inFlight = true;
+    renderPin();
     error.textContent = '';
-    const { data, error: message } = await post<{ name: string; action: string; at: string }>('/api/admin/clock/', {
+    keepError = false;
+    const { data, error: message, status } = await post<{ name: string; action: string; at: string }>('/api/admin/clock/', {
       staffId: selected.id,
       action: selected.action,
       pin: pinValue,
     });
+    inFlight = false;
     if (!data) {
       error.textContent = message;
+      keepError = status === 429;
       pinValue = '';
       renderPin();
       dotsWrap.classList.remove('is-bad');
@@ -348,7 +379,7 @@ const people = staff.map((person) => {
     const at = new Date(data.at).toLocaleTimeString('en-US', {
       hour: 'numeric',
       minute: '2-digit',
-      timeZone: 'America/New_York',
+      timeZone: STORE_TIME_ZONE,
     });
     result.textContent = `${data.name} clocked ${data.action} at ${at}.`;
     setTimeout(() => location.reload(), 2500);

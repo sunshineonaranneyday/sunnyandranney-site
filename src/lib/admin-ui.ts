@@ -8,15 +8,7 @@ export function initials(name: string): string {
   return (first + last).toUpperCase();
 }
 
-/** The same person always gets the same of six warm tones (FNV-1a). */
-export function tone(name: string): string {
-  let hash = 2166136261;
-  for (const char of name) {
-    hash ^= char.charCodeAt(0);
-    hash = Math.imul(hash, 16777619) >>> 0;
-  }
-  return String(hash % 6);
-}
+export { tone } from './admin/tone.mjs';
 
 /** Inline line icons for empty states and buttons (Feather, MIT). */
 export const ICON = {

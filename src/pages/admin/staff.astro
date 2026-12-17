@@ -12,6 +12,7 @@ import {
 } from '@/lib/medusa-admin';
 import { listStaff } from '@/lib/time-clock/store';
 import { initials, svg, tone } from '@/lib/admin-ui';
+import { needsAnyPin, staffSearchText } from '@/lib/admin/staff-filter.mjs';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -33,6 +34,7 @@ const [gusto, everyone, registerResult] = await Promise.all([
 
 const registerStaff = registerResult.list;
 const registerError = registerResult.error;
+const registerLoaded = hasMedusa && !registerError;
 const registerByStaffId = new Map(registerStaff.map((person) => [person.staff_id, person]));
 const everyoneIds = new Set(everyone.map((person) => person.id));
 const allStaffEmails = everyone
@@ -49,14 +51,23 @@ const showAll = Astro.url.searchParams.get('all') === '1';
 const isStorePerson = (person: (typeof everyone)[number]) =>
   !person.gusto_terminated && (person.store_staff === 1 || !person.gusto_employee_uuid);
 const staff = showAll ? everyone : everyone.filter(isStorePerson);
+const staffRows = staff.map((person) => {
+  const reg = registerByStaffId.get(person.id) ?? null;
+  const needPin = needsAnyPin(person, reg, registerLoaded);
+  return {
+    person,
+    reg,
+    needPin,
+    search: staffSearchText(person, reg ? ROLE_LABELS[reg.role] : null),
+  };
+});
 const hiddenCount = everyone.length - everyone.filter(isStorePerson).length;
 const counts = {
   onClock: staff.filter((person) => person.active && person.pin_hash).length,
-  onPos: staff.filter((person) => {
-    const reg = registerByStaffId.get(person.id);
-    return person.active && reg?.has_pin;
-  }).length,
-  needPin: staff.filter((person) => person.active && !person.pin_hash).length,
+  onPos: staffRows.filter(({ person, reg }) => person.active && reg?.has_pin).length,
+  posEnabled: staffRows.filter(({ reg }) => Boolean(reg)).length,
+  clockOnly: staffRows.filter(({ reg }) => !reg).length,
+  needPin: staffRows.filter(({ needPin }) => needPin).length,
   store: staff.filter((person) => person.store_staff).length,
 };
 ---
@@ -66,9 +77,13 @@ const counts = {
     <div>
       <h1>Staff</h1>
       <p class="muted">
-        {connected
-          ? 'Store staff come from the Sunny & Ranney department in Gusto. One 4-digit PIN works across the time clock, POS, and Warehouse.'
-          : 'One 4-digit PIN works across the time clock, POS, and Warehouse.'}
+        {hasMedusa
+          ? connected
+            ? 'Store staff come from the Sunny & Ranney department in Gusto. One 4-digit PIN for POS & Warehouse; clock-only PINs can be 4 to 8 digits.'
+            : 'One 4-digit PIN for people with POS & Warehouse on; clock-only PINs can be 4 to 8 digits.'
+          : connected
+            ? 'Store staff come from the Sunny & Ranney department in Gusto. Manage time clock PINs (4 to 8 digits) here.'
+            : 'Manage employees and time clock PINs (4 to 8 digits).'}
       </p>
     </div>
     <div class="page-actions">
@@ -77,6 +92,37 @@ const counts = {
   </div>
 
   <p class="notice" id="gusto-problem" hidden></p>
+
+  <details class="sign-in-guide">
+    <summary>
+      <span class="guide-title">How staff sign in</span>
+      <span class="guide-sub">
+        {hasMedusa
+          ? 'One 4-digit PIN for POS & Warehouse · 4 to 8 digits for clock-only · Admin uses Google email'
+          : 'Time clock uses a 4 to 8 digit PIN · Admin uses Google email'}
+      </span>
+    </summary>
+    <div class="guide-grid">
+      <div class="guide-item">
+        <h3>{hasMedusa ? 'Time clock, POS & Warehouse' : 'Time clock'}</h3>
+        <p>
+          {hasMedusa
+            ? 'People with POS & Warehouse turned on use one 4-digit PIN across the time clock, POS registers, and Warehouse phones. Clock-only staff can use a 4 to 8 digit PIN on the time clock.'
+            : 'Each active employee signs in on the store time clock with a 4 to 8 digit PIN set on this page.'}
+        </p>
+      </div>
+      <div class="guide-item">
+        <h3>Admin</h3>
+        <p>Managers sign in to admin.sunnyandranney.com with their Google Workspace email (no PIN). Adding a work email here links their profile and stops anyone from approving their own hours.</p>
+      </div>
+      {hasMedusa && (
+        <div class="guide-item">
+          <h3>POS discount approvals</h3>
+          <p>Managers and Owners approve POS discounts with a separate 6 to 12 digit approval code, kept apart from their 4-digit daily sign-in PIN.</p>
+        </div>
+      )}
+    </div>
+  </details>
 
   <div
     id="staff-live"
@@ -119,7 +165,7 @@ const counts = {
         <div class:list={['stat', { 'stat-accent': counts.needPin > 0 }]}>
           <p class="stat-label">Need a PIN</p>
           <p class="stat-value">{counts.needPin}</p>
-          <p class="stat-note">can't clock in yet</p>
+          <p class="stat-note">{registerLoaded ? 'missing clock or POS PIN' : "can't clock in yet"}</p>
         </div>
         <div class="stat">
           <p class="stat-label">Store staff</p>
@@ -129,27 +175,6 @@ const counts = {
       </div>
     )
   }
-
-  <details class="sign-in-guide">
-    <summary>
-      <span class="guide-title">How staff sign in across apps</span>
-      <span class="guide-sub">Time clock, POS &amp; Warehouse share one 4-digit PIN · Admin uses Google email</span>
-    </summary>
-    <div class="guide-grid">
-      <div class="guide-item">
-        <h3>Time clock, POS &amp; Warehouse</h3>
-        <p>One 4-digit PIN set here works on the store time clock, POS registers, and Warehouse phones. Changing a PIN or turning someone off updates all three together.</p>
-      </div>
-      <div class="guide-item">
-        <h3>Admin web &amp; Admin iOS</h3>
-        <p>Managers sign in with their Google Workspace email (no PIN). Adding a work email here links their profile and stops anyone from approving their own hours.</p>
-      </div>
-      <div class="guide-item">
-        <h3>POS discount approvals</h3>
-        <p>Managers and Owners approve POS discounts with a separate 6 to 12 digit approval code, kept apart from their 4-digit daily sign-in PIN.</p>
-      </div>
-    </div>
-  </details>
 
   {
     staff.length === 0 ? (
@@ -182,16 +207,18 @@ const counts = {
             All <span class="chip-count">{staff.length}</span>
           </button>
           <button type="button" class="filter-chip" data-staff-filter="need-pin" aria-pressed="false">
-            Need a PIN <span class="chip-count">{staff.filter((p) => { const r = registerByStaffId.get(p.id); return p.active && (!p.pin_hash || (r && !r.has_pin)); }).length}</span>
+            Need a PIN <span class="chip-count">{counts.needPin}</span>
           </button>
-          {hasMedusa && (
-            <button type="button" class="filter-chip" data-staff-filter="pos" aria-pressed="false">
-              POS &amp; Warehouse <span class="chip-count">{staff.filter((p) => Boolean(registerByStaffId.get(p.id))).length}</span>
-            </button>
+          {registerLoaded && (
+            <>
+              <button type="button" class="filter-chip" data-staff-filter="pos" aria-pressed="false">
+                POS &amp; Warehouse <span class="chip-count">{counts.posEnabled}</span>
+              </button>
+              <button type="button" class="filter-chip" data-staff-filter="clock-only" aria-pressed="false">
+                Clock only <span class="chip-count">{counts.clockOnly}</span>
+              </button>
+            </>
           )}
-          <button type="button" class="filter-chip" data-staff-filter="clock-only" aria-pressed="false">
-            Clock only <span class="chip-count">{staff.filter((p) => !registerByStaffId.get(p.id)).length}</span>
-          </button>
         </div>
       </div>
 
@@ -210,16 +237,13 @@ const counts = {
               </tr>
             </thead>
             <tbody>
-              {staff.map((person) => {
-                const reg = registerByStaffId.get(person.id);
-                const needsAnyPin = person.active && (!person.pin_hash || (reg && !reg.has_pin));
-                return (
-                  <tr
-                    data-staff-row
-                    data-search={[person.display_name, person.email, person.gusto_department, reg ? ROLE_LABELS[reg.role] : ''].filter(Boolean).join(' ').toLowerCase()}
-                    data-need-pin={needsAnyPin ? '1' : '0'}
-                    data-has-pos={reg ? '1' : '0'}
-                  >
+              {staffRows.map(({ person, reg, needPin, search }) => (
+                <tr
+                  data-staff-row
+                  data-search={search}
+                  data-need-pin={needPin ? '1' : '0'}
+                  data-has-pos={reg ? '1' : '0'}
+                >
                     <td class="c-name">
                       <a class="person person-link" href={`/admin/staff/${encodeURIComponent(person.id)}/`}>
                         <span class="avatar" data-tone={tone(person.display_name)}>{initials(person.display_name)}</span>
@@ -283,8 +307,7 @@ const counts = {
                       </button>
                     </td>
                   </tr>
-                );
-              })}
+              ))}
             </tbody>
           </table>
         </div>
@@ -372,7 +395,6 @@ const counts = {
             </tbody>
           </table>
         </div>
-        <p class="muted filter-empty" id="staff-filter-empty" hidden>No staff match that filter.</p>
       </section>
     )
   }
@@ -384,7 +406,6 @@ const counts = {
         <h2 id="staff-title"></h2>
       </div>
       <div class="dialog-body">
-      <p id="staff-error" class="form-error" role="alert"></p>
       <div class="source-wrap" id="staff-source-wrap" hidden>
         <fieldset class="source-group">
           <legend class="sr-only">Employee source</legend>
@@ -454,9 +475,12 @@ const counts = {
         <p class="field-note" id="staff-store-note" hidden>Set by Gusto: people in the Sunny &amp; Ranney department are store staff.</p>
       </div>
       </div>
-      <div class="dialog-actions dialog-foot">
-        <button type="button" class="btn" id="staff-cancel">Cancel</button>
-        <button type="submit" class="btn btn-primary" id="staff-submit">Save</button>
+      <div class="dialog-foot">
+        <p id="staff-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" class="btn" id="staff-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="staff-submit">Save</button>
+        </div>
       </div>
     </form>
   </dialog>
@@ -551,7 +575,10 @@ const counts = {
     display: flex;
     flex-wrap: wrap;
     gap: 0.375rem;
+    padding: 4px;
+    margin: -4px;
   }
+  .filter-chip:focus-visible { outline-offset: -2px; }
   .filter-chip {
     display: inline-flex;
     align-items: center;
@@ -609,11 +636,12 @@ const counts = {
   }
   .dialog-foot {
     flex: none;
-    margin-top: 0;
     padding: 0.875rem 1.5rem;
     border-top: 1px solid var(--line);
     background: var(--sunk);
   }
+  .dialog-foot .form-error { margin-bottom: 0.625rem; }
+  .dialog-foot .dialog-actions { margin-top: 0; }
 
   .field-note { margin: 0.375rem 0 0 1.875rem; color: var(--ink-3); font-size: 0.8125rem; }
   .field label + input + .field-note,
@@ -758,7 +786,7 @@ const counts = {
   @media (max-width: 640px) {
     .wide-only { display: none; }
     .staff-toolbar input[type='search'] { max-width: none; flex-basis: 100%; }
-    .staff-filters { flex-wrap: nowrap; overflow-x: auto; width: 100%; scrollbar-width: none; padding-bottom: 2px; }
+    .staff-filters { flex-wrap: nowrap; overflow-x: auto; width: calc(100% + 8px); scrollbar-width: none; padding: 4px; margin: -4px; }
     .staff-filters::-webkit-scrollbar { display: none; }
     .filter-chip { flex: none; }
     /* Each person becomes one compact card with Edit pinned beside the name so it never clips. */
@@ -808,6 +836,7 @@ const counts = {
   import type { DirectoryResult } from '@/lib/medusa-admin';
   import { post } from '@/lib/time-clock/admin-client';
   import { refreshParts, toast } from '@/lib/admin/shell';
+  import { matchesStaffFilter } from '@/lib/admin/staff-filter.mjs';
 
   const getLive = () => document.querySelector<HTMLElement>('#staff-live');
   const hasMedusa = Boolean(getLive()?.dataset.medusa);
@@ -1102,20 +1131,24 @@ const counts = {
   function applyStaffFilters() {
     const searchInput = document.querySelector<HTMLInputElement>('#staff-search');
     if (searchInput && searchInput.value !== activeQuery) searchInput.value = activeQuery;
-    document.querySelectorAll<HTMLButtonElement>('[data-staff-filter]').forEach((chip) => {
+    const chips = [...document.querySelectorAll<HTMLButtonElement>('[data-staff-filter]')];
+    if (chips.length > 0 && !chips.some((chip) => chip.dataset.staffFilter === activeFilter)) {
+      activeFilter = 'all';
+    }
+    chips.forEach((chip) => {
       chip.setAttribute('aria-pressed', String(chip.dataset.staffFilter === activeFilter));
     });
-    const q = activeQuery.trim().toLowerCase();
     let visible = 0;
     document.querySelectorAll<HTMLTableRowElement>('tr[data-staff-row]').forEach((row) => {
-      const hay = row.dataset.search ?? '';
-      const matchesText = !q || hay.includes(q);
-      const matchesChip =
-        activeFilter === 'all' ||
-        (activeFilter === 'need-pin' && row.dataset.needPin === '1') ||
-        (activeFilter === 'pos' && row.dataset.hasPos === '1') ||
-        (activeFilter === 'clock-only' && row.dataset.hasPos !== '1');
-      const show = matchesText && matchesChip;
+      const show = matchesStaffFilter(
+        {
+          search: row.dataset.search ?? '',
+          needPin: row.dataset.needPin === '1',
+          hasPos: row.dataset.hasPos === '1',
+        },
+        activeQuery,
+        activeFilter,
+      );
       row.hidden = !show;
       if (show) visible += 1;
     });
