@@ -80,6 +80,7 @@ const counts: Record<View, number> = {
             {emailReviewCount > 0 && <span class="badge badge-pending">{emailReviewCount}</span>}
           </a>
           <a class="btn" href="/admin/buying/invoices/import/">
+            <Fragment set:html={svg('payroll', 18)} />
             Import invoice
           </a>
           <a class="btn" href="/admin/buying/open-to-buy/">

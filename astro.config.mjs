@@ -4,6 +4,7 @@ import sitemap from '@astrojs/sitemap';
 import { loadEnv } from 'vite';
 
 import preact from '@astrojs/preact';
+import { neverInlineScripts } from './src/lib/admin-csp.mjs';
 
 const env = loadEnv(process.env.NODE_ENV || 'production', process.cwd(), '');
 
@@ -134,8 +135,7 @@ export default defineConfig({
   // Never inline compiled JS bundles into HTML: admin CSP (`script-src 'self'`) blocks inline scripts.
   vite: {
     build: {
-      assetsInlineLimit: (filePath, content) =>
-        filePath.endsWith('.js') || filePath.endsWith('.mjs') ? false : content.length < 4096,
+      assetsInlineLimit: neverInlineScripts,
     },
   },
 

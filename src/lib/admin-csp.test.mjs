@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ADMIN_CSP, imageAllowed } from './admin-csp.mjs';
+import { ADMIN_CSP, imageAllowed, neverInlineScripts } from './admin-csp.mjs';
 
 test('the emails written in Kit’s own editor show their pictures on the sent page', () => {
   // As in the Nov 10, 2026 email (Kit broadcast 26929032), which showed all 13 broken
@@ -43,8 +43,11 @@ test('the policy is the same as it was otherwise: no scripts, styles or frames f
   assert.match(ADMIN_CSP, /; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'$/);
 });
 
-test('astro.config.mjs never inlines compiled JS bundles so admin CSP script-src self allows every page script', () => {
+test('neverInlineScripts blocks inlining JS/MJS bundles and defers other assets to Vite defaults', () => {
+  assert.equal(neverInlineScripts('_astro/VendorPicker.abc123.js'), false);
+  assert.equal(neverInlineScripts('_astro/chunk.mjs'), false);
+  assert.equal(neverInlineScripts('_astro/icon.svg'), undefined);
+  assert.equal(neverInlineScripts('_astro/photo.png'), undefined);
   const cfg = readFileSync(new URL('../../astro.config.mjs', import.meta.url), 'utf8');
-  assert.match(cfg, /assetsInlineLimit/);
-  assert.match(cfg, /filePath\.endsWith\('\.js'\)/);
+  assert.match(cfg, /assetsInlineLimit:\s*neverInlineScripts/);
 });

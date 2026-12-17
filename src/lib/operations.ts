@@ -121,6 +121,32 @@ export const PAYBACK_METHODS = [
   { value: 'store_credit', label: 'Store credit' },
 ] as const;
 
+export type PaybackMethod = (typeof PAYBACK_METHODS)[number]['value'];
+
+export function paybackMethodLabel(method: string): string {
+  const found = PAYBACK_METHODS.find((m) => m.value === method);
+  return (found ? found.label : method.replace(/_/g, ' ')).toLowerCase();
+}
+
+export function buildPaybackPayload(input: {
+  method: string;
+  customerId?: string | null;
+  note?: string | null;
+}): { ok: true; payload: Record<string, unknown> } | { ok: false; error: string } {
+  if (!PAYBACK_METHODS.some((m) => m.value === input.method)) {
+    return { ok: false, error: 'Choose a payback method.' };
+  }
+  const customerId = (input.customerId ?? '').trim();
+  if (input.method === 'store_credit' && !customerId) {
+    return { ok: false, error: 'Search and pick a customer before issuing store credit.' };
+  }
+  const note = (input.note ?? '').trim();
+  const payload: Record<string, unknown> = { method: input.method };
+  if (customerId) payload.customer_id = customerId;
+  if (note) payload.note = note;
+  return { ok: true, payload };
+}
+
 /** Formats E.164 US phone numbers like +14045550192 as (404) 555-0192. */
 export function formatPhone(phone: string | null | undefined): string {
   if (!phone) return '';

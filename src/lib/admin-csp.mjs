@@ -58,3 +58,12 @@ export function imageAllowed(url, self = 'https://admin.sunnyandranney.com') {
     return src.pathname.endsWith('/') ? u.pathname.startsWith(src.pathname) : u.pathname === src.pathname;
   });
 }
+
+/**
+ * Vite `build.assetsInlineLimit` callback: never inline compiled JS bundles into HTML
+ * because `ADMIN_CSP` (`script-src 'self'`) blocks inline `<script type="module">` tags.
+ * Non-JS assets return `undefined` so Vite's own default inlining applies.
+ */
+export function neverInlineScripts(filePath) {
+  return /\.m?js$/i.test(filePath) ? false : undefined;
+}

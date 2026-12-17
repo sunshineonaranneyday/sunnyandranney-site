@@ -23,7 +23,7 @@ if (!medusaConfigured(env)) {
       medusaJson<{ purchase_orders: PurchaseOrderSummary[] }>(env, 'purchasing/orders'),
     ]);
     vendors = vendorRes.vendors ?? [];
-    orders = (orderRes.purchase_orders ?? []).filter((o) => o.status !== 'cancelled');
+    orders = (orderRes.purchase_orders ?? []).filter((o) => o.status !== 'cancelled' && o.status !== 'draft');
   } catch (err) {
     if (!(err instanceof MedusaProblem)) throw err;
     problem = err.message;
@@ -101,7 +101,7 @@ if (!medusaConfigured(env)) {
                 <select id="inv-po" name="purchase_order_id">
                   <option value="">Match PO number(s) automatically</option>
                   {orders.map((o) => (
-                    <option value={o.id}>
+                    <option value={o.id} data-vendor-id={o.vendor_id}>
                       {o.display_number} · {o.vendor_name} ({money(o.total_cents)})
                     </option>
                   ))}
@@ -124,7 +124,7 @@ if (!medusaConfigured(env)) {
         <section class="card" id="inv-result" hidden>
           <div class="inv-result-head">
             <div>
-              <h2 id="inv-result-title">2. Matched preview</h2>
+              <h2 id="inv-result-title" tabindex="-1">2. Matched preview</h2>
               <p class="muted" id="inv-result-sub"></p>
             </div>
             <span class="badge" id="inv-status-badge"></span>
@@ -160,57 +160,26 @@ if (!medusaConfigured(env)) {
   .inv-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
   .inv-result-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1rem; }
   .inv-stats { margin-bottom: 1rem; }
-  .small { font-size: 0.85rem; }
 </style>
 
 <script>
   import { toast } from '@/lib/admin/shell';
+  import { money } from '@/lib/buying';
+  import {
+    invoiceImportStatus,
+    splitRecordedInvoices,
+    validateInvoiceImportResponse,
+    type InvoiceImportResponse,
+    type RecordedInvoiceItem,
+  } from '@/lib/invoice-import';
 
-  type MatchedLine = {
-    sku: string | null;
-    description: string;
-    quantity: number;
-    unit_cost_cents: number;
-    line_total_cents: number;
-    purchase_order_id: string | null;
-    purchase_order_number: number | null;
-    po_unit_cost_cents: number | null;
-    match_status: 'matched' | 'cost_differs' | 'unmatched';
-  };
-
-  type ImportResponse = {
-    error?: string;
-    parsed: {
-      source: 'faire' | 'pdf';
-      invoice_number: string | null;
-      invoice_date: string | null;
-      due_date: string | null;
-      po_numbers: number[];
-      vendor_hint: string | null;
-      freight_cents: number;
-      tax_cents: number;
-      discount_cents: number;
-      total_cents: number | null;
-    };
-    purchase_orders: { id: string; number: number; vendor_name: string }[];
-    lines: MatchedLine[];
-    summary: {
-      total_lines: number;
-      matched_lines: number;
-      cost_differs_lines: number;
-      unmatched_lines: number;
-    };
-    recorded_invoices?: {
-      purchase_order_id: string;
-      created: boolean;
-      invoice: { number: string; total_cents: number };
-      cases: unknown[];
-    }[];
-  };
+  const DEFAULT_FILE_NOTE = 'Or paste Faire or vendor invoice text below.';
 
   const form = document.getElementById('inv-form') as HTMLFormElement | null;
   const fileInput = document.getElementById('inv-file') as HTMLInputElement | null;
   const fileNote = document.getElementById('inv-file-note') as HTMLElement | null;
+  const vendorSelect = document.getElementById('inv-vendor') as HTMLSelectElement | null;
+  const poSelect = document.getElementById('inv-po') as HTMLSelectElement | null;
   const errEl = document.getElementById('inv-err') as HTMLElement | null;
   const previewBtn = document.getElementById('inv-preview-btn') as HTMLButtonElement | null;
   const commitBtn = document.getElementById('inv-commit-btn') as HTMLButtonElement | null;
@@ -224,25 +193,62 @@ if (!medusaConfigured(env)) {
   const linesBody = document.getElementById('inv-lines-body') as HTMLTableSectionElement | null;
 
   let cachedPdfBase64: string | null = null;
+  let lastPreviewData: InvoiceImportResponse | null = null;
   let lastPreviewReady = false;
+  let lastCommitted = false;
 
-  const fmtMoney = (cents: number | null | undefined) => {
-    if (cents == null) return '-';
-    const sign = cents < 0 ? '-' : '';
-    return `${sign}$${(Math.abs(cents) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  };
+  const fmtCents = (cents: number | null | undefined) => (cents == null ? '—' : money(cents));
+
+  function setPrimaryAction(commitReady: boolean) {
+    if (!previewBtn || !commitBtn) return;
+    commitBtn.disabled = !commitReady;
+    commitBtn.classList.toggle('btn-primary', commitReady);
+    previewBtn.classList.toggle('btn-primary', !commitReady);
+  }
+
+  function markPreviewStale() {
+    if (!lastPreviewData || lastCommitted) return;
+    lastPreviewReady = false;
+    setPrimaryAction(false);
+    const status = invoiceImportStatus(lastPreviewData, { stale: true });
+    if (resultTitle) resultTitle.textContent = status.title;
+    if (statusBadge) {
+      statusBadge.className = status.badgeClass;
+      statusBadge.textContent = status.badgeText;
+    }
+  }
+
+  function filterPosByVendor() {
+    if (!poSelect || !vendorSelect) return;
+    const vendorId = vendorSelect.value;
+    for (const option of Array.from(poSelect.options)) {
+      if (!option.value) continue;
+      const optVendor = option.dataset.vendorId ?? '';
+      const visible = !vendorId || optVendor === vendorId;
+      option.hidden = !visible;
+      option.disabled = !visible;
+      if (!visible && option.selected) {
+        poSelect.value = '';
+      }
+    }
+  }
+
+  vendorSelect?.addEventListener('change', filterPosByVendor);
+
+  form?.addEventListener('input', markPreviewStale);
+  form?.addEventListener('change', markPreviewStale);
 
   fileInput?.addEventListener('change', () => {
     cachedPdfBase64 = null;
-    lastPreviewReady = false;
-    if (commitBtn) commitBtn.disabled = true;
+    markPreviewStale();
     const file = fileInput.files?.[0];
     if (!file) {
-      if (fileNote) fileNote.textContent = 'Or paste Faire or vendor invoice text below.';
+      if (fileNote) fileNote.textContent = DEFAULT_FILE_NOTE;
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
       if (errEl) errEl.textContent = 'PDF must be 10 MB or smaller.';
+      if (fileNote) fileNote.textContent = DEFAULT_FILE_NOTE;
       fileInput.value = '';
       return;
     }
@@ -307,62 +313,77 @@ if (!medusaConfigured(env)) {
     statsEl.appendChild(card);
   }
 
-  function renderResult(data: ImportResponse, committed: boolean) {
+  function appendRecordedList(parent: HTMLElement, prefix: string, items: RecordedInvoiceItem[]) {
+    const span = document.createElement('span');
+    span.textContent = prefix;
+    parent.appendChild(span);
+    items.forEach((item, idx) => {
+      if (idx > 0) parent.appendChild(document.createTextNode(', '));
+      const a = document.createElement('a');
+      a.href = `/admin/buying/${encodeURIComponent(item.purchase_order_id)}/`;
+      a.textContent = `${item.invoice.number} (${money(item.invoice.total_cents)})`;
+      parent.appendChild(a);
+      if (item.cases.length > 0) {
+        parent.appendChild(document.createTextNode(` [${item.cases.length} cost variance case${item.cases.length === 1 ? '' : 's'}]`));
+      }
+    });
+  }
+
+  function renderResult(data: InvoiceImportResponse, committed: boolean) {
     if (!resultEl || !statsEl || !linesBody) return;
     resultEl.hidden = false;
-    const canCommit =
-      !committed &&
-      Boolean(data.parsed.invoice_number) &&
-      data.purchase_orders.length > 0 &&
-      data.summary.total_lines > 0 &&
-      data.summary.unmatched_lines === 0;
-    lastPreviewReady = canCommit;
-    if (commitBtn) commitBtn.disabled = !canCommit;
+    lastPreviewData = data;
+    lastCommitted = committed;
+    const status = invoiceImportStatus(data, { committed });
+    lastPreviewReady = status.canCommit;
+    setPrimaryAction(status.canCommit);
 
-    if (resultTitle) {
-      resultTitle.textContent = committed ? 'Vendor invoice recorded' : '2. Matched preview';
-    }
+    if (resultTitle) resultTitle.textContent = status.title;
     if (resultSub) {
       const pos = data.purchase_orders.map((po) => `PO-${po.number} (${po.vendor_name})`).join(', ') || 'No PO matched yet';
       resultSub.textContent = `Invoice ${data.parsed.invoice_number ?? '(not found)'} · ${data.parsed.source.toUpperCase()} · ${pos}`;
     }
     if (statusBadge) {
-      if (committed) {
-        statusBadge.className = 'badge badge-approved';
-        statusBadge.textContent = 'Recorded';
-      } else if (canCommit) {
-        statusBadge.className = 'badge badge-approved';
-        statusBadge.textContent = 'Ready to record';
-      } else {
-        statusBadge.className = 'badge badge-pending';
-        statusBadge.textContent = data.summary.unmatched_lines > 0 ? `${data.summary.unmatched_lines} unmatched` : 'Needs PO or invoice #';
-      }
+      statusBadge.className = status.badgeClass;
+      statusBadge.textContent = status.badgeText;
     }
 
+    const recordedDate = data.recorded_invoices?.[0]?.invoice?.invoice_date ?? null;
+    const invoiceDateValue = data.parsed.invoice_date ?? recordedDate ?? 'Not found';
+    const invoiceDateNote = data.parsed.due_date
+      ? `Due ${data.parsed.due_date}`
+      : data.parsed.invoice_date
+        ? 'No due date parsed'
+        : 'No invoice date parsed';
+
     statsEl.replaceChildren();
-    addStat('Invoice total', fmtMoney(data.parsed.total_cents), `Freight ${fmtMoney(data.parsed.freight_cents)} · Tax ${fmtMoney(data.parsed.tax_cents)}`);
-    addStat('Invoice date', data.parsed.invoice_date ?? 'Today', data.parsed.due_date ? `Due ${data.parsed.due_date}` : 'No due date parsed');
-    addStat('Matched lines', `${data.summary.matched_lines + data.summary.cost_differs_lines} / ${data.summary.total_lines}`, `${data.summary.cost_differs_lines} with cost difference`, data.summary.cost_differs_lines > 0);
-    addStat('Unmatched lines', String(data.summary.unmatched_lines), data.summary.unmatched_lines > 0 ? 'Match every line before recording' : 'All lines matched', data.summary.unmatched_lines > 0);
+    addStat('Invoice total', fmtCents(data.parsed.total_cents), `Freight ${money(data.parsed.freight_cents)} · Tax ${money(data.parsed.tax_cents)}`);
+    addStat('Invoice date', invoiceDateValue, invoiceDateNote);
+    addStat(
+      'Matched lines',
+      `${data.summary.matched_lines + data.summary.cost_differs_lines} / ${data.summary.total_lines}`,
+      `${data.summary.cost_differs_lines} with cost difference`,
+      data.summary.cost_differs_lines > 0,
+    );
+    addStat(
+      'Unmatched lines',
+      String(data.summary.unmatched_lines),
+      data.summary.unmatched_lines > 0 ? 'Match every line before recording' : 'All lines matched',
+      data.summary.unmatched_lines > 0,
+    );
 
     if (recordedBanner) {
-      const rec = data.recorded_invoices ?? [];
-      if (committed && rec.length > 0) {
+      const { created, alreadyRecorded } = splitRecordedInvoices(data.recorded_invoices);
+      if (committed && (created.length > 0 || alreadyRecorded.length > 0)) {
         recordedBanner.hidden = false;
         recordedBanner.replaceChildren();
-        const span = document.createElement('span');
-        span.textContent = `Recorded ${rec.length} vendor invoice${rec.length === 1 ? '' : 's'}: `;
-        recordedBanner.appendChild(span);
-        rec.forEach((item, idx) => {
-          if (idx > 0) recordedBanner.appendChild(document.createTextNode(', '));
-          const a = document.createElement('a');
-          a.href = `/admin/buying/${encodeURIComponent(item.purchase_order_id)}/`;
-          a.textContent = `${item.invoice.number} (${fmtMoney(item.invoice.total_cents)})`;
-          recordedBanner.appendChild(a);
-          if (item.cases.length > 0) {
-            recordedBanner.appendChild(document.createTextNode(` [${item.cases.length} cost variance case${item.cases.length === 1 ? '' : 's'}]`));
-          }
-        });
+        if (created.length > 0) {
+          appendRecordedList(recordedBanner, `Recorded ${created.length} vendor invoice${created.length === 1 ? '' : 's'}: `, created);
+        }
+        if (alreadyRecorded.length > 0) {
+          if (created.length > 0) recordedBanner.appendChild(document.createTextNode(' · '));
+          appendRecordedList(recordedBanner, 'Already recorded: ', alreadyRecorded);
+        }
       } else {
         recordedBanner.hidden = true;
       }
@@ -372,7 +393,7 @@ if (!medusaConfigured(env)) {
     for (const line of data.lines) {
       const tr = document.createElement('tr');
       const tdSku = document.createElement('td');
-      tdSku.textContent = line.sku ?? '-';
+      tdSku.textContent = line.sku ?? '—';
       const tdDesc = document.createElement('td');
       tdDesc.textContent = line.description;
       const tdQty = document.createElement('td');
@@ -380,10 +401,10 @@ if (!medusaConfigured(env)) {
       tdQty.textContent = String(line.quantity);
       const tdCost = document.createElement('td');
       tdCost.className = 'num';
-      tdCost.textContent = fmtMoney(line.unit_cost_cents);
+      tdCost.textContent = money(line.unit_cost_cents);
       const tdPoCost = document.createElement('td');
       tdPoCost.className = 'num';
-      tdPoCost.textContent = fmtMoney(line.po_unit_cost_cents);
+      tdPoCost.textContent = fmtCents(line.po_unit_cost_cents);
       const tdPo = document.createElement('td');
       if (line.purchase_order_id && line.purchase_order_number != null) {
         const a = document.createElement('a');
@@ -391,7 +412,7 @@ if (!medusaConfigured(env)) {
         a.textContent = `PO-${line.purchase_order_number}`;
         tdPo.appendChild(a);
       } else {
-        tdPo.textContent = '-';
+        tdPo.textContent = '—';
       }
       const tdMatch = document.createElement('td');
       const badge = document.createElement('span');
@@ -415,6 +436,8 @@ if (!medusaConfigured(env)) {
       tr.appendChild(tdMatch);
       linesBody.appendChild(tr);
     }
+
+    resultTitle?.focus();
   }
 
   async function runImport(commit: boolean) {
@@ -422,6 +445,9 @@ if (!medusaConfigured(env)) {
     if (errEl) errEl.textContent = '';
     previewBtn.disabled = true;
     commitBtn.disabled = true;
+    previewBtn.textContent = commit ? 'Preview & match' : 'Matching...';
+    commitBtn.textContent = commit ? 'Recording...' : 'Record vendor invoice';
+    resultEl?.setAttribute('aria-busy', 'true');
     try {
       const payload = await buildPayload(commit);
       const res = await fetch('/api/admin/medusa/purchasing/invoices/import/', {
@@ -429,21 +455,41 @@ if (!medusaConfigured(env)) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json().catch(() => ({}))) as ImportResponse;
-      if (!res.ok) throw new Error(data.error ?? `Invoice import failed (${res.status}).`);
+      const raw = await res.json().catch(() => null);
+      if (!res.ok) {
+        const errMsg = raw && typeof raw === 'object' && 'error' in raw && typeof raw.error === 'string'
+          ? raw.error
+          : `Invoice import failed (${res.status}).`;
+        throw new Error(errMsg);
+      }
+      const data = validateInvoiceImportResponse(raw);
+      if (!data) {
+        throw new Error("Medusa sent back an invoice preview this page can't read.");
+      }
       renderResult(data, commit);
       if (commit) {
-        toast('Vendor invoice recorded.');
+        const { created, alreadyRecorded } = splitRecordedInvoices(data.recorded_invoices);
+        if (created.length === 0 && alreadyRecorded.length > 0) {
+          toast('That vendor invoice was already recorded.');
+        } else if (alreadyRecorded.length > 0) {
+          toast(`Recorded ${created.length} new invoice(s); ${alreadyRecorded.length} already existed.`);
+        } else {
+          toast('Vendor invoice recorded.');
+        }
       } else {
-        toast(data.summary.unmatched_lines === 0 ? 'All invoice lines matched.' : `${data.summary.unmatched_lines} line(s) unmatched.`);
+        const st = invoiceImportStatus(data);
+        toast(st.canCommit ? 'All invoice lines matched.' : st.badgeText);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Something went wrong.';
       if (errEl) errEl.textContent = msg;
       toast(msg, 'error');
-      commitBtn.disabled = !lastPreviewReady;
+      setPrimaryAction(lastPreviewReady);
     } finally {
       previewBtn.disabled = false;
+      previewBtn.textContent = 'Preview & match';
+      commitBtn.textContent = 'Record vendor invoice';
+      resultEl?.removeAttribute('aria-busy');
     }
   }
 
@@ -459,11 +505,14 @@ if (!medusaConfigured(env)) {
 
   clearBtn?.addEventListener('click', () => {
     form?.reset();
+    filterPosByVendor();
     cachedPdfBase64 = null;
+    lastPreviewData = null;
     lastPreviewReady = false;
-    if (commitBtn) commitBtn.disabled = true;
+    lastCommitted = false;
+    setPrimaryAction(false);
     if (errEl) errEl.textContent = '';
-    if (fileNote) fileNote.textContent = 'Or paste Faire or vendor invoice text below.';
+    if (fileNote) fileNote.textContent = DEFAULT_FILE_NOTE;
     if (resultEl) resultEl.hidden = true;
   });
 </script>
