@@ -33,6 +33,9 @@ export interface RegisterStaffMember {
   active: boolean;
   has_pin: boolean;
   has_approval_code: boolean;
+  avatar_url?: string | null;
+  has_custom_avatar?: boolean;
+  has_website_avatar?: boolean;
 }
 
 export interface DirectoryUser {
@@ -148,8 +151,11 @@ export async function medusaJson<T>(env: MedusaEnv, path: string, init: Paramete
   return body as T;
 }
 
-export async function listRegisterStaff(env: MedusaEnv): Promise<RegisterStaffMember[]> {
-  const res = await medusaJson<{ staff: RegisterStaffMember[] }>(env, 'register-staff');
+export async function listRegisterStaff(
+  env: MedusaEnv,
+  init: { signal?: AbortSignal } = {},
+): Promise<RegisterStaffMember[]> {
+  const res = await medusaJson<{ staff: RegisterStaffMember[] }>(env, 'register-staff', { signal: init.signal });
   return (res.staff ?? []).filter((person) => person.active);
 }
 

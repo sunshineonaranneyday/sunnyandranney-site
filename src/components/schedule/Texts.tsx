@@ -2,17 +2,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { formatUsPhone, normalizeUsPhone } from '@/lib/schedule/texts.mjs';
 import type { PersonTexts, TextRecord } from '@/lib/schedule/texting';
-import { firstName, initials, type Person, type WeekState } from './model';
+import { firstName, type Person, type WeekState } from './model';
 import { Sheet } from './Panels';
-import { Icon } from './parts';
-
-function Avatar({ person }: { person: Pick<Person, 'name' | 'color'> }) {
-  return (
-    <span class={`s-avatar c${person.color}`} aria-hidden="true">
-      {initials(person.name)}
-    </span>
-  );
-}
+import { Icon, PersonAvatar } from './parts';
 
 /** "Nov 9" from "2026-11-09". */
 function shortDate(date: string): string {
@@ -89,7 +81,7 @@ export function PublishTexts({ state, onManage }: { state: WeekState; onManage: 
           return (
             <li key={p.id}>
               <div class="tx-who">
-                <Avatar person={p} />
+                <PersonAvatar size={24} person={p} />
                 <strong>{firstName(p.name)}</strong>
                 {plan.reason === 'update' && <span class="tx-tag">Changed</span>}
                 <span class="tx-number">{formatUsPhone(texts.people[p.id].signup?.phone ?? '')}</span>
@@ -260,7 +252,7 @@ export function TextsPanel({
           return (
             <li key={p.id} class={isEditing ? 'is-editing' : ''}>
               <div class="tx-row">
-                <Avatar person={p} />
+                <PersonAvatar size={24} person={p} />
                 <div class="cal-what">
                   <strong>{p.name}</strong>
                   {signup ? (

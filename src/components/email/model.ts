@@ -264,6 +264,8 @@ export interface TestPerson {
   name: string;
   email: string;
   you?: boolean;
+  avatarUrl?: string | null;
+  avatarUrl2x?: string | null;
 }
 
 // ── The sale form ──────────────────────────────────────────────────────────

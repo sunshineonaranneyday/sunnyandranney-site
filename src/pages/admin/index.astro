@@ -2,8 +2,10 @@
 export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
+import StaffAvatar from '@/components/admin/StaffAvatar.astro';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { loadToday } from '@/lib/admin/today.mjs';
-import { initials, svg, tone } from '@/lib/admin-ui';
+import { svg } from '@/lib/admin-ui';
 import { STORE_TIME_ZONE, workweekStart, localDate, utcToLocalInput } from '@/lib/time-clock/hours.mjs';
 import { emailNeeds, emailToWorkOn, sendLabel, thisWeeksSend } from '@/lib/sunny-side/special.mjs';
 import { getWeek, wentOut } from '@/lib/sunny-side/week-store.mjs';
@@ -16,7 +18,8 @@ if (!admin) return new Response('Not authorized', { status: 403 });
 if (admin.role !== 'manager') return Astro.redirect('/admin/clock/', 302);
 
 const now = new Date().toISOString();
-const t = await loadToday(Astro.locals.runtime.env.DB, { now, myEmail: admin.email });
+const env = Astro.locals.runtime.env;
+const [t, avatars] = await Promise.all([loadToday(env.DB, { now, myEmail: admin.email }), loadStaffAvatars(env)]);
 
 // The email to work on (the same one the email page opens on) needs its sale and its products.
 // If the check itself fails, Today still loads without it.
@@ -468,9 +471,11 @@ const medusaReady = medusaConfigured(Astro.locals.runtime.env);
           <p class="panel-empty">Nobody is scheduled or clocked in yet today.</p>
         ) : (
           <ul class="floor">
-            {t.floor.map((p: { staffId: string; name: string; shift: { start_min: number | null; end_min: number | null } | null; status: { kind: string; minutes?: number; in?: number; out?: number | null; unscheduled?: boolean } }) => (
+            {t.floor.map((p: { staffId: string; name: string; shift: { start_min: number | null; end_min: number | null } | null; status: { kind: string; minutes?: number; in?: number; out?: number | null; unscheduled?: boolean } }) => {
+              const av = avatars.forPerson({ id: p.staffId, name: p.name }, { px: 32 });
+              return (
               <li>
-                <span class="avatar" data-tone={tone(p.name)}>{initials(p.name)}</span>
+                <StaffAvatar name={p.name} photo={av.url} photo2x={av.url2x} px={32} />
                 <a class="floor-name" href={`/admin/staff/${encodeURIComponent(p.staffId)}/`}>{p.name}</a>
                 <span class:list={['floor-status', `is-${p.status.kind}`]}>
                   {p.status.kind === 'working' && `In since ${minLabel(p.status.in!)}`}
@@ -480,7 +485,8 @@ const medusaReady = medusaConfigured(Astro.locals.runtime.env);
                   {p.status.kind === 'done' && `Done ${minLabel(p.status.in!)}–${minLabel(p.status.out!)}`}
                 </span>
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
       </section>
@@ -494,10 +500,15 @@ const medusaReady = medusaConfigured(Astro.locals.runtime.env);
           <p class="panel-empty">No hours yet this week.</p>
         ) : (
           <ul class="week" style={`--forty: ${fortyAt}`}>
-            {t.week.map((p: { staffId: string; name: string; workedMinutes: number; scheduledMinutes: number; projectedMinutes: number; overtimeRisk: boolean }) => (
+            {t.week.map((p: { staffId: string; name: string; workedMinutes: number; scheduledMinutes: number; projectedMinutes: number; overtimeRisk: boolean }) => {
+              const av = avatars.forPerson({ id: p.staffId, name: p.name }, { px: 24 });
+              return (
               <li>
                 <div class="week-row">
-                  <a class="week-name" href={`/admin/staff/${encodeURIComponent(p.staffId)}/`}>{p.name}</a>
+                  <a class="week-name week-person" href={`/admin/staff/${encodeURIComponent(p.staffId)}/`}>
+                    <StaffAvatar name={p.name} photo={av.url} photo2x={av.url2x} px={24} class="avatar-sm" />
+                    <span>{p.name}</span>
+                  </a>
                   <span class:list={['week-hours', { risk: p.overtimeRisk }]}>
                     {p.scheduledMinutes > 0 ? (
                       <>
@@ -514,7 +525,8 @@ const medusaReady = medusaConfigured(Astro.locals.runtime.env);
                   <span class="bar-forty" aria-hidden="true"></span>
                 </div>
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
         {t.week.length > 0 && <p class="week-key"><span class="key-worked"></span>Worked <span class="key-planned"></span>Scheduled <span class="key-forty"></span>40 hours</p>}
@@ -780,6 +792,7 @@ const medusaReady = medusaConfigured(Astro.locals.runtime.env);
   .floor { list-style: none; display: grid; gap: 0.25rem; }
   .floor li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.75rem; padding: 0.375rem 0; }
   .floor .avatar { width: 32px; height: 32px; font-size: 0.75rem; }
+  .week-person { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 0; }
   .floor-name, .week-name { font-weight: 600; color: var(--ink); text-decoration: none; }
   .floor-status { font-size: 0.8125rem; font-weight: 600; color: var(--ink-3); font-variant-numeric: tabular-nums; text-align: right; }
   .floor-status.is-working { color: var(--sage); }

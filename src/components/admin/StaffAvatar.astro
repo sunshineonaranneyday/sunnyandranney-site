@@ -1,0 +1,31 @@
+---
+import { initials, tone } from '@/lib/admin-ui';
+
+interface Props extends astroHTML.JSX.HTMLAttributes {
+  name: string;
+  photo?: string | null;
+  photo2x?: string | null;
+  px?: number;
+  priority?: boolean;
+  class?: string;
+  id?: string;
+}
+
+const { name, photo, photo2x, px = 36, priority = false, class: className = '', id, ...rest } = Astro.props;
+---
+
+<span class:list={['avatar', className]} id={id} data-tone={tone(name)} aria-hidden="true" {...rest}>
+  <span class="avatar-initials">{initials(name)}</span>
+  {photo && (
+    <img
+      class="avatar-img"
+      src={photo}
+      srcset={photo2x ? `${photo} 1x, ${photo2x} 2x` : undefined}
+      alt=""
+      width={px}
+      height={px}
+      loading={priority ? 'eager' : 'lazy'}
+      decoding="async"
+    />
+  )}
+</span>

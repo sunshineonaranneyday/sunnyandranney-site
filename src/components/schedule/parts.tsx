@@ -12,7 +12,37 @@ import {
   shiftShort,
   TIME_OFF_LABELS,
 } from '@/lib/schedule/core.mjs';
-import type { Cell, Hours } from './model';
+import { initials, type Cell, type Hours, type Person } from './model';
+
+export function PersonAvatar({
+  person,
+  size = 32,
+}: {
+  person: Pick<Person, 'name' | 'color' | 'avatarUrl' | 'avatarUrl2x'>;
+  size?: number;
+}) {
+  const [broken, setBroken] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <span class={`s-avatar c${person.color}`} aria-hidden="true">
+      {initials(person.name)}
+      {person.avatarUrl && !broken && (
+        <img
+          class={loaded ? 'loaded' : undefined}
+          src={person.avatarUrl}
+          srcSet={person.avatarUrl2x ? `${person.avatarUrl} 1x, ${person.avatarUrl2x} 2x` : undefined}
+          alt=""
+          width={size}
+          height={size}
+          loading="lazy"
+          decoding="async"
+          onLoad={() => setLoaded(true)}
+          onError={() => setBroken(true)}
+        />
+      )}
+    </span>
+  );
+}
 
 // ─── One cell ────────────────────────────────────────────────
 

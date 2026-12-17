@@ -1,6 +1,6 @@
 ---
 import type { AdminRole } from '@/lib/admin-auth';
-import { loadAdminAvatar } from '@/lib/admin/avatar.mjs';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { ICONS, SIDEBAR, allLinks, currentHref as findCurrentHref, navFor, viewFor } from '@/lib/admin/nav.mjs';
 import { loadNavStatus } from '@/lib/admin/nav-status.mjs';
 
@@ -19,14 +19,14 @@ const nav = navFor(view);
 const { sections } = nav;
 const links = allLinks(nav);
 const currentHref = findCurrentHref(path, links);
-// Work waiting on each link (managers only), and the signed-in person's CF photo from SOARD_DB.
+// Work waiting on each link (managers only), and the signed-in person's photo via the unified avatar directory.
 const env = Astro.locals.runtime?.env;
 const [marks, who] = await Promise.all([
   role === 'manager' && admin && env?.DB
     ? loadNavStatus(env.DB, { now: new Date().toISOString(), myEmail: admin.email })
     : Promise.resolve({} as Awaited<ReturnType<typeof loadNavStatus>>),
   admin && role !== 'kiosk'
-    ? loadAdminAvatar(env?.SOARD_DB, admin.email, { db: env?.DB })
+    ? loadStaffAvatars(env).then((dir) => dir.forSignedInEmail(admin.email, { px: 56 }))
     : Promise.resolve(null),
 ]);
 const whoInitials = who?.initials || admin?.email.slice(0, 1).toUpperCase() || '';
@@ -970,6 +970,8 @@ const icon = (name: string) =>
   .stat-accent .stat-label { color: var(--ink-2); }
 
   .avatar {
+    position: relative;
+    overflow: hidden;
     display: inline-grid;
     place-items: center;
     width: 36px;
@@ -983,6 +985,22 @@ const icon = (name: string) =>
     color: var(--ink-2);
     box-shadow: inset 0 0 0 1px var(--line);
   }
+  .avatar-sm { width: 24px; height: 24px; font-size: 0.625rem; }
+  .avatar-md { width: 28px; height: 28px; font-size: 0.6875rem; }
+  .avatar-lg { width: 48px; height: 48px; font-size: 1rem; }
+  .avatar-xl { width: 56px; height: 56px; font-size: 1.125rem; }
+  .avatar-img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 50%;
+    opacity: 0;
+    transition: opacity 0.15s var(--ease);
+  }
+  .avatar-img.loaded { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .avatar-img { transition: none; } }
   .avatar[data-tone='0'] { background: var(--gold-soft); color: var(--ink); }
   .avatar[data-tone='1'] { background: var(--sage-soft); color: var(--sage); }
   .avatar[data-tone='2'] { background: var(--teal-soft); color: var(--teal); }
