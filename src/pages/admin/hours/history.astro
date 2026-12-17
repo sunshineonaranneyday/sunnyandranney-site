@@ -3,7 +3,7 @@ export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
 import StaffAvatar from '@/components/admin/StaffAvatar.astro';
-import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { svg } from '@/lib/admin-ui';
 import { STORE_TIME_ZONE, addDays, isIsoDate, localDate } from '@/lib/time-clock/hours.mjs';
 import { gustoHistory, listStaff } from '@/lib/time-clock/store';
@@ -24,7 +24,6 @@ const [{ records, truncated }, staff, avatars] = await Promise.all([
   loadStaffAvatars(env),
 ]);
 const staffByUuid = new Map(staff.map((person) => [person.gusto_employee_uuid, person]));
-const activeNames = staff.map((person) => person.display_name);
 
 const dateLabel = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 const timeLabel = new Intl.DateTimeFormat('en-US', { timeZone: STORE_TIME_ZONE, hour: 'numeric', minute: '2-digit' });
@@ -84,7 +83,7 @@ const totalHours = records.reduce((sum, record) => sum + (record.hours ?? 0), 0)
                 const empName = record.employee_name ?? matched?.display_name ?? 'Unknown';
                 const av = avatars.forPerson(
                   { id: matched?.id, name: empName, email: matched?.email ?? null },
-                  { activeNames, px: 28 },
+                  { px: 28 },
                 );
                 return (
                 <tr>

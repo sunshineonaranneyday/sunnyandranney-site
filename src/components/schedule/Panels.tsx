@@ -9,7 +9,7 @@ import {
   TIME_OFF_LABELS,
   weekRangeLabel,
 } from '@/lib/schedule/core.mjs';
-import { durationLabel, formatPublished, initials, type Alert, type Hours, type Person, type WeekState } from './model';
+import { durationLabel, formatPublished, type Alert, type Hours, type Person, type WeekState } from './model';
 import { Icon, PersonAvatar } from './parts';
 
 // ─── Side sheet ──────────────────────────────────────────────
@@ -62,10 +62,6 @@ export function Sheet({
       </div>
     </dialog>
   );
-}
-
-function Avatar({ person }: { person: Pick<Person, 'name' | 'color' | 'avatarUrl' | 'avatarUrl2x'> }) {
-  return <PersonAvatar person={person} />;
 }
 
 // ─── Time off ────────────────────────────────────────────────
@@ -131,7 +127,7 @@ export function TimeOffPanel({
     const person = byId.get(r.staffId);
     return (
       <li key={`${r.staffId}${r.from}`} class="timeoff-row">
-        {person && <Avatar person={person} />}
+        {person && <PersonAvatar person={person} />}
         <div class="timeoff-what">
           <strong>{person ? person.name : 'Former staff'}</strong>
           <span>
@@ -278,7 +274,7 @@ export function PeoplePanel({
       <ol class="people-list">
         {people.map((p, i) => (
           <li key={p.id}>
-            <Avatar person={p} />
+            <PersonAvatar person={p} />
             <span class="people-name">{p.name}</span>
             <button type="button" class="icon-btn" aria-label={`Move ${p.name} up`} disabled={i === 0} onClick={() => run('up', p.id)}>
               <Icon name="up" />
@@ -394,7 +390,7 @@ export function CalendarPanel({
       <ul class="cal-list">
         {people.map((p) => (
           <li key={p.id}>
-            <Avatar person={p} />
+            <PersonAvatar person={p} />
             <div class="cal-what">
               <strong>{p.name}</strong>
               {p.calendarToken ? (

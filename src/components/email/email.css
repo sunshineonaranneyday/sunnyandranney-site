@@ -721,13 +721,16 @@ dialog.em-focus { width: min(58rem, calc(100vw - 2rem)); max-height: calc(100dvh
    badges (sent, pending, warning), so a clay face read as something wrong with that person. The
    ink check is then the only mark on the list. */
 .em-avatar-face {
-  position: relative; overflow: hidden;
+  overflow: hidden;
   background: var(--sunk); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line);
   transition: transform 140ms var(--em-ease) 120ms;
 }
 .em-avatar-face img {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%;
+  opacity: 0; transition: opacity 0.15s var(--ease);
 }
+.em-avatar-face img.loaded { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .em-avatar-face img { transition: none; } }
 .em-avatar-back { background: var(--ink); color: #fff; transform: scaleX(0); transition: transform 120ms cubic-bezier(0.4, 0, 1, 1); }
 .em-person-card:has(input:checked) .em-avatar-face { transform: scaleX(0); transition: transform 120ms cubic-bezier(0.4, 0, 1, 1); }
 .em-person-card:has(input:checked) .em-avatar-back { transform: none; transition: transform 140ms var(--em-ease) 120ms; }

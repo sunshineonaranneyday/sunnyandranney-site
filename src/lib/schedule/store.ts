@@ -10,7 +10,7 @@ import {
   weekDates,
 } from '@/lib/schedule/core.mjs';
 import { readTexting, textsState, type TextsState } from '@/lib/schedule/texting';
-import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { addDays, localDate, utcToLocalInput, workweekStart } from '@/lib/time-clock/hours.mjs';
 
 // ─── Types shared with the page ─────────────────────────────
@@ -210,7 +210,7 @@ export async function loadWeek(
   const nowMinutes = Number(nowLocal.slice(11, 13)) * 60 + Number(nowLocal.slice(14, 16));
   const historyFrom = addDays(weekStart, -56);
 
-  const [peopleRows, cellRows, storeHours, texting, batch] = await Promise.all([
+  const [peopleRows, cellRows, storeHours, texting, batch, avatars] = await Promise.all([
     readPeople(db),
     readCells(db, weekStart, weekEnd),
     readStoreHours(db),
@@ -246,6 +246,7 @@ export async function loadWeek(
         )
         .bind(weekStart, weekEnd, weekStart),
     ]),
+    loadStaffAvatars(options.env ? { DB: db, ...options.env } : { DB: db }),
   ]);
 
   const [daysRes, weekRes, historyRes, clockRes, clockAnyRes, timeOffRes, effortRes] = batch;
@@ -268,8 +269,6 @@ export async function loadWeek(
   }
 
   const withCells = new Set(cells.map((c) => c.staffId));
-  const avatars = await loadStaffAvatars(options.env);
-  const activeNames = peopleRows.filter((r) => r.active === 1).map((r) => r.display_name);
   const people: Person[] = [];
   const others: WeekState['others'] = [];
   peopleRows.forEach((row) => {
@@ -277,7 +276,7 @@ export async function loadWeek(
     if (onSchedule || withCells.has(row.id)) {
       const av = avatars.forPerson(
         { id: row.id, name: row.display_name, email: row.email },
-        { activeNames, px: 32 },
+        { px: 32 },
       );
       people.push({
         id: row.id,

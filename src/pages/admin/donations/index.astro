@@ -3,7 +3,7 @@ export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
 import StaffAvatar from '@/components/admin/StaffAvatar.astro';
-import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { svg } from '@/lib/admin-ui';
 import { money } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
@@ -124,9 +124,6 @@ if (!problem) {
     problem = err.message;
   }
 }
-const activeNames = [
-  ...new Set([...dbStaff.map((s) => s.display_name), ...(data?.giving?.by_cashier ?? []).map((c) => c.name)]),
-];
 
 const shift = (m: string, by: number) => {
   const [y, n] = m.split('-').map(Number);
@@ -309,7 +306,7 @@ const short = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', m
                       const matched = staffById.get(c.staff_id);
                       const av = avatars.forPerson(
                         { id: c.staff_id, name: c.name, email: matched?.email ?? null },
-                        { activeNames, px: 36 },
+                        { px: 36 },
                       );
                       return (
                       <tr>

@@ -3,7 +3,7 @@ export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
 import StaffAvatar from '@/components/admin/StaffAvatar.astro';
-import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { loadToday } from '@/lib/admin/today.mjs';
 import { svg } from '@/lib/admin-ui';
 import { STORE_TIME_ZONE, workweekStart, localDate, utcToLocalInput } from '@/lib/time-clock/hours.mjs';
@@ -20,7 +20,6 @@ if (admin.role !== 'manager') return Astro.redirect('/admin/clock/', 302);
 const now = new Date().toISOString();
 const env = Astro.locals.runtime.env;
 const [t, avatars] = await Promise.all([loadToday(env.DB, { now, myEmail: admin.email }), loadStaffAvatars(env)]);
-const todayNames = [...new Set([...t.floor.map((p: { name: string }) => p.name), ...t.week.map((p: { name: string }) => p.name)])];
 
 // The email to work on (the same one the email page opens on) needs its sale and its products.
 // If the check itself fails, Today still loads without it.
@@ -473,7 +472,7 @@ const medusaReady = medusaConfigured(Astro.locals.runtime.env);
         ) : (
           <ul class="floor">
             {t.floor.map((p: { staffId: string; name: string; shift: { start_min: number | null; end_min: number | null } | null; status: { kind: string; minutes?: number; in?: number; out?: number | null; unscheduled?: boolean } }) => {
-              const av = avatars.forPerson({ id: p.staffId, name: p.name }, { activeNames: todayNames, px: 32 });
+              const av = avatars.forPerson({ id: p.staffId, name: p.name }, { px: 32 });
               return (
               <li>
                 <StaffAvatar name={p.name} photo={av.url} photo2x={av.url2x} px={32} />
@@ -502,7 +501,7 @@ const medusaReady = medusaConfigured(Astro.locals.runtime.env);
         ) : (
           <ul class="week" style={`--forty: ${fortyAt}`}>
             {t.week.map((p: { staffId: string; name: string; workedMinutes: number; scheduledMinutes: number; projectedMinutes: number; overtimeRisk: boolean }) => {
-              const av = avatars.forPerson({ id: p.staffId, name: p.name }, { activeNames: todayNames, px: 24 });
+              const av = avatars.forPerson({ id: p.staffId, name: p.name }, { px: 24 });
               return (
               <li>
                 <div class="week-row">

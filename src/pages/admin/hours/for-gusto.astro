@@ -3,7 +3,7 @@ export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
 import StaffAvatar from '@/components/admin/StaffAvatar.astro';
-import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { svg } from '@/lib/admin-ui';
 import { liveGusto } from '@/lib/gusto/client.mjs';
 import { GustoError } from '@/lib/gusto/oauth.mjs';
@@ -111,10 +111,7 @@ const hours = (minutes: number) => (minutes / 60).toFixed(2);
             </thead>
             <tbody>
               {summary.people.map((person) => {
-                const av = avatars.forPerson(
-                  { name: person.name },
-                  { activeNames: summary.people.map((p) => p.name), px: 28 },
-                );
+                const av = avatars.forPerson({ name: person.name }, { px: 28 });
                 return (
                 <tr>
                   <td>

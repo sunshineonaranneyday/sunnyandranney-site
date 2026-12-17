@@ -5,7 +5,7 @@ import EmailApp from '@/components/email/EmailApp';
 import type { AppProps } from '@/components/email/model';
 import '@/components/email/email.css';
 import AdminBase from '@/layouts/AdminBase.astro';
-import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { EXTRA_WITHIN_DAYS, STORE_TIERS, USUAL_PERCENT, sendLabel, usualEnds } from '@/lib/sunny-side/special.mjs';
 import { eventsFrom } from '@/lib/sunny-side/event-store.mjs';
 import { extrasAhead, pastWeeks, setKit, weekToWorkOn } from '@/lib/sunny-side/week-store.mjs';

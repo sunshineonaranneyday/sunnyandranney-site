@@ -3,7 +3,7 @@ export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
 import StaffAvatar from '@/components/admin/StaffAvatar.astro';
-import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { liveGusto } from '@/lib/gusto/client.mjs';
 import {
   listRegisterStaff,
@@ -37,8 +37,10 @@ const [gusto, everyone, registerResult] = await Promise.all([
 const registerStaff = registerResult.list;
 const registerError = registerResult.error;
 const registerLoaded = hasMedusa && !registerError;
-const avatars = await loadStaffAvatars(env, { registerStaff });
-const activeStaffNames = everyone.filter((p) => p.active).map((p) => p.display_name);
+const avatars = await loadStaffAvatars(env, {
+  registerStaff,
+  activeStaff: everyone.filter((p) => p.active).map((p) => ({ id: p.id, display_name: p.display_name, email: p.email })),
+});
 const registerByStaffId = new Map(registerStaff.map((person) => [person.staff_id, person]));
 const everyoneIds = new Set(everyone.map((person) => person.id));
 const allStaffEmails = everyone
@@ -60,7 +62,7 @@ const staffRows = staff.map((person) => {
   const needPin = needsAnyPin(person, reg, registerLoaded);
   const avatar = avatars.forPerson(
     { id: person.id, name: person.display_name, email: person.email },
-    { activeNames: activeStaffNames, px: 36 },
+    { px: 36 },
   );
   return {
     person,
@@ -354,7 +356,7 @@ const counts = {
                 const lockedOwner = reg.role === 'owner' && !isOwner;
                 const regAvatar = avatars.forPerson(
                   { id: reg.staff_id, name: reg.display_name },
-                  { activeNames: activeStaffNames, px: 36 },
+                  { px: 36 },
                 );
                 return (
                   <tr>
@@ -449,9 +451,9 @@ const counts = {
         </div>
       </div>
       <div class="field" id="staff-avatar-field" hidden>
-        <label>Photo</label>
+        <span class="field-heading">Photo</span>
         <div class="staff-avatar-row">
-          <span class="avatar staff-modal-avatar" id="staff-modal-avatar" aria-hidden="true">
+          <span class="avatar avatar-lg" id="staff-modal-avatar" aria-hidden="true">
             <span class="avatar-initials" id="staff-modal-avatar-initials"></span>
           </span>
           <div class="staff-avatar-controls">
@@ -460,7 +462,7 @@ const counts = {
               <button type="button" class="btn btn-small" id="staff-avatar-upload">Upload photo</button>
               <button type="button" class="btn btn-small" id="staff-avatar-clear" hidden>Remove photo</button>
             </div>
-            <p class="field-note" id="staff-avatar-note">Shown in Admin, Time clock, POS, and Warehouse.</p>
+            <p class="field-note" id="staff-avatar-note">Shown across Admin, Time clock, POS, and Warehouse.</p>
           </div>
         </div>
       </div>
@@ -541,8 +543,8 @@ const counts = {
 
 <style>
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .field-heading { display: block; font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-2); margin-bottom: 0.375rem; }
   .staff-avatar-row { display: flex; align-items: center; gap: 0.875rem; }
-  .staff-modal-avatar { width: 48px; height: 48px; font-size: 1rem; }
   .staff-avatar-controls { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
   .staff-avatar-btns { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
@@ -879,7 +881,7 @@ const counts = {
   import { clearStaffAvatar, uploadStaffAvatar } from '@/lib/admin/avatar-upload';
   import { initials, tone } from '@/lib/admin-ui';
   import { post } from '@/lib/time-clock/admin-client';
-  import { refreshParts, toast } from '@/lib/admin/shell';
+  import { refreshParts, toast, watchAvatarImages } from '@/lib/admin/shell';
   import { matchesStaffFilter } from '@/lib/admin/staff-filter.mjs';
 
   const getLive = () => document.querySelector<HTMLElement>('#staff-live');
@@ -1128,8 +1130,8 @@ const counts = {
       img.width = 48;
       img.height = 48;
       img.decoding = 'async';
-      img.addEventListener('error', () => { img.hidden = true; }, { once: true });
       modalAvatar.appendChild(img);
+      watchAvatarImages(modalAvatar);
     }
     avatarUploadBtn.hidden = !canEdit;
     avatarUploadBtn.textContent = url ? 'Change photo' : 'Upload photo';

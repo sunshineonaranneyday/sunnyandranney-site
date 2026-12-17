@@ -3,7 +3,7 @@ export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
 import StaffAvatar from '@/components/admin/StaffAvatar.astro';
-import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { liveGusto } from '@/lib/gusto/client.mjs';
 import { groupPayRuns } from '@/lib/time-clock/gusto-pay.mjs';
 import { STORE_TIME_ZONE, addDays, isIsoDate, localDate } from '@/lib/time-clock/hours.mjs';
@@ -31,7 +31,6 @@ const [gusto, { rows, truncated }, allStaff, avatars] = await Promise.all([
 ]);
 const { runs, uncounted, grossCents, workedHours } = groupPayRuns(rows);
 const staffByName = new Map(allStaff.map((s) => [s.display_name.trim().toLowerCase(), s]));
-const activeNames = [...new Set([...allStaff.map((s) => s.display_name), ...rows.map((r) => r.display_name)])];
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const dollars = (cents: number) => money.format(cents / 100);
@@ -145,7 +144,7 @@ const lastImport = rows.reduce((latest, row) => (row.imported_at > latest ? row.
                     const matchedStaff = staffByName.get(person.display_name.trim().toLowerCase());
                     const av = avatars.forPerson(
                       { id: matchedStaff?.id, name: person.display_name, email: matchedStaff?.email ?? null },
-                      { activeNames, px: 36 },
+                      { px: 36 },
                     );
                     return (
                     <tr>

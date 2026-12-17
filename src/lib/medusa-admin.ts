@@ -148,8 +148,11 @@ export async function medusaJson<T>(env: MedusaEnv, path: string, init: Paramete
   return body as T;
 }
 
-export async function listRegisterStaff(env: MedusaEnv): Promise<RegisterStaffMember[]> {
-  const res = await medusaJson<{ staff: RegisterStaffMember[] }>(env, 'register-staff');
+export async function listRegisterStaff(
+  env: MedusaEnv,
+  init: { signal?: AbortSignal } = {},
+): Promise<RegisterStaffMember[]> {
+  const res = await medusaJson<{ staff: RegisterStaffMember[] }>(env, 'register-staff', { signal: init.signal });
   return (res.staff ?? []).filter((person) => person.active);
 }
 

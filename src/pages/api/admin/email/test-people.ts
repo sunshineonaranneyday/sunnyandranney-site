@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { dbOf, json, readJson, requireRole } from '@/lib/admin-http';
-import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { checkPerson, cleanPerson, testPeople } from '@/lib/sunny-side/testers.mjs';
 import { addPerson, listPeople, removePerson } from '@/lib/sunny-side/test-store.mjs';
 
