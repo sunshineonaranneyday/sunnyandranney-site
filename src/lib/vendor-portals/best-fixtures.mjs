@@ -21,6 +21,29 @@ export const MODEL_ROWS = [
 ];
 export const MODELS = page('Temporarily Turned Off Models', table(MODEL_ROWS));
 
+// Since December 16, 2026: two MODEL | ETA pairs side by side, a blank spacer column between
+// them, and some rows' first cell spanning two columns (colspan="2"), as Best's page has them.
+const td = (text, span = 1) => `<td${span > 1 ? ` colspan="${span}"` : ''}><span>${text}</span></td>`;
+const tr = (...cells) => `<tr>${cells.join('')}</tr>`;
+const five = (a, b, c, d) => tr(td(a), td(b), td(''), td(c), td(d));
+export const MODELS_TWO_PAIRS = page(
+  'Temporarily Turned Off Models',
+  `<table><tbody>${[
+    tr(td('<u>TURNED OFF MODELS:</u>', 5)),
+    five('MODEL', 'ETA', 'MODEL', 'ETA'),
+    five('2908DW', 'Late December', '9820DW/1', 'Late December'),
+    five('2958DW', '', '9820E/1', ''),
+    five('', '', '9820R/1', ''),
+    five('10NZ10', 'Late December', '9830DW/1', ''),
+    five('2978DW', '', '', ''),
+    five('', '', '', ''),
+    five('EBM35LLSC', 'Early January', '', ''),
+    tr(td('S100CI4DW/E/HB', 2), td(''), td('9830E/1'), td('')),
+    five('', '', '', ''),
+    five('PILLOW 5D', '', '', ''),
+  ].join('\n')}</tbody></table>`,
+);
+
 export const FABRICS = page('Temporarily Turned Off Fabric/Bundles', table([
   ['As of 12/14/26, the following fabrics/bundles are out of stock and &quot;TURNED ON/OFF.&quot;'],
   ['', '', '', ''],

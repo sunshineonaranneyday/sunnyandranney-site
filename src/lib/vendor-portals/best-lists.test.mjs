@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DROPPED_COVERS, DROPPED_MODELS, FABRICS, MODEL_ROWS, MODELS, page, paras, table } from './best-fixtures.mjs';
-import { describeRegister, registerLists, describeLists, expandCode, readDroppedCovers, readDroppedModels, readTurnedOffFabrics, readTurnedOffModels } from './best-lists.mjs';
+import { DROPPED_COVERS, DROPPED_MODELS, FABRICS, MODEL_ROWS, MODELS, MODELS_TWO_PAIRS, page, paras, table } from './best-fixtures.mjs';
+import { describeRegister, registerLists, describeLists, tableRows, expandCode, readDroppedCovers, readDroppedModels, readTurnedOffFabrics, readTurnedOffModels } from './best-lists.mjs';
 
 test('expands the styles Best writes together, and leaves other slashes alone', () => {
   assert.deepEqual(expandCode('S100CI4DW/E/HB'), ['S100CI4DW', 'S100CI4E', 'S100CI4HB']);
@@ -23,6 +23,31 @@ test('turned-off models carry their group’s ETA until the next blank row', () 
   assert.equal(eta['PILLOW 5D'], null);
   assert.equal(off.length, 12);
   assert.deepEqual(off.find((m) => m.code === 'S100CI4DW/E/HB').codes, ['S100CI4DW', 'S100CI4E', 'S100CI4HB']);
+});
+
+test('two MODEL | ETA pairs side by side are each read as their own groups', () => {
+  const { off, on, unread } = readTurnedOffModels(MODELS_TWO_PAIRS);
+  assert.deepEqual(unread, []);
+  assert.deepEqual(on, []);
+  const eta = Object.fromEntries(off.map((m) => [m.code, m.eta]));
+  assert.deepEqual(
+    eta,
+    {
+      '2908DW': 'Late December', '2958DW': 'Late December', '10NZ10': 'Late December', '2978DW': 'Late December',
+      EBM35LLSC: 'Early January', 'S100CI4DW/E/HB': 'Early January', 'PILLOW 5D': null,
+      '9820DW/1': 'Late December', '9820E/1': 'Late December', '9820R/1': 'Late December', '9830DW/1': 'Late December',
+      // On a row whose first cell spans two columns: still read as the right side's.
+      '9830E/1': null,
+    },
+  );
+  // A blank left side ends the left group but not the right one; the right's blank row ends its.
+  assert.deepEqual(off.map((m) => m.code), ['2908DW', '2958DW', '10NZ10', '2978DW', 'EBM35LLSC', 'S100CI4DW/E/HB', 'PILLOW 5D', '9820DW/1', '9820E/1', '9820R/1', '9830DW/1', '9830E/1']);
+  const [models] = describeLists([{ key: 'models_off', title: 'Temporarily Turned Off Models', data: readTurnedOffModels(MODELS_TWO_PAIRS) }]);
+  assert.equal(models.lines[0], 'Late December: 2908DW, 2958DW, 10NZ10, 2978DW, 9820DW/1, 9820E/1, 9820R/1, 9830DW/1');
+});
+
+test('a cell spanning columns fills each of them, its text in the first', () => {
+  assert.deepEqual(tableRows(page('x', '<table><tr><td colspan="3">A</td><td>B</td></tr></table>')), [['A', '', '', 'B']]);
 });
 
 test('only the Turned On column means a model is back; a note elsewhere is shown as unread', () => {
