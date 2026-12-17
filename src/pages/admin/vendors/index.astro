@@ -236,6 +236,19 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
         </div>
       </div>
     </fieldset>
+    <fieldset class="login" id="pl" hidden aria-describedby="pl-status">
+      <legend>Price list</legend>
+      <p class="muted hint" id="pl-status">Load the vendor’s price list as they sent it (Excel, CSV or PDF). Each item gets its cost, and the register prices it at cost × 2.2.</p>
+      <div class="login-actions">
+        <label class="btn btn-ghost btn-small file-pick">
+          <input type="file" id="pl-file" accept=".xlsx,.csv,.txt,.pdf" />
+          <span id="pl-file-name">Choose file</span>
+        </label>
+        <button type="button" class="btn btn-ghost btn-small" id="pl-check" disabled>Check it</button>
+        <button type="button" class="btn btn-dark btn-small" id="pl-load" hidden>Load these prices</button>
+      </div>
+      <div role="status" aria-live="polite"><div class="test-result" id="pl-result" hidden></div></div>
+    </fieldset>
     <div class="field"><label for="v-notes">Notes</label><textarea id="v-notes" rows="2"></textarea></div>
     <label class="check"><input type="checkbox" id="v-active" checked /> We still buy from them</label>
     <div class="dialog-actions">
@@ -346,6 +359,7 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
     (document.getElementById('l-test-note') as HTMLElement).hidden = !testButton || testButton.hidden;
     showLastCheck(testButton && !testButton.hidden ? login : undefined);
     (document.getElementById('l-confirm') as HTMLElement).hidden = true;
+    resetPriceList(v);
     dialog.showModal();
     (v ? $('v-lead') : $('v-name')).focus();
   }
@@ -573,6 +587,94 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
       button.disabled = false;
     }
   });
+
+  // Price list: check what the file would price, then load it.
+  const plBox = document.getElementById('pl') as HTMLElement;
+  const plFile = document.getElementById('pl-file') as HTMLInputElement;
+  const plFileName = document.getElementById('pl-file-name') as HTMLElement;
+  const plCheck = document.getElementById('pl-check') as HTMLButtonElement;
+  const plLoad = document.getElementById('pl-load') as HTMLButtonElement;
+  const plResult = document.getElementById('pl-result') as HTMLElement;
+  let plCode = '';
+  let plName = '';
+  type PriceListAnswer = {
+    error?: string; saved?: boolean; listed?: number; priced?: number; skipped_rows?: number;
+    columns?: { item: string; cost: string | null; map: string | null; grades: string[] } | null;
+    not_in_catalog?: { count: number; skus: string[] }; still_unpriced?: { count: number; skus: string[] };
+  };
+  const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+  function resetPriceList(v: Vendor | undefined) {
+    plCode = v?.code ?? '';
+    plName = v?.name ?? '';
+    plBox.hidden = !plCode;
+    plFile.value = '';
+    plFileName.textContent = 'Choose file';
+    plCheck.disabled = true;
+    plLoad.hidden = true;
+    plResult.hidden = true;
+  }
+  function showPriceList(answer: PriceListAnswer, ok: boolean) {
+    plResult.hidden = false;
+    plResult.className = `test-result ${ok ? 'good' : 'form-error'}`;
+    plResult.replaceChildren();
+    const line = (text: string, cls = '') => {
+      const p = document.createElement('p');
+      p.textContent = text;
+      if (cls) p.className = cls;
+      plResult.appendChild(p);
+    };
+    if (!ok) return line(answer.error ?? 'That file couldn’t be read.');
+    line(
+      answer.saved
+        ? `Loaded. ${count(answer.priced ?? 0, `${plName} item`)} now ${answer.priced === 1 ? 'has its' : 'have their'} cost, and the register prices them at cost × 2.2.`
+        : `${count(answer.listed ?? 0, 'item')} read. ${count(answer.priced ?? 0, `${plName} item`)} in the register would get ${answer.priced === 1 ? 'its' : 'their'} cost.`,
+      'register-line',
+    );
+    const cols = answer.columns;
+    if (cols) {
+      const cost = cols.grades.length ? `a cost per grade from ${cols.grades.join(', ')}` : `the cost from “${cols.cost}”`;
+      line(`Read the item from “${cols.item}” and ${cost}${cols.map ? `, and the lowest price allowed from “${cols.map}”` : ''}.`);
+    }
+    const nic = answer.not_in_catalog;
+    if (nic?.count) line(`${count(nic.count, 'item')} in the list ${nic.count === 1 ? 'isn’t' : 'aren’t'} in ${plName}’s catalog: ${nic.skus.join(', ')}${nic.count > nic.skus.length ? '…' : ''}`);
+    const su = answer.still_unpriced;
+    if (su?.count) line(`${count(su.count, `${plName} item`)} still ${su.count === 1 ? 'has' : 'have'} no cost: ${su.skus.join(', ')}${su.count > su.skus.length ? '…' : ''}`);
+    if (answer.skipped_rows) line(`${count(answer.skipped_rows, 'row')} had an item but no cost that could be read.`);
+  }
+  async function sendPriceList(dryRun: boolean) {
+    const file = plFile.files?.[0];
+    if (!file || !plCode) return;
+    const button = dryRun ? plCheck : plLoad;
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = dryRun ? 'Reading…' : 'Loading…';
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      const res = await fetch('/api/admin/vendor-price-list/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: plCode, file_name: file.name, file_base64: btoa(binary), dry_run: dryRun }),
+      });
+      const answer = (await res.json().catch(() => ({}))) as PriceListAnswer;
+      showPriceList(answer, res.ok);
+      plLoad.hidden = !(res.ok && dryRun && (answer.priced ?? 0) > 0);
+    } catch {
+      showPriceList({ error: 'The file couldn’t be sent. Try again.' }, false);
+    } finally {
+      button.disabled = false;
+      button.textContent = label;
+    }
+  }
+  plFile.addEventListener('change', () => {
+    plFileName.textContent = plFile.files?.[0]?.name ?? 'Choose file';
+    plCheck.disabled = !plFile.files?.length;
+    plLoad.hidden = true;
+    plResult.hidden = true;
+  });
+  plCheck.addEventListener('click', () => sendPriceList(true));
+  plLoad.addEventListener('click', () => sendPriceList(false));
 </script>
 
 <style>
@@ -593,6 +695,10 @@ const KIND = { wholesale: 'Wholesale', retail: 'Bought retail', house: 'House' }
   .login .field { margin-bottom: 0; }
   .login .field-row { margin-bottom: 0.75rem; }
   .login-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .file-pick { position: relative; overflow: hidden; max-width: 100%; }
+  .file-pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .file-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: normal; }
+  .file-pick:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
   .test-hint { margin: 0.5rem 0 0; }
   .test-result { margin-top: 0.75rem; padding: 0.75rem 1rem; border-radius: var(--r-sm); background: var(--sunk); font-size: 0.875rem; animation: result-in 0.2s var(--ease); }
   .test-result.good { background: var(--sage-soft); color: var(--sage); }
