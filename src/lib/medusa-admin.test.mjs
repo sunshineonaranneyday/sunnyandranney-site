@@ -28,5 +28,5 @@ test('emailing an order outlasts the 15 seconds Medusa gives the mail service', 
   for (const path of ['purchasing/orders/po_01ABC/email', 'purchasing/orders/po_01ABC/email/']) assert.equal(patience(path), 30_000);
   for (const path of ['purchasing/orders/po_01ABC', 'purchasing/orders/po_01ABC/email/preview/']) assert.equal(patience(path), 15_000);
   for (const path of ['purchasing/store-buys', 'purchasing/store-buys/']) assert.equal(patience(path), 60_000);
-  for (const path of ['catalog/products', 'catalog/products/', 'catalog/products/prod_01ABC/', 'purchasing/invoices/import', 'purchasing/invoices/import/']) assert.equal(patience(path), 45_000);
+  for (const path of ['catalog/products', 'catalog/products/', 'catalog/products/prod_01ABC/', 'purchasing/invoices/import', 'purchasing/invoices/import/', 'reports/tie-out', 'reports/tie-out/']) assert.equal(patience(path), 45_000);
 });

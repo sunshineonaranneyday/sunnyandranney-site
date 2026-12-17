@@ -75,8 +75,12 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
 
   {
     days && (
-      <section class="card">
-        <h2>Daily tie-out</h2>
+      <section class="card" id="tie-out-card">
+        <div class="section-head">
+          <h2>Daily tie-out</h2>
+          <button type="button" class="btn" id="tie-out-run">Check now</button>
+        </div>
+        <p class="form-error" id="tie-out-err" role="alert"></p>
         <p class="muted intro">
           Each night, the last 7 days of sales, tax and payments here are checked against the old register’s own sales report. A day that’s off opens a case with the
           difference, and it stays open until the day matches. A day the known reasons fully account for is marked explained, with the reasons.
@@ -238,14 +242,48 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
 </AdminBase>
 
 <script>
+  import { refreshParts, toast } from '@/lib/admin/shell';
   import { wireDownloads } from '@/lib/books-downloads';
 
   // A failed download says why in its own row, beside the button pressed.
   wireDownloads({ busyLabel: null, errorFor: (link) => link.closest('td')?.querySelector<HTMLElement>('[data-download-error]') ?? null });
+
+  document.addEventListener('click', async (event) => {
+    const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('#tie-out-run');
+    if (!btn || btn.disabled) return;
+    const card = document.getElementById('tie-out-card');
+    const errEl = document.getElementById('tie-out-err');
+    btn.disabled = true;
+    btn.textContent = 'Checking...';
+    card?.setAttribute('aria-busy', 'true');
+    if (errEl) errEl.textContent = '';
+    try {
+      const res = await fetch('/api/admin/medusa/reports/tie-out/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? `Tie-out check failed (${res.status}).`);
+      await refreshParts('#tie-out-card');
+      toast('Daily tie-out updated.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not run tie-out check.';
+      if (errEl) errEl.textContent = msg;
+      toast(msg, 'error');
+      btn.disabled = false;
+      btn.textContent = 'Check now';
+      card?.removeAttribute('aria-busy');
+    }
+  });
 </script>
 
 <style>
+  .section-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 0.25rem; }
   section h2 { margin-bottom: 0.25rem; }
+  .section-head h2 { margin-bottom: 0; }
+  .form-error { color: var(--red); font-size: 0.875rem; margin-bottom: 0.5rem; }
+  .form-error:empty { display: none; }
   .intro { margin-bottom: 1rem; max-width: 70ch; }
   .empty { margin-top: 0.5rem; }
   .foot { margin-top: 0.75rem; font-size: 0.9375rem; }
