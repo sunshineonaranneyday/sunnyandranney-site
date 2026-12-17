@@ -74,7 +74,7 @@ const people = staff.map((person) => {
             data-action={person.openSince ? 'out' : 'in'}
             disabled={!person.canClock}
           >
-            <StaffAvatar name={person.name} photo={person.photo} photo2x={person.photo2x} px={48} priority class="avatar-lg clock-avatar" />
+            <StaffAvatar name={person.name} photo={person.photo} photo2x={person.photo2x} px={48} class="avatar-lg clock-avatar" />
             <span class="clock-name">{person.name}</span>
             {person.openSince ? (
               <span class="badge badge-open">In since {person.openSince}</span>
