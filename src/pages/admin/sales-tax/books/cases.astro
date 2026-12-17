@@ -9,10 +9,13 @@ import { day } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
 import {
   BANK_RETURN_REASONS,
+  PAYBACK_METHODS,
   caseTypeLabel,
   eventKindLabel,
   isBouncedCheckCase,
+  isFailedRefundCase,
   oneOf,
+  paybackMethodLabel,
   type CheckTenderRow,
   type LedgerCaseRow,
   type StuckSaleRow,
@@ -69,7 +72,7 @@ if (!medusaConfigured(env)) {
     <div>
       <a class="back" href="/admin/sales-tax/"><Fragment set:html={svg('left', 16)} />Sales tax</a>
       <h1>Books</h1>
-      <p class="muted">Resolve ledger exceptions, resend stuck register events, and record bounced checks or ACH returns.</p>
+      <p class="muted">Resolve ledger exceptions, pay back failed card refunds, resend stuck register events, and record bounced checks or ACH returns.</p>
     </div>
     <div class="page-actions">
       <a class="btn" href="/admin/customers/">Customers &amp; tax certificates</a>
@@ -137,11 +140,20 @@ if (!medusaConfigured(env)) {
                 {cases.map((c) => {
                   const detail = c.detail as {
                     resolution?: { note?: string; by?: string; at?: string; outcome?: string; tender?: string };
+                    payback?: { method?: string; by?: string; at?: string; note?: string | null };
                     bank_fee_cents?: number;
                     receipt_number?: string;
+                    customer_id?: string | null;
+                    customer_name?: string | null;
                   } | null;
                   const bounced = isBouncedCheckCase(c);
+                  const failedRefund = isFailedRefundCase(c);
                   const resInfo = detail?.resolution;
+                  const paybackInfo = detail?.payback;
+                  const actor = paybackInfo?.by ?? resInfo?.by ?? null;
+                  const notes = [paybackInfo?.note, resInfo?.note].filter(
+                    (n, i, arr): n is string => Boolean(n && n.trim() && arr.indexOf(n) === i),
+                  );
                   return (
                     <li class="card ops-row">
                       <div class="ops-main">
@@ -157,28 +169,45 @@ if (!medusaConfigured(env)) {
                           Opened {day(c.created_at)}
                           {detail?.bank_fee_cents ? ` · Bank fee ${money(detail.bank_fee_cents)}` : ''}
                           {resInfo?.outcome ? ` · ${resInfo.outcome === 'collected' ? `Collected by ${resInfo.tender ?? 'payment'}` : 'Written off'}` : ''}
-                          {resInfo?.by ? ` · ${c.status === 'resolved' ? 'Resolved' : 'Updated'} by ${resInfo.by}` : ''}
-                          {resInfo?.note ? ` · "${resInfo.note}"` : ''}
+                          {paybackInfo?.method ? ` · Paid back by ${paybackMethodLabel(paybackInfo.method)}` : ''}
+                          {actor ? ` · ${paybackInfo?.by ? 'Recorded' : c.status === 'resolved' ? 'Resolved' : 'Updated'} by ${actor}` : ''}
+                          {notes.map((n) => ` · "${n}"`).join('')}
                         </p>
                       </div>
                       <div class="ops-right">
                         {c.amount_cents !== 0 && (
                           <div class="ops-amount">
                             <span class="num">{money(c.amount_cents)}</span>
-                            <span class="muted">{bounced ? 'in suspense' : 'impact'}</span>
+                            <span class="muted">
+                              {bounced ? 'in suspense' : failedRefund ? (c.status === 'resolved' ? 'paid back' : 'refund owed') : 'impact'}
+                            </span>
                           </div>
                         )}
                         {c.status === 'open' ? (
-                          <button
-                            type="button"
-                            class="btn btn-primary"
-                            data-resolve-case={c.id}
-                            data-case-label={caseTypeLabel(c.type)}
-                            data-bounced={bounced ? '1' : '0'}
-                          >
-                            {bounced ? 'Settle' : 'Resolve'}
-                          </button>
-                        ) : !bounced ? (
+                          failedRefund ? (
+                            <button
+                              type="button"
+                              class="btn btn-primary"
+                              data-payback-case={c.id}
+                              data-payback-amount={money(c.amount_cents)}
+                              data-payback-customer={detail?.customer_id ?? ''}
+                              data-payback-customer-name={detail?.customer_name ?? ''}
+                              data-payback-ref={detail?.receipt_number ? `Receipt #${detail.receipt_number}` : c.reference}
+                            >
+                              Pay back
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              class="btn btn-primary"
+                              data-resolve-case={c.id}
+                              data-case-label={caseTypeLabel(c.type)}
+                              data-bounced={bounced ? '1' : '0'}
+                            >
+                              {bounced ? 'Settle' : 'Resolve'}
+                            </button>
+                          )
+                        ) : !bounced && !failedRefund ? (
                           <button type="button" class="btn" data-reopen-case={c.id}>
                             Reopen
                           </button>
@@ -337,6 +366,41 @@ if (!medusaConfigured(env)) {
     </form>
   </dialog>
 
+  <dialog id="payback-dialog" aria-labelledby="payback-title">
+    <h2 id="payback-title">Pay back failed card refund</h2>
+    <p class="muted" id="payback-sub"></p>
+    <p class="form-error" id="payback-err" role="alert"></p>
+    <form id="payback-form" class="ops-form">
+      <input type="hidden" name="case_id" />
+      <input type="hidden" name="customer_id" id="payback-customer-id" />
+      <div class="field">
+        <label for="payback-method">Payback method</label>
+        <select id="payback-method" name="method" required>
+          {PAYBACK_METHODS.map((m) => <option value={m.value}>{m.label}</option>)}
+        </select>
+      </div>
+      <div class="field" id="payback-customer-wrap" hidden>
+        <label for="payback-customer-search">Customer for store credit</label>
+        <p class="muted small" id="payback-customer-picked" hidden></p>
+        <input
+          id="payback-customer-search"
+          type="search"
+          autocomplete="off"
+          placeholder="Search customer by name, email, or phone..."
+        />
+        <ul class="picker-results" id="payback-customer-results"></ul>
+      </div>
+      <div class="field">
+        <label for="payback-note">Note (check #, reason, or reference)</label>
+        <textarea id="payback-note" name="note" rows="3" placeholder="e.g. Check #1042 mailed to customer"></textarea>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="payback-submit">Record payback</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="bounce-dialog" aria-labelledby="bounce-title">
     <h2 id="bounce-title">Record bounced check or ACH</h2>
     <p class="muted" id="bounce-sub">Reverses the check from checks on hand to suspense and opens a case to track collection.</p>
@@ -373,6 +437,7 @@ if (!medusaConfigured(env)) {
 
 <script>
   import { refreshParts, toast } from '@/lib/admin/shell';
+  import { buildPaybackPayload } from '@/lib/operations';
 
   const resDialog = document.getElementById('resolve-dialog') as HTMLDialogElement | null;
   const resForm = document.getElementById('resolve-form') as HTMLFormElement | null;
@@ -389,6 +454,74 @@ if (!medusaConfigured(env)) {
   const bounceSub = document.getElementById('bounce-sub') as HTMLElement | null;
   const bounceErr = document.getElementById('bounce-err') as HTMLElement | null;
   const bounceSubmit = document.getElementById('bounce-submit') as HTMLButtonElement | null;
+
+  const paybackDialog = document.getElementById('payback-dialog') as HTMLDialogElement | null;
+  const paybackForm = document.getElementById('payback-form') as HTMLFormElement | null;
+  const paybackSub = document.getElementById('payback-sub') as HTMLElement | null;
+  const paybackErr = document.getElementById('payback-err') as HTMLElement | null;
+  const paybackSubmit = document.getElementById('payback-submit') as HTMLButtonElement | null;
+  const paybackMethodEl = document.getElementById('payback-method') as HTMLSelectElement | null;
+  const paybackCustomerWrap = document.getElementById('payback-customer-wrap') as HTMLElement | null;
+  const paybackCustomerIdInput = document.getElementById('payback-customer-id') as HTMLInputElement | null;
+  const paybackCustomerPicked = document.getElementById('payback-customer-picked') as HTMLElement | null;
+  const paybackCustomerSearch = document.getElementById('payback-customer-search') as HTMLInputElement | null;
+  const paybackCustomerResults = document.getElementById('payback-customer-results') as HTMLUListElement | null;
+
+  let customerSearchTimer: number | null = null;
+
+  function setPickedCustomer(id: string, label: string) {
+    if (paybackCustomerIdInput) paybackCustomerIdInput.value = id;
+    if (paybackCustomerPicked) {
+      if (id) {
+        paybackCustomerPicked.textContent = `Selected: ${label}`;
+        paybackCustomerPicked.hidden = false;
+      } else {
+        paybackCustomerPicked.textContent = '';
+        paybackCustomerPicked.hidden = true;
+      }
+    }
+    paybackCustomerResults?.replaceChildren();
+  }
+
+  const syncPaybackFields = () => {
+    const method = paybackMethodEl?.value ?? 'check';
+    if (paybackCustomerWrap) paybackCustomerWrap.hidden = method !== 'store_credit';
+  };
+  paybackMethodEl?.addEventListener('change', syncPaybackFields);
+
+  paybackCustomerSearch?.addEventListener('input', () => {
+    if (customerSearchTimer) window.clearTimeout(customerSearchTimer);
+    const q = paybackCustomerSearch.value.trim();
+    if (q.length < 2) {
+      paybackCustomerResults?.replaceChildren();
+      return;
+    }
+    customerSearchTimer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/admin/medusa/operations/customers/?q=${encodeURIComponent(q)}&limit=8`);
+        const data = (await res.json().catch(() => ({}))) as {
+          customers?: { id: string; name: string; email: string | null; phone: string | null }[];
+        };
+        if (!paybackCustomerResults) return;
+        paybackCustomerResults.replaceChildren();
+        for (const c of data.customers ?? []) {
+          const li = document.createElement('li');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const label = [c.name, c.email, c.phone].filter(Boolean).join(' · ');
+          btn.textContent = label || c.id;
+          btn.addEventListener('click', () => {
+            setPickedCustomer(c.id, label || c.name || c.id);
+            if (paybackCustomerSearch) paybackCustomerSearch.value = '';
+          });
+          li.appendChild(btn);
+          paybackCustomerResults.appendChild(li);
+        }
+      } catch {
+        paybackCustomerResults?.replaceChildren();
+      }
+    }, 200);
+  });
 
   const syncTenderVis = () => {
     if (!outcomeEl || !tenderWrap) return;
@@ -478,6 +611,23 @@ if (!medusaConfigured(env)) {
       return;
     }
 
+    const paybackBtn = target.closest<HTMLButtonElement>('[data-payback-case]');
+    if (paybackBtn && paybackForm && paybackDialog) {
+      paybackForm.reset();
+      (paybackForm.elements.namedItem('case_id') as HTMLInputElement).value = paybackBtn.dataset.paybackCase ?? '';
+      const existingCustomerId = paybackBtn.dataset.paybackCustomer ?? '';
+      const existingCustomerName = paybackBtn.dataset.paybackCustomerName ?? '';
+      setPickedCustomer(existingCustomerId, existingCustomerName || 'Customer on file');
+      if (paybackCustomerSearch) paybackCustomerSearch.value = '';
+      syncPaybackFields();
+      if (paybackSub) {
+        paybackSub.textContent = `Pay back ${paybackBtn.dataset.paybackAmount ?? ''} (${paybackBtn.dataset.paybackRef ?? ''}) and resolve this case.`;
+      }
+      if (paybackErr) paybackErr.textContent = '';
+      paybackDialog.showModal();
+      return;
+    }
+
     const bounceBtn = target.closest<HTMLButtonElement>('[data-bounce-check]');
     if (bounceBtn && bounceForm && bounceDialog) {
       bounceForm.reset();
@@ -490,6 +640,45 @@ if (!medusaConfigured(env)) {
 
   resDialog?.querySelector('[data-close]')?.addEventListener('click', () => resDialog.close());
   bounceDialog?.querySelector('[data-close]')?.addEventListener('click', () => bounceDialog.close());
+  paybackDialog?.querySelector('[data-close]')?.addEventListener('click', () => paybackDialog.close());
+
+  paybackForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!paybackForm || !paybackSubmit) return;
+    const fd = new FormData(paybackForm);
+    const id = String(fd.get('case_id') ?? '');
+    const built = buildPaybackPayload({
+      method: String(fd.get('method') ?? 'check'),
+      customerId: String(fd.get('customer_id') ?? ''),
+      note: String(fd.get('note') ?? ''),
+    });
+    if (!built.ok) {
+      if (paybackErr) paybackErr.textContent = built.error;
+      return;
+    }
+    paybackSubmit.disabled = true;
+    paybackSubmit.textContent = 'Recording...';
+    if (paybackErr) paybackErr.textContent = '';
+    try {
+      const res = await fetch(`/api/admin/medusa/operations/failed-refunds/${encodeURIComponent(id)}/payback/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(built.payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? 'Could not record failed refund payback.');
+      paybackDialog?.close();
+      toast('Failed refund payback recorded and case resolved.');
+      await refreshParts('#ops-board');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Something went wrong.';
+      if (paybackErr) paybackErr.textContent = msg;
+      toast(msg, 'error');
+    } finally {
+      paybackSubmit.disabled = false;
+      paybackSubmit.textContent = 'Record payback';
+    }
+  });
 
   resForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
