@@ -19,18 +19,6 @@ const connected = medusaConfigured(env);
       <h1>Books &amp; store reports</h1>
       <p class="muted">Live ledger analytics across sales, true vendor margin, discounts, team performance, and Sunshine on a Ranney Day giving.</p>
     </div>
-    {connected && (
-      <div class="page-actions">
-        <div class="report-presets" role="group" aria-label="Report period" id="report-presets">
-          <button type="button" class="preset-pill" aria-pressed="true" data-preset="today">Today</button>
-          <button type="button" class="preset-pill" aria-pressed="false" data-preset="yesterday">Yesterday</button>
-          <button type="button" class="preset-pill" aria-pressed="false" data-preset="7d">7D</button>
-          <button type="button" class="preset-pill" aria-pressed="false" data-preset="30d">30D</button>
-          <button type="button" class="preset-pill" aria-pressed="false" data-preset="month">Month</button>
-          <button type="button" class="preset-pill" aria-pressed="false" data-preset="last_month">Last Mo</button>
-        </div>
-      </div>
-    )}
   </div>
 
   <BooksTabs current="/admin/sales-tax/books/reports/" />
@@ -44,10 +32,20 @@ const connected = medusaConfigured(env);
       <div class="notice" id="reports-error" hidden><span></span></div>
 
       <section class="card range-bar">
-        <div class="range-summary">
-          <span class="pulse-dot" aria-hidden="true"></span>
-          <strong id="rep-period-label">Loading live ledger…</strong>
-          <span class="muted" id="rep-cost-coverage"></span>
+        <div class="range-top">
+          <div class="range-summary">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <strong id="rep-period-label">Loading live ledger…</strong>
+            <span class="muted" id="rep-cost-coverage"></span>
+          </div>
+          <div class="report-presets" role="group" aria-label="Report period" id="report-presets">
+            <button type="button" class="preset-pill" aria-pressed="true" data-preset="today">Today</button>
+            <button type="button" class="preset-pill" aria-pressed="false" data-preset="yesterday">Yesterday</button>
+            <button type="button" class="preset-pill" aria-pressed="false" data-preset="7d">7D</button>
+            <button type="button" class="preset-pill" aria-pressed="false" data-preset="30d">30D</button>
+            <button type="button" class="preset-pill" aria-pressed="false" data-preset="month">Month</button>
+            <button type="button" class="preset-pill" aria-pressed="false" data-preset="last_month">Last Mo</button>
+          </div>
         </div>
         <form class="range-form" id="rep-range-form">
           <label class="sr-only" for="rep-from">From</label>
@@ -189,13 +187,17 @@ const connected = medusaConfigured(env);
 <style>
   .report-presets, .seg {
     display: inline-flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-    padding: 0.2rem;
+    flex-wrap: nowrap;
+    gap: 0.1875rem;
+    padding: 4px;
     border-radius: 999px;
     background: var(--sunk);
     border: 1px solid var(--line);
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
+  .report-presets::-webkit-scrollbar, .seg::-webkit-scrollbar { display: none; }
   .preset-pill, .seg-btn {
     border: 0;
     background: transparent;
@@ -204,24 +206,33 @@ const connected = medusaConfigured(env);
     font-size: 0.78rem;
     font-weight: 600;
     min-height: 44px;
-    padding: 0.3125rem 0.75rem;
+    padding: 0.25rem 0.75rem;
     border-radius: 999px;
+    white-space: nowrap;
     cursor: pointer;
     transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+  }
+  .preset-pill:focus-visible, .seg-btn:focus-visible { outline-offset: -2px; }
+  @media (min-width: 1024px) and (pointer: fine) {
+    .preset-pill, .seg-btn { min-height: 30px; padding: 0.2rem 0.6875rem; }
   }
   .preset-pill[aria-pressed='true'], .seg-btn[aria-pressed='true'] { background: var(--ink); color: var(--bg); }
 
   .range-bar {
+    display: grid;
+    gap: 0.75rem;
+    padding: 0.875rem 1.125rem;
+  }
+  .range-top {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem 1rem;
-    padding: 0.875rem 1.125rem;
+    gap: 0.625rem 1rem;
   }
   .range-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
   .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sage); box-shadow: 0 0 0 3px var(--sage-soft); }
-  .range-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .range-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding-top: 0.625rem; border-top: 1px solid var(--line); }
   .range-form input[type='date'] { min-height: 36px; padding: 0.35rem 0.6rem; font-size: 0.85rem; width: auto; }
 
   .reports-kpis { margin-bottom: 1.25rem; }
@@ -304,8 +315,8 @@ const connected = medusaConfigured(env);
 
   .bar-list { list-style: none; display: grid; gap: 0.75rem; }
   .bar-list :global(li) { display: grid; gap: 0.3rem; }
-  .bar-list :global(.bar-row) { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; font-size: 0.9063rem; }
-  .bar-list :global(.bar-name) { font-weight: 600; color: var(--ink); }
+  .bar-list :global(.bar-row) { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; font-size: 0.9063rem; }
+  .bar-list :global(.bar-name) { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 600; color: var(--ink); min-width: 0; }
   .bar-list :global(.bar-sub) { color: var(--ink-3); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
   .bar-list :global(.bar-track) { height: 7px; border-radius: 999px; background: var(--sunk); overflow: hidden; }
   .bar-list :global(.bar-fill) { height: 100%; border-radius: 999px; background: var(--teal); transition: width 0.45s var(--ease); }
@@ -323,6 +334,8 @@ const connected = medusaConfigured(env);
 </style>
 
 <script>
+  import { initials, tone } from '@/lib/admin-ui';
+  import { watchAvatarImages } from '@/lib/admin/shell';
   import {
     computeSalesDelta,
     formatNiceRange,
@@ -336,6 +349,42 @@ const connected = medusaConfigured(env);
   const root = document.querySelector<HTMLElement>('#reports-root');
   if (root) {
     const today = root.dataset.today!;
+    let avatarLookup: { byId: Record<string, string>; byName: Record<string, string> } = { byId: {}, byName: {} };
+    const avatarsReady = fetch('/api/admin/staff-avatars/', { headers: { Accept: 'application/json' } })
+      .then((res) => (res.ok ? (res.json() as Promise<{ byId?: Record<string, string>; byName?: Record<string, string> }>) : null))
+      .then((data) => {
+        if (data) avatarLookup = { byId: data.byId ?? {}, byName: data.byName ?? {} };
+      })
+      .catch(() => {});
+
+    function appendStaffLabel(container: HTMLElement, name: string, staffId?: string) {
+      container.replaceChildren();
+      const av = document.createElement('span');
+      av.className = 'avatar avatar-sm';
+      av.dataset.tone = String(tone(name));
+      av.setAttribute('aria-hidden', 'true');
+      const initSpan = document.createElement('span');
+      initSpan.className = 'avatar-initials';
+      initSpan.textContent = initials(name);
+      av.appendChild(initSpan);
+      const photoUrl = (staffId ? avatarLookup.byId[staffId] : undefined) ?? avatarLookup.byName[name.trim().toLowerCase()];
+      if (photoUrl) {
+        const img = document.createElement('img');
+        img.className = 'avatar-img';
+        img.src = photoUrl;
+        img.alt = '';
+        img.width = 24;
+        img.height = 24;
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        av.appendChild(img);
+        watchAvatarImages(av);
+      }
+      const text = document.createElement('span');
+      text.textContent = name;
+      container.appendChild(av);
+      container.appendChild(text);
+    }
     const fromInput = document.querySelector<HTMLInputElement>('#rep-from')!;
     const toInput = document.querySelector<HTMLInputElement>('#rep-to')!;
     const errBox = document.querySelector<HTMLElement>('#reports-error')!;
@@ -463,7 +512,12 @@ const connected = medusaConfigured(env);
           <div class="bar-row"><span class="bar-name"></span><span class="bar-sub"></span></div>
           <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
         `;
-        li.querySelector('.bar-name')!.textContent = r.display_name;
+        const nameEl = li.querySelector<HTMLElement>('.bar-name')!;
+        if (discMode === 'by_staff' || discMode === 'by_approver') {
+          appendStaffLabel(nameEl, r.display_name);
+        } else {
+          nameEl.textContent = r.display_name;
+        }
         li.querySelector('.bar-sub')!.textContent = `${r.count} ${r.count === 1 ? 'time' : 'times'} · ${money(r.cents)}`;
         ul.appendChild(li);
       }
@@ -482,6 +536,7 @@ const connected = medusaConfigured(env);
         const [ovRes, salesRes] = await Promise.all([
           fetch(`/api/admin/medusa/reports/overview/${qs}`, { headers: { Accept: 'application/json' }, signal: reqController.signal }),
           fetch(`/api/admin/medusa/reports/sales/${qs}`, { headers: { Accept: 'application/json' }, signal: reqController.signal }),
+          avatarsReady,
         ]);
         if (gen !== reqGen) return;
         if (!salesRes.ok) throw new Error(`Reports returned ${salesRes.status}`);
@@ -505,8 +560,18 @@ const connected = medusaConfigured(env);
         setText('#rep-giving-note', `${salesData.giving.round_ups} round-ups · ${salesData.giving.gifts} gifts`);
 
         setText('#wf-gross', money(s.gross_cents));
-        setText('#wf-discounts', `−${money(Math.abs(s.discount_cents))}`);
-        setText('#wf-returns', `−${money(Math.abs(s.returns_cents))}`);
+        const discAbs = Math.abs(s.discount_cents);
+        const retAbs = Math.abs(s.returns_cents);
+        const wfDisc = document.querySelector<HTMLElement>('#wf-discounts');
+        const wfRet = document.querySelector<HTMLElement>('#wf-returns');
+        if (wfDisc) {
+          wfDisc.textContent = discAbs > 0 ? `−${money(discAbs)}` : money(0);
+          wfDisc.classList.toggle('neg', discAbs > 0);
+        }
+        if (wfRet) {
+          wfRet.textContent = retAbs > 0 ? `−${money(retAbs)}` : money(0);
+          wfRet.classList.toggle('neg', retAbs > 0);
+        }
         setText('#wf-net', money(s.net_sales_cents));
         setText('#wf-cogs', money(s.cogs_cents));
         setText('#wf-tax', money(s.tax_cents));
@@ -604,7 +669,7 @@ const connected = medusaConfigured(env);
           const li = document.createElement('li');
           const pct = Math.max(6, Math.round((row.net_sales_cents / staffPeak) * 100));
           li.innerHTML = `<div class="bar-row"><span class="bar-name"></span><span class="bar-sub"></span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>`;
-          li.querySelector('.bar-name')!.textContent = row.name;
+          appendStaffLabel(li.querySelector<HTMLElement>('.bar-name')!, row.name, row.staff);
           li.querySelector('.bar-sub')!.textContent = `${row.orders} orders · ${money(row.net_sales_cents)}`;
           staffUl.appendChild(li);
         }
@@ -632,7 +697,7 @@ const connected = medusaConfigured(env);
           const li = document.createElement('li');
           const pct = Math.max(6, Math.round((row.total_cents / gPeak) * 100));
           li.innerHTML = `<div class="bar-row"><span class="bar-name"></span><span class="bar-sub"></span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:var(--gold)"></div></div>`;
-          li.querySelector('.bar-name')!.textContent = row.name;
+          appendStaffLabel(li.querySelector<HTMLElement>('.bar-name')!, row.name);
           li.querySelector('.bar-sub')!.textContent = `${row.round_ups + row.gifts} gifts · ${money(row.total_cents)}`;
           givingUl.appendChild(li);
         }

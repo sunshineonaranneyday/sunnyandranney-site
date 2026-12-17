@@ -4,9 +4,11 @@ import { database } from './admin/d1-for-tests.mjs';
 import { hashPin } from './time-clock/pin.mjs';
 import {
   checkRegisterStaffPermission,
+  executeStaffAvatar,
   executeStaffSave,
   isRegisterRole,
   isRegisterStaffId,
+  MAX_AVATAR_BASE64_CHARS,
   planRegisterStaffSync,
   REGISTER_PIN_RE,
   REGISTER_ROLES,
@@ -21,6 +23,7 @@ test('STAFF_MEDUSA_PATH permits only the exact register-staff endpoints', () => 
   assert.equal(STAFF_MEDUSA_PATH.test('register-staff/rs_123/pin'), true);
   assert.equal(STAFF_MEDUSA_PATH.test('register-staff/rs_123/role'), true);
   assert.equal(STAFF_MEDUSA_PATH.test('register-staff/rs_123/deactivate'), true);
+  assert.equal(STAFF_MEDUSA_PATH.test('register-staff/rs_123/avatar'), true);
   assert.equal(STAFF_MEDUSA_PATH.test('register-staff/../registers'), false);
   assert.equal(STAFF_MEDUSA_PATH.test('register-staff/rs_123/other'), false);
   assert.equal(STAFF_MEDUSA_PATH.test('registers'), false);
@@ -417,4 +420,104 @@ test('executeStaffSave skips Medusa on clock-only edits and rejects invalid role
     store,
   });
   assert.equal(nonOwnerGrant.status, 403);
+});
+
+test('executeStaffAvatar enforces auth, owner lock, payload validation, clear, and Medusa errors', async () => {
+  const validData = 'A'.repeat(200);
+  const baseDeps = {
+    admin: { email: 'mgr@example.test', role: 'manager', owner: false },
+    medusaEnabled: true,
+    listRegisterStaff: async () => [
+      { id: 'rs_assoc', role: 'associate' },
+      { id: 'rs_owner', role: 'owner' },
+    ],
+    postMedusa: async () => ({ staff: { id: 'rs_assoc', avatar_url: 'https://imagedelivery.net/x/y/w=256', has_custom_avatar: true } }),
+  };
+
+  // Non-manager gets 403
+  const nonMgr = await executeStaffAvatar({
+    ...baseDeps,
+    admin: { email: 'kiosk@example.test', role: 'kiosk', owner: false },
+    body: { registerStaffId: 'rs_assoc', photo: { type: 'image/jpeg', data: validData } },
+  });
+  assert.equal(nonMgr.status, 403);
+
+  // Medusa disconnected gets 503
+  const noMedusa = await executeStaffAvatar({
+    ...baseDeps,
+    medusaEnabled: false,
+    body: { registerStaffId: 'rs_assoc', photo: { type: 'image/jpeg', data: validData } },
+  });
+  assert.equal(noMedusa.status, 503);
+
+  // Non-owner editing an owner gets 403
+  const ownerLocked = await executeStaffAvatar({
+    ...baseDeps,
+    body: { registerStaffId: 'rs_owner', photo: { type: 'image/jpeg', data: validData } },
+  });
+  assert.equal(ownerLocked.status, 403);
+
+  // Owner editing an owner succeeds
+  const calls = [];
+  const ownerOk = await executeStaffAvatar({
+    ...baseDeps,
+    admin: { email: 'owner@example.test', role: 'manager', owner: true },
+    body: { registerStaffId: 'rs_owner', photo: { type: 'image/jpeg', data: validData } },
+    postMedusa: async (path, payload) => {
+      calls.push({ path, payload });
+      return { staff: { id: 'rs_owner', has_custom_avatar: true } };
+    },
+  });
+  assert.equal(ownerOk.status, 200);
+  assert.equal(calls[0].path, 'register-staff/rs_owner/avatar');
+  assert.equal(calls[0].payload.acted_by, 'owner@example.test');
+
+  // Wrong MIME type gets 400
+  const badType = await executeStaffAvatar({
+    ...baseDeps,
+    body: { registerStaffId: 'rs_assoc', photo: { type: 'image/gif', data: validData } },
+  });
+  assert.equal(badType.status, 400);
+
+  // Oversized or invalid base64 gets 400
+  const oversized = await executeStaffAvatar({
+    ...baseDeps,
+    body: { registerStaffId: 'rs_assoc', photo: { type: 'image/jpeg', data: 'A'.repeat(MAX_AVATAR_BASE64_CHARS + 1) } },
+  });
+  assert.equal(oversized.status, 400);
+
+  const badBase64 = await executeStaffAvatar({
+    ...baseDeps,
+    body: { registerStaffId: 'rs_assoc', photo: { type: 'image/jpeg', data: 'not!base64?'.repeat(20) } },
+  });
+  assert.equal(badBase64.status, 400);
+
+  // Clear passes through cleanly
+  const clearCalls = [];
+  const cleared = await executeStaffAvatar({
+    ...baseDeps,
+    body: { registerStaffId: 'rs_assoc', clear: true },
+    postMedusa: async (path, payload) => {
+      clearCalls.push({ path, payload });
+      return { staff: { id: 'rs_assoc', avatar_url: null, has_custom_avatar: false } };
+    },
+  });
+  assert.equal(cleared.status, 200);
+  assert.deepEqual(clearCalls[0], {
+    path: 'register-staff/rs_assoc/avatar',
+    payload: { clear: true, acted_by: 'mgr@example.test' },
+  });
+
+  // MedusaProblem status passes through
+  const medusaErr = await executeStaffAvatar({
+    ...baseDeps,
+    body: { registerStaffId: 'rs_assoc', photo: { type: 'image/jpeg', data: validData } },
+    postMedusa: async () => {
+      const err = new Error('Photo storage not configured');
+      err.status = 503;
+      throw err;
+    },
+  });
+  assert.equal(medusaErr.status, 503);
+  assert.equal(medusaErr.body.error, 'Photo storage not configured');
 });

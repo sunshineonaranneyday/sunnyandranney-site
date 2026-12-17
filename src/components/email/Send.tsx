@@ -108,6 +108,30 @@ const initials = (p: TestPerson) => {
   const words = (p.you ? p.email.split('@')[0] : p.name).split(/[\s._-]+/).filter(Boolean);
   return words.slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 };
+
+function TestPersonAvatar({ person }: { person: TestPerson }) {
+  const [broken, setBroken] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <span class="em-avatar-face">
+      {initials(person)}
+      {person.avatarUrl && !broken && (
+        <img
+          class={loaded ? 'loaded' : undefined}
+          src={person.avatarUrl}
+          srcSet={person.avatarUrl2x ? `${person.avatarUrl} 1x, ${person.avatarUrl2x} 2x` : undefined}
+          alt=""
+          width={40}
+          height={40}
+          loading="lazy"
+          decoding="async"
+          onLoad={() => setLoaded(true)}
+          onError={() => setBroken(true)}
+        />
+      )}
+    </span>
+  );
+}
 const Tick = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M5 12.5l4.5 4.5L19 7.5" />
@@ -397,7 +421,7 @@ export function Send(props: Props) {
                   <label class="em-person-card">
                     <input type="checkbox" class="visually-hidden" value={p.email} checked={chosen.has(p.email)} onChange={(e) => choose(p.email, (e.target as HTMLInputElement).checked)} />
                     <span class="em-avatar" aria-hidden="true">
-                      <span class="em-avatar-face">{initials(p)}</span>
+                      <TestPersonAvatar person={p} />
                       <span class="em-avatar-back">
                         <Tick />
                       </span>

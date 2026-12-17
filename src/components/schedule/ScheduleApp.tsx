@@ -33,7 +33,6 @@ import {
   firstName,
   listNames,
   formatPublished,
-  initials,
   postSchedule,
   storeNowMinutes,
   type ApiResult,
@@ -42,7 +41,7 @@ import {
   type WeekState,
 } from './model';
 import { CalendarPanel, DayPanel, PeoplePanel, PublishPanel, ShortcutsPanel, TimeOffPanel, type TimeOffInput } from './Panels';
-import { AnimatedNumber, CellContent, CoverageBars, describeCell, Icon, OffBand, weekAxis } from './parts';
+import { AnimatedNumber, CellContent, CoverageBars, describeCell, Icon, OffBand, PersonAvatar, weekAxis } from './parts';
 import { PublishTexts, TextsPanel } from './Texts';
 import { formatUsPhone } from '@/lib/schedule/texts.mjs';
 
@@ -1135,9 +1134,7 @@ export default function ScheduleApp({ initial, feedOrigin }: AppProps) {
     const t = derived.totals.byPerson.get(person.id)!;
     return (
       <div role="rowheader" class="s-person" style={{ gridColumn: '1', gridRow: '1' }}>
-        <span class={`s-avatar c${person.color}`} aria-hidden="true">
-          {initials(person.name)}
-        </span>
+        <PersonAvatar person={person} size={32} />
         <span class="person-text">
           <span class="person-name">{person.name}</span>
           {!person.onSchedule && <span class="person-sub">Not on the schedule</span>}
@@ -1559,9 +1556,7 @@ export default function ScheduleApp({ initial, feedOrigin }: AppProps) {
                                 openEditor({ row, col: mobileDay }, null, true);
                               }}
                             >
-                              <span class={`s-avatar c${person.color}`} aria-hidden="true">
-                                {initials(person.name)}
-                              </span>
+                              <PersonAvatar person={person} size={26} />
                               <span class="dv-name">
                                 {person.name}
                                 <small>

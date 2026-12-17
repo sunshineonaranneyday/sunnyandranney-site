@@ -226,6 +226,13 @@ export function liabilityDay(params: URLSearchParams, today: string): { on: stri
  * The Tie-out page: each night Medusa checks the past week's sales, tax and payments in the
  * reports against the old register's own sales report (`GET /admin/reports/tie-out`), and
  * each morning keeps the day before's journal file (`GET /admin/reports/journal-files`).
+ *
+ * Check now (`POST /admin/reports/tie-out`, Medusa's spec/reports) runs the night's check while
+ * the manager waits: the same 7 store days before today, each day saved again and its case
+ * opened, updated or closed to match, never doubled, so pressing it twice is safe. It answers
+ * the same `days` as the GET. A database advisory lock returns 409 when another check is
+ * already running (or when Shopify is retired or keys are missing), and 502 if Shopify's
+ * reports fail, saving nothing.
  */
 
 export type TieOutFigures = { net_sales_cents: number; tax_cents: number; tenders: Record<string, number> };

@@ -10,6 +10,7 @@ import {
   weekDates,
 } from '@/lib/schedule/core.mjs';
 import { readTexting, textsState, type TextsState } from '@/lib/schedule/texting';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { addDays, localDate, utcToLocalInput, workweekStart } from '@/lib/time-clock/hours.mjs';
 
 // ─── Types shared with the page ─────────────────────────────
@@ -50,6 +51,8 @@ export interface Person {
   onSchedule: boolean;
   calendarToken: string | null;
   color: number;
+  avatarUrl?: string | null;
+  avatarUrl2x?: string | null;
 }
 
 export interface StoreHours {
@@ -101,6 +104,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 interface PersonRow {
   id: string;
   display_name: string;
+  email: string | null;
   overtime_eligible: number;
   active: number;
   position: number | null;
@@ -110,7 +114,7 @@ interface PersonRow {
 async function readPeople(db: D1Database): Promise<PersonRow[]> {
   const { results } = await db
     .prepare(
-      `SELECT s.id, s.display_name, s.overtime_eligible, s.active, p.position, p.calendar_token
+      `SELECT s.id, s.display_name, s.email, s.overtime_eligible, s.active, p.position, p.calendar_token
        FROM staff s LEFT JOIN schedule_people p ON p.staff_id = s.id
        ORDER BY p.position IS NULL, p.position, s.display_name`,
     )
@@ -193,7 +197,11 @@ function effortFrom(times: string[]): WeekState['effort'] {
 export async function loadWeek(
   db: D1Database,
   weekStart: string,
-  options: { readOnly: boolean; textsReady?: boolean },
+  options: {
+    readOnly: boolean;
+    textsReady?: boolean;
+    env?: { SOARD_DB?: D1Database; MEDUSA_BACKEND_URL?: string; MEDUSA_ADMIN_KEY?: string };
+  },
 ): Promise<WeekState> {
   const dates = weekDates(weekStart);
   const weekEnd = dates[6];
@@ -202,7 +210,7 @@ export async function loadWeek(
   const nowMinutes = Number(nowLocal.slice(11, 13)) * 60 + Number(nowLocal.slice(14, 16));
   const historyFrom = addDays(weekStart, -56);
 
-  const [peopleRows, cellRows, storeHours, texting, batch] = await Promise.all([
+  const [peopleRows, cellRows, storeHours, texting, batch, avatars] = await Promise.all([
     readPeople(db),
     readCells(db, weekStart, weekEnd),
     readStoreHours(db),
@@ -238,6 +246,7 @@ export async function loadWeek(
         )
         .bind(weekStart, weekEnd, weekStart),
     ]),
+    loadStaffAvatars(options.env ? { DB: db, ...options.env } : { DB: db }),
   ]);
 
   const [daysRes, weekRes, historyRes, clockRes, clockAnyRes, timeOffRes, effortRes] = batch;
@@ -265,6 +274,10 @@ export async function loadWeek(
   peopleRows.forEach((row) => {
     const onSchedule = row.position !== null;
     if (onSchedule || withCells.has(row.id)) {
+      const av = avatars.forPerson(
+        { id: row.id, name: row.display_name, email: row.email },
+        { px: 32 },
+      );
       people.push({
         id: row.id,
         name: row.display_name,
@@ -272,6 +285,8 @@ export async function loadWeek(
         onSchedule,
         calendarToken: options.readOnly ? null : row.calendar_token,
         color: 0,
+        avatarUrl: av.url,
+        avatarUrl2x: av.url2x,
       });
     } else if (row.active) {
       others.push({ id: row.id, name: row.display_name });

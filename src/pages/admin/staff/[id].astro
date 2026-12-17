@@ -2,7 +2,9 @@
 export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
-import { initials, svg, tone } from '@/lib/admin-ui';
+import StaffAvatar from '@/components/admin/StaffAvatar.astro';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
+import { svg } from '@/lib/admin-ui';
 import { listRegisterStaff, medusaConfigured, ROLE_LABELS, type RegisterStaffMember } from '@/lib/medusa-admin';
 import { STORE_TIME_ZONE, addDays, classifyEntries, localDate, localInputToUtc, workweekStart, workedMinutes } from '@/lib/time-clock/hours.mjs';
 import { getStaff, type TimeEntryRow } from '@/lib/time-clock/store';
@@ -15,16 +17,26 @@ const person = await getStaff(db, Astro.params.id ?? '');
 if (!person) return new Response('Not found', { status: 404 });
 
 const hasMedusa = medusaConfigured(env);
+let registerList: RegisterStaffMember[] = [];
 let registerEntry: RegisterStaffMember | null = null;
 let registerError = false;
 if (hasMedusa) {
   try {
-    const list = await listRegisterStaff(env);
-    registerEntry = list.find((s) => s.staff_id === person.id) ?? null;
+    registerList = await listRegisterStaff(env);
+    registerEntry = registerList.find((s) => s.staff_id === person.id) ?? null;
   } catch {
     registerError = true;
   }
 }
+const avatars = await loadStaffAvatars(env, { registerStaff: registerList });
+const avatar = avatars.forPerson(
+  { id: person.id, name: person.display_name, email: person.email },
+  { px: 56 },
+);
+const isOwner = Boolean(Astro.locals.admin?.owner);
+const canManageAvatar = Boolean(
+  hasMedusa && registerEntry && (registerEntry.role !== 'owner' || isOwner),
+);
 
 const now = new Date().toISOString();
 const today = localDate(now);
@@ -99,7 +111,28 @@ const STATUS = { pending: 'Needs review', approved: 'Approved', rejected: 'Rejec
 
   <div class="page-header">
     <div class="who-head">
-      <span class="avatar avatar-lg" data-tone={tone(person.display_name)}>{initials(person.display_name)}</span>
+      <div class="profile-avatar-wrap">
+        <StaffAvatar
+          id="profile-avatar"
+          name={person.display_name}
+          photo={avatar.url}
+          photo2x={avatar.url2x}
+          px={56}
+          priority
+          class="avatar-xl"
+        />
+        {canManageAvatar && registerEntry && (
+          <div class="profile-avatar-actions" data-profile-avatar-controls data-reg-id={registerEntry.id} data-has-website={avatar.hasWebsite ? '1' : ''}>
+            <input type="file" id="profile-avatar-file" accept="image/jpeg,image/png,image/webp" class="sr-only" />
+            <button type="button" class="btn btn-small" id="profile-avatar-upload">
+              {avatar.url ? 'Change photo' : 'Add photo'}
+            </button>
+            <button type="button" class="btn btn-small" id="profile-avatar-clear" hidden={!avatar.hasCustom}>
+              {avatar.hasWebsite ? 'Use website photo' : 'Remove photo'}
+            </button>
+          </div>
+        )}
+      </div>
       <div>
         <h1>{person.display_name}</h1>
         <p class="tags">
@@ -244,8 +277,9 @@ const STATUS = { pending: 'Needs review', approved: 'Approved', rejected: 'Rejec
 <style>
   .crumbs { font-size: 0.875rem; color: var(--ink-3); margin-bottom: 0.75rem; }
   .crumbs a { color: var(--ink-3); }
-  .who-head { display: flex; align-items: center; gap: 1rem; }
-  .avatar-lg { width: 56px; height: 56px; font-size: 1.125rem; }
+  .who-head { display: flex; align-items: flex-start; gap: 1rem; }
+  .profile-avatar-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; flex: none; }
+  .profile-avatar-actions { display: flex; flex-wrap: wrap; gap: 0.375rem; }
   .tags { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-top: 0.5rem; }
   .profile-grid { display: grid; gap: 1rem; align-items: start; }
   @media (min-width: 1100px) { .profile-grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 1.5rem; } }
@@ -267,3 +301,70 @@ const STATUS = { pending: 'Needs review', approved: 'Approved', rejected: 'Rejec
     .shifts th:nth-child(5), .shifts td:nth-child(5) { display: none; }
   }
 </style>
+
+<script>
+  import { clearStaffAvatar, uploadStaffAvatar } from '@/lib/admin/avatar-upload';
+  import { toast, watchAvatarImages } from '@/lib/admin/shell';
+
+  const controls = document.querySelector<HTMLElement>('[data-profile-avatar-controls]');
+  if (controls) {
+    const regId = controls.dataset.regId!;
+    const avatarEl = document.querySelector<HTMLElement>('#profile-avatar')!;
+    const fileInput = document.querySelector<HTMLInputElement>('#profile-avatar-file')!;
+    const uploadBtn = document.querySelector<HTMLButtonElement>('#profile-avatar-upload')!;
+    const clearBtn = document.querySelector<HTMLButtonElement>('#profile-avatar-clear')!;
+
+    function applyPhoto(url: string | null, hasCustom: boolean, hasWebsite: boolean) {
+      avatarEl.querySelectorAll('.avatar-img').forEach((el) => el.remove());
+      if (url) {
+        const img = document.createElement('img');
+        img.className = 'avatar-img';
+        img.src = url;
+        img.alt = '';
+        img.width = 56;
+        img.height = 56;
+        img.decoding = 'async';
+        avatarEl.appendChild(img);
+        watchAvatarImages(avatarEl);
+      }
+      uploadBtn.textContent = url ? 'Change photo' : 'Add photo';
+      clearBtn.hidden = !hasCustom;
+      clearBtn.textContent = hasWebsite ? 'Use website photo' : 'Remove photo';
+    }
+
+    uploadBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = '';
+      if (!file) return;
+      uploadBtn.disabled = true;
+      clearBtn.disabled = true;
+      const prevLabel = uploadBtn.textContent;
+      uploadBtn.textContent = 'Uploading…';
+      const res = await uploadStaffAvatar(regId, file);
+      uploadBtn.disabled = false;
+      clearBtn.disabled = false;
+      if (!res.ok) {
+        uploadBtn.textContent = prevLabel;
+        toast(res.error || 'Could not upload photo.', 'error');
+        return;
+      }
+      applyPhoto(res.avatarUrl ?? null, Boolean(res.hasCustom), Boolean(res.hasWebsite || controls.dataset.hasWebsite));
+      toast('Updated staff photo');
+    });
+
+    clearBtn.addEventListener('click', async () => {
+      uploadBtn.disabled = true;
+      clearBtn.disabled = true;
+      const res = await clearStaffAvatar(regId);
+      uploadBtn.disabled = false;
+      clearBtn.disabled = false;
+      if (!res.ok) {
+        toast(res.error || 'Could not remove photo.', 'error');
+        return;
+      }
+      applyPhoto(res.avatarUrl ?? null, Boolean(res.hasCustom), Boolean(res.hasWebsite || controls.dataset.hasWebsite));
+      toast(res.avatarUrl ? 'Reverted to website photo' : 'Removed custom photo');
+    });
+  }
+</script>

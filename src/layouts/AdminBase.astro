@@ -1,5 +1,6 @@
 ---
 import type { AdminRole } from '@/lib/admin-auth';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { ICONS, SIDEBAR, allLinks, currentHref as findCurrentHref, navFor, viewFor } from '@/lib/admin/nav.mjs';
 import { loadNavStatus } from '@/lib/admin/nav-status.mjs';
 
@@ -18,9 +19,17 @@ const nav = navFor(view);
 const { sections } = nav;
 const links = allLinks(nav);
 const currentHref = findCurrentHref(path, links);
-// Work waiting, on the link where it's done. Managers only: the store tablet's two pages have none.
-const marks =
-  role === 'manager' && admin ? await loadNavStatus(Astro.locals.runtime.env.DB, { now: new Date().toISOString(), myEmail: admin.email }) : {};
+// Work waiting on each link (managers only), and the signed-in person's photo via the unified avatar directory.
+const env = Astro.locals.runtime?.env;
+const [marks, who] = await Promise.all([
+  role === 'manager' && admin && env?.DB
+    ? loadNavStatus(env.DB, { now: new Date().toISOString(), myEmail: admin.email })
+    : Promise.resolve({} as Awaited<ReturnType<typeof loadNavStatus>>),
+  admin && role !== 'kiosk'
+    ? loadStaffAvatars(env).then((dir) => dir.forSignedInEmail(admin.email, { px: 56 }))
+    : Promise.resolve(null),
+]);
+const whoInitials = who?.initials || admin?.email.slice(0, 1).toUpperCase() || '';
 // On a phone the menu button gets a dot while any page in the menu has work, so the closed menu never hides it.
 const waiting = Object.values(marks);
 const menuMark = waiting.length ? (waiting.some((mark) => mark.tone === 'alert') ? 'alert' : 'plain') : null;
@@ -142,9 +151,21 @@ const icon = (name: string) =>
             admin && (
               <div class="side-foot">
                 <div class="who">
-                  <span class="who-avatar" aria-hidden="true">{admin.email.slice(0, 1).toUpperCase()}</span>
+                  <span class="who-avatar" aria-hidden="true">
+                    {whoInitials}
+                    {who?.photo && (
+                      <img
+                        src={who.photo}
+                        srcset={`${who.photo} 1x, ${who.photo2x} 2x`}
+                        alt=""
+                        width="28"
+                        height="28"
+                        decoding="async"
+                      />
+                    )}
+                  </span>
                   <span class="who-text">
-                    <span class="who-email">{admin.email}</span>
+                    <span class="who-name" title={admin.email}>{who?.name || admin.email}</span>
                     <span class="who-role">{roleLabel}</span>
                   </span>
                   {signsOut && (
@@ -203,6 +224,10 @@ const icon = (name: string) =>
     --sage-soft: #e7efe2;
     --teal: #1a6580;
     --teal-soft: #e2eef2;
+    --plum: #6b4372;
+    --plum-soft: #f2eaf4;
+    --slate: #3b5878;
+    --slate-soft: #e6eef6;
     --red: #a12a1e;
     --red-soft: #fbe6e2;
     --scrim: rgba(28, 27, 25, 0.42);
@@ -593,17 +618,31 @@ const icon = (name: string) =>
     min-width: 0;
   }
   .who-avatar {
+    position: relative;
+    overflow: hidden;
     display: grid;
     place-items: center;
     width: 28px;
     height: 28px;
     border-radius: 50%;
-    background: var(--panel);
-    box-shadow: inset 0 0 0 1px var(--line);
+    background: var(--teal-soft);
+    color: var(--teal);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--teal) 18%, transparent);
     font-weight: 700;
     font-size: 0.8125rem;
     flex: none;
   }
+  .who-avatar img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 0.15s var(--ease);
+  }
+  .who-avatar img.loaded { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .who-avatar img { transition: none; } }
   .who-text { display: flex; flex: 1; flex-direction: column; min-width: 0; line-height: 1.25; }
   .who-out {
     display: grid;
@@ -616,7 +655,7 @@ const icon = (name: string) =>
   }
   .who-out svg { width: 16px; height: 16px; }
   @media (hover: hover) { .who-out:hover { background: var(--panel); color: var(--ink); } }
-  .who-email { font-size: 0.8125rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who-name { font-size: 0.8125rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .who-role { font-size: 0.75rem; color: var(--ink-3); }
 
 
@@ -771,7 +810,7 @@ const icon = (name: string) =>
     gap: 1rem 1.5rem;
     margin-bottom: 1.5rem;
   }
-  .page-header > div:first-child { flex: 1 1 20rem; min-width: 0; }
+  .page-header > div:first-child { flex: 1 1 14rem; min-width: 0; }
   .page-header h1 { font-size: 1.75rem; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; }
   .page-header .muted { margin-top: 0.25rem; max-width: 62ch; }
   .page-actions, .header-actions { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
@@ -830,7 +869,7 @@ const icon = (name: string) =>
   /* ── Section sub-navigation tabs ───────────────────────── */
   .subnav {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 0.25rem;
     padding: 0.25rem;
@@ -838,9 +877,15 @@ const icon = (name: string) =>
     background: var(--sunk);
     border: 1px solid var(--line);
     border-radius: 12px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
   }
+  .subnav::-webkit-scrollbar { display: none; }
   .subnav-link {
     display: inline-flex;
+    flex: none;
     align-items: center;
     gap: 0.45rem;
     min-height: 44px;
@@ -852,6 +897,17 @@ const icon = (name: string) =>
     font-weight: 600;
     white-space: nowrap;
     transition: background-color 0.15s var(--ease), color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+  }
+  .subnav-link:focus-visible { outline-offset: -2px; }
+  @media (min-width: 1024px) and (pointer: fine) {
+    .subnav-link { min-height: 34px; padding: 0.3125rem 0.75rem; font-size: 0.8438rem; }
+  }
+  /* Horizontal scroll rows fade the edge that has more, matching the sidebar's vertical fades. */
+  .more-right { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 2rem), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 2rem), transparent); }
+  .more-left { -webkit-mask-image: linear-gradient(90deg, transparent, #000 2rem); mask-image: linear-gradient(90deg, transparent, #000 2rem); }
+  .more-left.more-right {
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
   }
   @media (hover: hover) { .subnav-link:hover { color: var(--ink); background: color-mix(in srgb, var(--panel) 65%, transparent); } }
   .subnav-link[aria-current='page'] {
@@ -914,6 +970,8 @@ const icon = (name: string) =>
   .stat-accent .stat-label { color: var(--ink-2); }
 
   .avatar {
+    position: relative;
+    overflow: hidden;
     display: inline-grid;
     place-items: center;
     width: 36px;
@@ -927,10 +985,28 @@ const icon = (name: string) =>
     color: var(--ink-2);
     box-shadow: inset 0 0 0 1px var(--line);
   }
+  .avatar-sm { width: 24px; height: 24px; font-size: 0.625rem; }
+  .avatar-md { width: 28px; height: 28px; font-size: 0.6875rem; }
+  .avatar-lg { width: 48px; height: 48px; font-size: 1rem; }
+  .avatar-xl { width: 56px; height: 56px; font-size: 1.125rem; }
+  .avatar-img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 50%;
+    opacity: 0;
+    transition: opacity 0.15s var(--ease);
+  }
+  .avatar-img.loaded { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .avatar-img { transition: none; } }
   .avatar[data-tone='0'] { background: var(--gold-soft); color: var(--ink); }
   .avatar[data-tone='1'] { background: var(--sage-soft); color: var(--sage); }
   .avatar[data-tone='2'] { background: var(--teal-soft); color: var(--teal); }
   .avatar[data-tone='3'] { background: var(--clay-soft); color: var(--clay); }
+  .avatar[data-tone='4'] { background: var(--plum-soft); color: var(--plum); }
+  .avatar[data-tone='5'] { background: var(--slate-soft); color: var(--slate); }
   .person { display: inline-flex; align-items: center; gap: 0.75rem; min-width: 0; font-weight: 600; }
 
   /* ── Badges ────────────────────────────────────────────── */
@@ -991,7 +1067,10 @@ const icon = (name: string) =>
   .filters .field { flex: 1 1 150px; margin: 0; }
 
   dialog {
-    width: min(460px, calc(100vw - 2rem));
+    width: min(480px, calc(100vw - 2rem));
+    max-height: min(88dvh, 780px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     margin: auto;
     padding: 1.5rem;
     border: 1px solid var(--line);

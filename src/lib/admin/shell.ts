@@ -53,6 +53,8 @@ export async function refreshParts(...selectors: string[]): Promise<boolean> {
     }
     if (focusedId)
       document.getElementById(focusedId)?.focus({ preventScroll: true });
+    observeHorizontalScrollRows();
+    watchAvatarImages();
     return true;
   } catch {
     return false;
@@ -110,9 +112,15 @@ let remoteSearchState: "idle" | "loading" | "error" = "idle";
 let searchTimer = 0;
 let searchReqGen = 0;
 
-const GO: Record<string, { href: string; label: string }> = {
+interface GoTarget {
+  href: string;
+  label: string;
+  managerOnly?: boolean;
+}
+
+const GO: Record<string, GoTarget> = {
   t: { href: "/admin/", label: "Today" },
-  o: { href: "/admin/sales-tax/books/reports/", label: "Store reports" },
+  o: { href: "/admin/sales-tax/books/reports/", label: "Store reports", managerOnly: true },
   c: { href: "/admin/schedule/", label: "Schedule" },
   h: { href: "/admin/hours/", label: "Hours" },
   s: { href: "/admin/staff/", label: "Staff" },
@@ -124,6 +132,11 @@ const GO: Record<string, { href: string; label: string }> = {
   p: { href: "/admin/payroll/", label: "Payroll" },
   x: { href: "/admin/sales-tax/", label: "Sales tax" },
 };
+
+function reachable(go: GoTarget): boolean {
+  if (document.querySelector(`.side-link[href="${go.href}"]`)) return true;
+  return Boolean(go.managerOnly && document.querySelector("[data-open-palette]"));
+}
 
 const SHORTCUT_FOR_HREF: Record<string, string> = Object.fromEntries(
   Object.entries(GO).map(([key, go]) => [go.href, `G ${key.toUpperCase()}`]),
@@ -488,9 +501,7 @@ function openHelp(): void {
     help = document.createElement("dialog");
     help.className = "shortcuts";
     help.setAttribute("aria-labelledby", "shortcuts-title");
-    const available = Object.entries(GO).filter(([, go]) =>
-      go.href === "/admin/sales-tax/books/reports/" || document.querySelector(`.side-link[href="${go.href}"]`),
-    );
+    const available = Object.entries(GO).filter(([, go]) => reachable(go));
     help.innerHTML = `
       <h2 id="shortcuts-title">Keyboard shortcuts</h2>
       <dl>
@@ -540,10 +551,11 @@ if (document.querySelector(".side-link")) {
     } else if (event.key === "g") {
       pendingG = Date.now();
     } else if (Date.now() - pendingG < 1200 && GO[event.key]) {
-      const link = document.querySelector<HTMLAnchorElement>(
-        `.side-link[href="${GO[event.key].href}"]`,
-      );
-      if (link) location.href = link.href;
+      const go = GO[event.key];
+      if (reachable(go)) {
+        startNavProgress();
+        location.href = go.href;
+      }
       pendingG = 0;
     }
   });
@@ -635,3 +647,47 @@ if (menuButton && sideMenu) {
   // Back to a page from the browser's memory, it opens closed, as the page would.
   addEventListener("pageshow", (event) => event.persisted && setOpen(false));
 }
+
+const HORIZONTAL_SCROLL_ROWS = ".subnav, .quick-dock, .pulse-presets, .report-presets, .seg, .staff-filters";
+const observedHorizontalRows = new WeakSet<HTMLElement>();
+
+function observeHorizontalScrollRows(): void {
+  for (const scroller of document.querySelectorAll<HTMLElement>(HORIZONTAL_SCROLL_ROWS)) {
+    if (observedHorizontalRows.has(scroller)) continue;
+    observedHorizontalRows.add(scroller);
+    const markEdges = () => {
+      scroller.classList.toggle("more-left", scroller.scrollLeft > 1);
+      scroller.classList.toggle(
+        "more-right",
+        scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1,
+      );
+    };
+    scroller.addEventListener("scroll", markEdges, { passive: true });
+    new ResizeObserver(markEdges).observe(scroller);
+    markEdges();
+  }
+}
+
+// Center the current section subnav tab horizontally without scrolling the page vertically.
+const subnav = document.querySelector<HTMLElement>(".subnav");
+const activeSubnav = subnav?.querySelector<HTMLElement>('.subnav-link[aria-current="page"]');
+if (subnav && activeSubnav) {
+  subnav.scrollLeft = Math.max(0, activeSubnav.offsetLeft - (subnav.clientWidth - activeSubnav.offsetWidth) / 2);
+}
+observeHorizontalScrollRows();
+
+// Fade in avatar photos once loaded, or hide them on error so initials stay visible (CSP blocks inline onerror).
+export function watchAvatarImages(root: Document | Element = document): void {
+  for (const img of root.querySelectorAll<HTMLImageElement>(".avatar-img, .who-avatar img")) {
+    if (img.dataset.avatarBound) continue;
+    img.dataset.avatarBound = "1";
+    if (img.complete) {
+      if (img.naturalWidth > 0) img.classList.add("loaded");
+      else img.hidden = true;
+    } else {
+      img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
+      img.addEventListener("error", () => { img.hidden = true; }, { once: true });
+    }
+  }
+}
+watchAvatarImages();
