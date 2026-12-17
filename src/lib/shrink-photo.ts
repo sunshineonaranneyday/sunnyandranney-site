@@ -22,7 +22,8 @@ export async function shrinkPhoto(file: File, maxSide: number, quality = 0.85): 
   return { blob, w, h };
 }
 
-async function base64Of(blob: Blob): Promise<string> {
+/** A file or blob as base64, read in pieces so a big one doesn't overflow the call stack. */
+export async function base64Of(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let text = '';
   for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
