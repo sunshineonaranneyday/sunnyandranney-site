@@ -674,3 +674,14 @@ if (subnav && activeSubnav) {
   subnav.scrollLeft = Math.max(0, activeSubnav.offsetLeft - (subnav.clientWidth - activeSubnav.offsetWidth) / 2);
 }
 observeHorizontalScrollRows();
+
+// Fade in the sidebar avatar photo once loaded, or hide it on error so the initials stay visible (CSP blocks inline onerror).
+for (const img of document.querySelectorAll<HTMLImageElement>(".who-avatar img")) {
+  if (img.complete) {
+    if (img.naturalWidth > 0) img.classList.add("loaded");
+    else img.hidden = true;
+  } else {
+    img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
+    img.addEventListener("error", () => { img.hidden = true; }, { once: true });
+  }
+}
