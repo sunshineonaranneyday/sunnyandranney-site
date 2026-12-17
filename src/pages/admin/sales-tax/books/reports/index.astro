@@ -19,18 +19,6 @@ const connected = medusaConfigured(env);
       <h1>Books &amp; store reports</h1>
       <p class="muted">Live ledger analytics across sales, true vendor margin, discounts, team performance, and Sunshine on a Ranney Day giving.</p>
     </div>
-    {connected && (
-      <div class="page-actions">
-        <div class="report-presets" role="group" aria-label="Report period" id="report-presets">
-          <button type="button" class="preset-pill" aria-pressed="true" data-preset="today">Today</button>
-          <button type="button" class="preset-pill" aria-pressed="false" data-preset="yesterday">Yesterday</button>
-          <button type="button" class="preset-pill" aria-pressed="false" data-preset="7d">7D</button>
-          <button type="button" class="preset-pill" aria-pressed="false" data-preset="30d">30D</button>
-          <button type="button" class="preset-pill" aria-pressed="false" data-preset="month">Month</button>
-          <button type="button" class="preset-pill" aria-pressed="false" data-preset="last_month">Last Mo</button>
-        </div>
-      </div>
-    )}
   </div>
 
   <BooksTabs current="/admin/sales-tax/books/reports/" />
@@ -44,10 +32,20 @@ const connected = medusaConfigured(env);
       <div class="notice" id="reports-error" hidden><span></span></div>
 
       <section class="card range-bar">
-        <div class="range-summary">
-          <span class="pulse-dot" aria-hidden="true"></span>
-          <strong id="rep-period-label">Loading live ledger…</strong>
-          <span class="muted" id="rep-cost-coverage"></span>
+        <div class="range-top">
+          <div class="range-summary">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <strong id="rep-period-label">Loading live ledger…</strong>
+            <span class="muted" id="rep-cost-coverage"></span>
+          </div>
+          <div class="report-presets" role="group" aria-label="Report period" id="report-presets">
+            <button type="button" class="preset-pill" aria-pressed="true" data-preset="today">Today</button>
+            <button type="button" class="preset-pill" aria-pressed="false" data-preset="yesterday">Yesterday</button>
+            <button type="button" class="preset-pill" aria-pressed="false" data-preset="7d">7D</button>
+            <button type="button" class="preset-pill" aria-pressed="false" data-preset="30d">30D</button>
+            <button type="button" class="preset-pill" aria-pressed="false" data-preset="month">Month</button>
+            <button type="button" class="preset-pill" aria-pressed="false" data-preset="last_month">Last Mo</button>
+          </div>
         </div>
         <form class="range-form" id="rep-range-form">
           <label class="sr-only" for="rep-from">From</label>
@@ -189,13 +187,17 @@ const connected = medusaConfigured(env);
 <style>
   .report-presets, .seg {
     display: inline-flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-    padding: 0.2rem;
+    flex-wrap: nowrap;
+    gap: 0.1875rem;
+    padding: 0.1875rem;
     border-radius: 999px;
     background: var(--sunk);
     border: 1px solid var(--line);
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
+  .report-presets::-webkit-scrollbar, .seg::-webkit-scrollbar { display: none; }
   .preset-pill, .seg-btn {
     border: 0;
     background: transparent;
@@ -203,25 +205,33 @@ const connected = medusaConfigured(env);
     font: inherit;
     font-size: 0.78rem;
     font-weight: 600;
-    min-height: 44px;
-    padding: 0.3125rem 0.75rem;
+    min-height: 40px;
+    padding: 0.25rem 0.75rem;
     border-radius: 999px;
+    white-space: nowrap;
     cursor: pointer;
     transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+  }
+  @media (min-width: 1024px) and (pointer: fine) {
+    .preset-pill, .seg-btn { min-height: 30px; padding: 0.2rem 0.6875rem; }
   }
   .preset-pill[aria-pressed='true'], .seg-btn[aria-pressed='true'] { background: var(--ink); color: var(--bg); }
 
   .range-bar {
+    display: grid;
+    gap: 0.75rem;
+    padding: 0.875rem 1.125rem;
+  }
+  .range-top {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem 1rem;
-    padding: 0.875rem 1.125rem;
+    gap: 0.625rem 1rem;
   }
   .range-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
   .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sage); box-shadow: 0 0 0 3px var(--sage-soft); }
-  .range-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .range-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding-top: 0.625rem; border-top: 1px solid var(--line); }
   .range-form input[type='date'] { min-height: 36px; padding: 0.35rem 0.6rem; font-size: 0.85rem; width: auto; }
 
   .reports-kpis { margin-bottom: 1.25rem; }
@@ -505,8 +515,18 @@ const connected = medusaConfigured(env);
         setText('#rep-giving-note', `${salesData.giving.round_ups} round-ups · ${salesData.giving.gifts} gifts`);
 
         setText('#wf-gross', money(s.gross_cents));
-        setText('#wf-discounts', `−${money(Math.abs(s.discount_cents))}`);
-        setText('#wf-returns', `−${money(Math.abs(s.returns_cents))}`);
+        const discAbs = Math.abs(s.discount_cents);
+        const retAbs = Math.abs(s.returns_cents);
+        const wfDisc = document.querySelector<HTMLElement>('#wf-discounts');
+        const wfRet = document.querySelector<HTMLElement>('#wf-returns');
+        if (wfDisc) {
+          wfDisc.textContent = discAbs > 0 ? `−${money(discAbs)}` : money(0);
+          wfDisc.classList.toggle('neg', discAbs > 0);
+        }
+        if (wfRet) {
+          wfRet.textContent = retAbs > 0 ? `−${money(retAbs)}` : money(0);
+          wfRet.classList.toggle('neg', retAbs > 0);
+        }
         setText('#wf-net', money(s.net_sales_cents));
         setText('#wf-cogs', money(s.cogs_cents));
         setText('#wf-tax', money(s.tax_cents));

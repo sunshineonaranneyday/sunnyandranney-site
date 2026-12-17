@@ -540,10 +540,17 @@ if (document.querySelector(".side-link")) {
     } else if (event.key === "g") {
       pendingG = Date.now();
     } else if (Date.now() - pendingG < 1200 && GO[event.key]) {
+      const targetHref = GO[event.key].href;
       const link = document.querySelector<HTMLAnchorElement>(
-        `.side-link[href="${GO[event.key].href}"]`,
+        `.side-link[href="${targetHref}"]`,
       );
-      if (link) location.href = link.href;
+      if (link) {
+        startNavProgress();
+        location.href = link.href;
+      } else if (targetHref === "/admin/sales-tax/books/reports/" && document.querySelector("[data-open-palette]")) {
+        startNavProgress();
+        location.href = targetHref;
+      }
       pendingG = 0;
     }
   });
@@ -634,4 +641,10 @@ if (menuButton && sideMenu) {
   matchMedia("(min-width: 1024px)").addEventListener("change", (event) => event.matches && setOpen(false));
   // Back to a page from the browser's memory, it opens closed, as the page would.
   addEventListener("pageshow", (event) => event.persisted && setOpen(false));
+}
+
+// Keep the current section subnav tab centered in view on narrow screens.
+const activeSubnav = document.querySelector<HTMLElement>('.subnav .subnav-link[aria-current="page"]');
+if (activeSubnav) {
+  activeSubnav.scrollIntoView({ inline: "nearest", block: "nearest" });
 }

@@ -67,8 +67,8 @@ const counts = {
       <h1>Staff</h1>
       <p class="muted">
         {connected
-          ? 'Store staff come from the Sunny & Ranney department in Gusto. Manage time clock, POS, and Warehouse PINs here.'
-          : 'Manage employees, time clock PINs, and POS and Warehouse access.'}
+          ? 'Store staff come from the Sunny & Ranney department in Gusto. One 4-digit PIN works across the time clock, POS, and Warehouse.'
+          : 'One 4-digit PIN works across the time clock, POS, and Warehouse.'}
       </p>
     </div>
     <div class="page-actions">
@@ -130,6 +130,27 @@ const counts = {
     )
   }
 
+  <details class="sign-in-guide">
+    <summary>
+      <span class="guide-title">How staff sign in across apps</span>
+      <span class="guide-sub">Time clock, POS &amp; Warehouse share one 4-digit PIN · Admin uses Google email</span>
+    </summary>
+    <div class="guide-grid">
+      <div class="guide-item">
+        <h3>Time clock, POS &amp; Warehouse</h3>
+        <p>One 4-digit PIN set here works on the store time clock, POS registers, and Warehouse phones. Changing a PIN or turning someone off updates all three together.</p>
+      </div>
+      <div class="guide-item">
+        <h3>Admin web &amp; Admin iOS</h3>
+        <p>Managers sign in with their Google Workspace email (no PIN). Adding a work email here links their profile and stops anyone from approving their own hours.</p>
+      </div>
+      <div class="guide-item">
+        <h3>POS discount approvals</h3>
+        <p>Managers and Owners approve POS discounts with a separate 6 to 12 digit approval code, kept apart from their 4-digit daily sign-in PIN.</p>
+      </div>
+    </div>
+  </details>
+
   {
     staff.length === 0 ? (
       <div class="card empty">
@@ -148,6 +169,32 @@ const counts = {
         </div>
       </div>
     ) : (
+      <div class="staff-toolbar">
+        <input
+          id="staff-search"
+          type="search"
+          placeholder="Find a staff member, email, or department"
+          autocomplete="off"
+          aria-label="Filter staff"
+        />
+        <div class="staff-filters" role="group" aria-label="Filter staff by status">
+          <button type="button" class="filter-chip" data-staff-filter="all" aria-pressed="true">
+            All <span class="chip-count">{staff.length}</span>
+          </button>
+          <button type="button" class="filter-chip" data-staff-filter="need-pin" aria-pressed="false">
+            Need a PIN <span class="chip-count">{staff.filter((p) => { const r = registerByStaffId.get(p.id); return p.active && (!p.pin_hash || (r && !r.has_pin)); }).length}</span>
+          </button>
+          {hasMedusa && (
+            <button type="button" class="filter-chip" data-staff-filter="pos" aria-pressed="false">
+              POS &amp; Warehouse <span class="chip-count">{staff.filter((p) => Boolean(registerByStaffId.get(p.id))).length}</span>
+            </button>
+          )}
+          <button type="button" class="filter-chip" data-staff-filter="clock-only" aria-pressed="false">
+            Clock only <span class="chip-count">{staff.filter((p) => !registerByStaffId.get(p.id)).length}</span>
+          </button>
+        </div>
+      </div>
+
       <section class="card">
         <div class="table-scroll">
           <table class:list={['staff-table', { 'has-medusa': hasMedusa }]}>
@@ -165,8 +212,14 @@ const counts = {
             <tbody>
               {staff.map((person) => {
                 const reg = registerByStaffId.get(person.id);
+                const needsAnyPin = person.active && (!person.pin_hash || (reg && !reg.has_pin));
                 return (
-                  <tr>
+                  <tr
+                    data-staff-row
+                    data-search={[person.display_name, person.email, person.gusto_department, reg ? ROLE_LABELS[reg.role] : ''].filter(Boolean).join(' ').toLowerCase()}
+                    data-need-pin={needsAnyPin ? '1' : '0'}
+                    data-has-pos={reg ? '1' : '0'}
+                  >
                     <td class="c-name">
                       <a class="person person-link" href={`/admin/staff/${encodeURIComponent(person.id)}/`}>
                         <span class="avatar" data-tone={tone(person.display_name)}>{initials(person.display_name)}</span>
@@ -235,6 +288,7 @@ const counts = {
             </tbody>
           </table>
         </div>
+        <p class="muted filter-empty" id="staff-filter-empty" hidden>No staff match that filter.</p>
       </section>
     )
   }
@@ -318,14 +372,18 @@ const counts = {
             </tbody>
           </table>
         </div>
+        <p class="muted filter-empty" id="staff-filter-empty" hidden>No staff match that filter.</p>
       </section>
     )
   }
   </div>
 
-  <dialog id="staff-dialog" aria-labelledby="staff-title">
-    <form id="staff-form">
-      <h2 id="staff-title"></h2>
+  <dialog id="staff-dialog" class="staff-modal" aria-labelledby="staff-title">
+    <form id="staff-form" class="staff-form">
+      <div class="dialog-head">
+        <h2 id="staff-title"></h2>
+      </div>
+      <div class="dialog-body">
       <p id="staff-error" class="form-error" role="alert"></p>
       <div class="source-wrap" id="staff-source-wrap" hidden>
         <fieldset class="source-group">
@@ -354,7 +412,7 @@ const counts = {
       <div class="field">
         <label for="staff-email">Work email</label>
         <input id="staff-email" type="email" autocomplete="off" />
-        <p class="field-note">Optional. Managers use this email to sign in to admin.sunnyandranney.com.</p>
+        <p class="field-note">Optional. Links their Google Workspace login and prevents approving their own hours.</p>
       </div>
       {hasMedusa && (
         <div class="field" id="staff-pos-field">
@@ -395,7 +453,8 @@ const counts = {
         <label class="check"><input id="staff-store" type="checkbox" /> Store staff (shows on Payroll and Gusto history)</label>
         <p class="field-note" id="staff-store-note" hidden>Set by Gusto: people in the Sunny &amp; Ranney department are store staff.</p>
       </div>
-      <div class="dialog-actions">
+      </div>
+      <div class="dialog-actions dialog-foot">
         <button type="button" class="btn" id="staff-cancel">Cancel</button>
         <button type="submit" class="btn btn-primary" id="staff-submit">Save</button>
       </div>
@@ -423,6 +482,139 @@ const counts = {
 
   .quiet { color: var(--ink-2); font-weight: 500; }
   .view-toggle { margin: -0.5rem 0 1.25rem; color: var(--ink-3); font-size: 0.9375rem; }
+
+  .sign-in-guide {
+    margin-bottom: 1.25rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    background: var(--panel);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+  }
+  .sign-in-guide summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    min-height: 44px;
+    padding: 0.625rem 1.125rem;
+    cursor: pointer;
+    list-style: none;
+    transition: background-color 0.15s var(--ease);
+  }
+  .sign-in-guide summary::-webkit-details-marker { display: none; }
+  .sign-in-guide summary::before {
+    content: '';
+    width: 0.45rem;
+    height: 0.45rem;
+    border-right: 2px solid var(--ink-3);
+    border-bottom: 2px solid var(--ink-3);
+    transform: rotate(-45deg);
+    transition: transform 0.15s var(--ease);
+    flex: none;
+  }
+  .sign-in-guide[open] summary::before { transform: rotate(45deg); }
+  @media (hover: hover) {
+    .sign-in-guide summary:hover { background: var(--sunk); }
+  }
+  .guide-title { font-size: 0.875rem; font-weight: 700; color: var(--ink); }
+  .guide-sub { font-size: 0.8125rem; color: var(--ink-3); }
+  .guide-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.75rem;
+    padding: 0 1.125rem 1.125rem;
+    border-top: 1px solid var(--line);
+    padding-top: 0.875rem;
+  }
+  .guide-item {
+    padding: 0.75rem 0.875rem;
+    border-radius: var(--r-md);
+    background: var(--bg);
+    border: 1px solid var(--line);
+  }
+  .guide-item h3 { font-size: 0.875rem; font-weight: 700; color: var(--ink); margin-bottom: 0.25rem; }
+  .guide-item p { font-size: 0.8125rem; color: var(--ink-2); line-height: 1.45; }
+
+  .staff-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.625rem 0.75rem;
+    margin-bottom: 0.875rem;
+  }
+  .staff-toolbar input[type='search'] {
+    flex: 1 1 240px;
+    max-width: 360px;
+  }
+  .staff-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+  .filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 44px;
+    padding: 0 0.875rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--panel);
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 0.8438rem;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: var(--shadow-sm);
+    transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease), color 0.15s var(--ease);
+  }
+  @media (min-width: 1024px) and (pointer: fine) {
+    .filter-chip { min-height: 36px; padding: 0 0.75rem; font-size: 0.8125rem; }
+  }
+  @media (hover: hover) {
+    .filter-chip:hover { border-color: var(--line-strong); color: var(--ink); }
+  }
+  .filter-chip[aria-pressed='true'] {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--bg);
+    box-shadow: none;
+  }
+  .chip-count { font-size: 0.75rem; opacity: 0.72; font-variant-numeric: tabular-nums; }
+  .filter-empty { padding: 1.5rem 0 0.5rem; text-align: center; }
+
+  .staff-modal {
+    padding: 0;
+    overflow: hidden;
+    max-height: min(90dvh, 760px);
+  }
+  .staff-form {
+    display: flex;
+    flex-direction: column;
+    max-height: min(90dvh, 760px);
+  }
+  .dialog-head {
+    flex: none;
+    padding: 1.25rem 1.5rem 0.875rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .dialog-head h2 { margin-bottom: 0; }
+  .dialog-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 1rem 1.5rem;
+  }
+  .dialog-foot {
+    flex: none;
+    margin-top: 0;
+    padding: 0.875rem 1.5rem;
+    border-top: 1px solid var(--line);
+    background: var(--sunk);
+  }
+
   .field-note { margin: 0.375rem 0 0 1.875rem; color: var(--ink-3); font-size: 0.8125rem; }
   .field label + input + .field-note,
   .field label + select + .field-note { margin-left: 0; }
@@ -437,36 +629,43 @@ const counts = {
     font: inherit;
     font-size: 0.875rem;
     min-height: 44px;
-    padding: 0.5rem 0.75rem;
+    padding: 0.375rem 0.75rem;
     border-radius: var(--r-sm);
     border: 1px solid var(--line);
     background: var(--panel);
     color: var(--ink);
   }
+  @media (min-width: 1024px) and (pointer: fine) {
+    .inline-select { min-height: 36px; font-size: 0.8125rem; }
+  }
   .source-wrap { margin-bottom: 1rem; }
   .source-group {
-    border: 0;
-    padding: 4px;
+    border: 1px solid var(--line);
+    padding: 3px;
     margin: 0 0 0.75rem;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 4px;
+    gap: 3px;
     border-radius: var(--r-md);
     background: var(--sunk);
   }
-  .source-option {
+  label.source-option {
     position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
-    min-height: 44px;
-    padding: 0.5rem 0.75rem;
-    border-radius: var(--r-sm);
+    min-height: 40px;
+    margin-bottom: 0;
+    padding: 0.375rem 0.75rem;
+    border-radius: 9px;
     font-size: 0.875rem;
     font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
     color: var(--ink-2);
     cursor: pointer;
     user-select: none;
+    transition: background-color 0.15s var(--ease), color 0.15s var(--ease), box-shadow 0.15s var(--ease);
   }
   .source-option input {
     position: absolute;
@@ -558,26 +757,31 @@ const counts = {
 
   @media (max-width: 640px) {
     .wide-only { display: none; }
-    /* Each person becomes one compact row, so Edit stays on screen. */
-    .staff-table, .staff-table tbody, .staff-table td { display: block; }
+    .staff-toolbar input[type='search'] { max-width: none; flex-basis: 100%; }
+    .staff-filters { flex-wrap: nowrap; overflow-x: auto; width: 100%; scrollbar-width: none; padding-bottom: 2px; }
+    .staff-filters::-webkit-scrollbar { display: none; }
+    .filter-chip { flex: none; }
+    /* Each person becomes one compact card with Edit pinned beside the name so it never clips. */
+    .table-scroll { overflow-x: visible; }
+    .staff-table, .staff-table tbody, .staff-table td { display: block; width: 100%; }
     .staff-table thead, .staff-table td.wide-only { display: none; }
     .staff-table tr {
       display: grid;
-      grid-template-columns: 1fr auto;
+      grid-template-columns: minmax(0, 1fr) auto;
       align-items: center;
-      gap: 0.375rem 0.75rem;
+      gap: 0.4375rem 0.75rem;
       padding: 0.875rem 0;
       border-bottom: 1px solid var(--line);
     }
     .staff-table tbody tr:last-child { border-bottom: 0; }
-    .staff-table td { padding: 0; border: 0; }
+    .staff-table td { padding: 0; border: 0; min-width: 0; width: auto; }
     .c-name { grid-column: 1; grid-row: 1; }
-    .c-edit { grid-column: 2; grid-row: 1 / 3; }
-    .staff-table.has-medusa .c-edit { grid-row: 1 / 4; }
-    .c-clock, .c-pos, .c-store { grid-column: 1; padding-left: 3rem !important; }
-    .c-clock { grid-row: 2; display: flex !important; gap: 0.5rem; align-items: center; }
-    .c-pos { grid-row: 3; display: flex !important; gap: 0.5rem; align-items: center; font-size: 0.875rem; }
-    .c-pos::before { content: 'POS & Warehouse: '; color: var(--ink-3); }
+    .c-edit { grid-column: 2; grid-row: 1; justify-self: end; }
+    .c-clock, .c-pos, .c-store { grid-column: 1 / -1; padding-left: 3rem !important; }
+    .c-clock { grid-row: 2; display: flex !important; flex-wrap: wrap; gap: 0.375rem 0.5rem; align-items: center; font-size: 0.875rem; }
+    .c-clock::before { content: 'Time clock:'; color: var(--ink-3); }
+    .c-pos { grid-row: 3; display: flex !important; flex-wrap: wrap; gap: 0.375rem 0.5rem; align-items: center; font-size: 0.875rem; }
+    .c-pos::before { content: 'POS & Warehouse:'; color: var(--ink-3); }
     .c-store { grid-row: 3; font-size: 0.875rem; }
     .staff-table.has-medusa .c-store { grid-row: 4; }
     .c-store::before { content: 'Store staff: '; color: var(--ink-3); }
@@ -892,9 +1096,50 @@ const counts = {
   document.querySelector('#staff-cancel')!.addEventListener('click', () => dialog.close());
   document.querySelector('#reg-pin-cancel')!.addEventListener('click', () => regPinDialog.close());
 
+  let activeFilter = 'all';
+  let activeQuery = '';
+
+  function applyStaffFilters() {
+    const searchInput = document.querySelector<HTMLInputElement>('#staff-search');
+    if (searchInput && searchInput.value !== activeQuery) searchInput.value = activeQuery;
+    document.querySelectorAll<HTMLButtonElement>('[data-staff-filter]').forEach((chip) => {
+      chip.setAttribute('aria-pressed', String(chip.dataset.staffFilter === activeFilter));
+    });
+    const q = activeQuery.trim().toLowerCase();
+    let visible = 0;
+    document.querySelectorAll<HTMLTableRowElement>('tr[data-staff-row]').forEach((row) => {
+      const hay = row.dataset.search ?? '';
+      const matchesText = !q || hay.includes(q);
+      const matchesChip =
+        activeFilter === 'all' ||
+        (activeFilter === 'need-pin' && row.dataset.needPin === '1') ||
+        (activeFilter === 'pos' && row.dataset.hasPos === '1') ||
+        (activeFilter === 'clock-only' && row.dataset.hasPos !== '1');
+      const show = matchesText && matchesChip;
+      row.hidden = !show;
+      if (show) visible += 1;
+    });
+    const empty = document.querySelector<HTMLElement>('#staff-filter-empty');
+    if (empty) empty.hidden = visible > 0;
+  }
+
+  document.addEventListener('input', (event) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.id === 'staff-search') {
+      activeQuery = (target as HTMLInputElement).value;
+      applyStaffFilters();
+    }
+  });
+
   // Delegated, so rows re-rendered after a save or a Gusto update still work.
   document.addEventListener('click', async (event) => {
     const target = event.target as HTMLElement;
+    const filterBtn = target.closest<HTMLButtonElement>('[data-staff-filter]');
+    if (filterBtn) {
+      activeFilter = filterBtn.dataset.staffFilter ?? 'all';
+      applyStaffFilters();
+      return;
+    }
     if (target.closest('[data-add-staff]')) {
       open('Add employee', null, {
         name: '',
@@ -1025,6 +1270,7 @@ const counts = {
       dialog.close();
       toast(editingId ? `Saved ${name.value}` : `Added ${name.value}`);
       await refreshParts('#staff-live');
+      applyStaffFilters();
     } finally {
       submitBtn.disabled = false;
     }
@@ -1065,7 +1311,7 @@ const counts = {
         const notice = document.querySelector<HTMLElement>('#gusto-problem')!;
         notice.textContent = `Could not update the list from Gusto. ${problem}`;
         notice.hidden = false;
-      } else if (data?.changed) void refreshParts('#staff-live');
+      } else if (data?.changed) void refreshParts('#staff-live').then(applyStaffFilters);
     });
   }
 </script>
