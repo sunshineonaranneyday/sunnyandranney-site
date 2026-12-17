@@ -14,9 +14,9 @@
  * back cleanly to initials without hammering a broken database.
  */
 
-import { CF_ORIGIN, cfImageId } from '../cf-images.mjs';
+import { CF_ORIGIN, cfImageId, cfImageTrim } from '../cf-images.mjs';
 
-export { CF_ORIGIN, cfImageId };
+export { CF_ORIGIN, cfImageId, cfImageTrim };
 
 /** Company email domains eligible for local-part matching when no staff row exists. */
 export const COMPANY_DOMAINS = Object.freeze(['soardcharity.com', 'sunnyandranney.com']);
@@ -69,20 +69,29 @@ function validCrop(person) {
 
 /**
  * Cloudflare Images transform URL for a square avatar of `px` pixels.
- * @param {Record<string, unknown>} person
+ * Accepts either a People record (`{ photo, photoCrop, photoSize, photoCutout }`)
+ * or a raw Cloudflare Images URL string, preserving explicit `trim=...` framing.
+ * @param {Record<string, unknown> | string | null | undefined} personOrUrl
  * @param {number} [px=56]
  * @returns {string | null}
  */
-export function avatarPhotoUrl(person, px = 56) {
-  const id = cfImageId(person?.photo);
+export function avatarPhotoUrl(personOrUrl, px = 56) {
+  const isObj = Boolean(personOrUrl && typeof personOrUrl === 'object');
+  const person = isObj ? /** @type {Record<string, unknown>} */ (personOrUrl) : null;
+  const rawSrc = isObj ? person?.photo : personOrUrl;
+  const id = cfImageId(rawSrc);
   if (!id) return null;
-  const crop = validCrop(person);
+  const size = Math.max(24, Math.min(512, Math.round(px)));
+  const crop = person ? validCrop(person) : null;
+  const urlTrim = crop ? '' : cfImageTrim(rawSrc);
   const parts = [];
   if (crop) {
     parts.push(`trim=${crop.top};${crop.W - crop.left - crop.side};${crop.H - crop.top - crop.side};${crop.left}`);
+  } else if (urlTrim) {
+    parts.push(urlTrim);
   }
-  parts.push(`w=${px}`, `h=${px}`, 'fit=cover');
-  if (!crop) parts.push('gravity=face');
+  parts.push(`w=${size}`, `h=${size}`, 'fit=cover');
+  if (!crop && !urlTrim) parts.push('gravity=face');
   if (person?.photoCutout) parts.push('segment=foreground', `background=%23${CUTOUT_BACKDROP}`);
   parts.push('q=85', 'metadata=none');
   return `${CF_ORIGIN}/${id}/${parts.join(',')}`;
@@ -99,13 +108,51 @@ export function nameInitials(name) {
   return (w[0][0] + w[w.length - 1][0]).toUpperCase();
 }
 
-const words = (s) =>
+export const nameWords = (s) =>
   String(s || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .split(/[^a-z]+/)
     .filter(Boolean);
+
+/**
+ * Parses SOARD_DB `team` rows, skipping memorial records and malformed JSON.
+ * @param {Array<{ slug?: string, data: string | Record<string, unknown> }>} rows
+ * @returns {Array<{ p: Record<string, unknown>, name: string, group: string, status: string, w: string[] }>}
+ */
+export function parsePeopleRows(rows) {
+  /** @type {Array<{ p: Record<string, unknown>, name: string, group: string, status: string, w: string[] }>} */
+  const people = [];
+  if (!Array.isArray(rows)) return people;
+  for (const row of rows) {
+    let parsed;
+    try {
+      parsed = typeof row?.data === 'string' ? JSON.parse(row.data) : row?.data;
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object') continue;
+    const rawName = String(parsed.name || '').trim();
+    if (!rawName) continue;
+    const legacyMemorial = MEMORIAL_PREFIX.test(rawName);
+    const status =
+      parsed.status === 'active' || parsed.status === 'alumni' || parsed.status === 'memorial'
+        ? parsed.status
+        : legacyMemorial
+          ? 'memorial'
+          : 'active';
+    if (status === 'memorial') continue;
+    const name = legacyMemorial ? rawName.replace(MEMORIAL_PREFIX, '').trim() : rawName;
+    const w = nameWords(name);
+    if (w.length === 0) continue;
+    const group = parsed.group === 'board' || parsed.group === 'advisory' ? parsed.group : 'team';
+    people.push({ p: parsed, name, group, status, w });
+  }
+  return people;
+}
+
+const words = nameWords;
 
 /**
  * Matches a signed-in email (and optional active staff display name) to a person
@@ -126,32 +173,7 @@ export function personForEmail(email, rows, displayName = '', options = {}) {
   const at = addr.indexOf('@');
   if (at <= 0 || at === addr.length - 1 || !Array.isArray(rows) || rows.length === 0) return null;
 
-  /** @type {Array<{ p: Record<string, unknown>, name: string, group: string, status: string, w: string[] }>} */
-  const people = [];
-  for (const row of rows) {
-    let parsed;
-    try {
-      parsed = typeof row.data === 'string' ? JSON.parse(row.data) : row.data;
-    } catch {
-      continue;
-    }
-    if (!parsed || typeof parsed !== 'object') continue;
-    const rawName = String(parsed.name || '').trim();
-    if (!rawName) continue;
-    const legacyMemorial = MEMORIAL_PREFIX.test(rawName);
-    const status =
-      parsed.status === 'active' || parsed.status === 'alumni' || parsed.status === 'memorial'
-        ? parsed.status
-        : legacyMemorial
-          ? 'memorial'
-          : 'active';
-    if (status === 'memorial') continue;
-    const name = legacyMemorial ? rawName.replace(MEMORIAL_PREFIX, '').trim() : rawName;
-    const w = words(name);
-    if (w.length === 0) continue;
-    const group = parsed.group === 'board' || parsed.group === 'advisory' ? parsed.group : 'team';
-    people.push({ p: parsed, name, group, status, w });
-  }
+  const people = parsePeopleRows(rows);
 
   const one = (list) => {
     const active = list.length > 1 ? list.filter((x) => x.status === 'active') : list;

@@ -43,3 +43,25 @@ export function cfImageId(src) {
   }
   return id && !id.includes('..') ? id : '';
 }
+
+/**
+ * Extracts an explicit `trim=...` framing transform from a Cloudflare Images URL
+ * belonging to our account, or returns '' if none is present.
+ * @param {unknown} src
+ * @returns {string}
+ */
+export function cfImageTrim(src) {
+  if (typeof src !== 'string') return '';
+  const trimmed = src.trim();
+  if (!trimmed) return '';
+  let rest = '';
+  if (trimmed.startsWith(CF_PREFIX)) rest = trimmed.slice(CF_PREFIX.length);
+  else if (CF_PROXY_RE.test(trimmed)) rest = trimmed.replace(CF_PROXY_RE, '');
+  else return '';
+  rest = rest.split(/[?#]/)[0].replace(/\/+$/, '');
+  const lastSlash = rest.lastIndexOf('/');
+  if (lastSlash <= 0) return '';
+  const suffix = rest.slice(lastSlash + 1);
+  const match = /(?:^|,)(trim=[^,]+)/.exec(suffix);
+  return match ? match[1] : '';
+}

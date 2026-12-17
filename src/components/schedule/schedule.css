@@ -379,7 +379,11 @@
   height: 100%;
   object-fit: cover;
   border-radius: 50%;
+  opacity: 0;
+  transition: opacity 0.15s var(--ease);
 }
+.s-avatar img.loaded { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .s-avatar img { transition: none; } }
 .person-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
 .person-name { font-size: 0.9375rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .person-sub { font-size: 0.75rem; font-weight: 500; color: var(--ink-3); white-space: nowrap; }

@@ -292,3 +292,75 @@ export async function executeStaffSave(deps) {
     }
   }
 }
+
+export const ALLOWED_AVATAR_TYPES = new Set(['image/jpeg']);
+export const MAX_AVATAR_BASE64_CHARS = Math.ceil((2 * 1024 * 1024 * 4) / 3) + 64;
+
+/**
+ * Validates and dispatches a staff avatar upload or clear request to Medusa.
+ * Keeps owner-lock checks, payload validation, and Medusa error propagation unit-testable.
+ *
+ * @param {{
+ *   body: Record<string, unknown> | null;
+ *   admin: { email: string; role?: string; owner?: boolean };
+ *   medusaEnabled: boolean;
+ *   listRegisterStaff: () => Promise<Array<{ id: string; role: string }>>;
+ *   postMedusa: (path: string, body: Record<string, unknown>) => Promise<{ staff?: Record<string, unknown> | null }>;
+ * }} deps
+ * @returns {Promise<{ status: number; body: Record<string, unknown> }>}
+ */
+export async function executeStaffAvatar(deps) {
+  const { body, admin, medusaEnabled, listRegisterStaff, postMedusa } = deps;
+  if (admin.role && admin.role !== 'manager') {
+    return { status: 403, body: { error: 'Not authorized' } };
+  }
+  if (!medusaEnabled) {
+    return { status: 503, body: { error: 'Photo uploads need Medusa connected.' } };
+  }
+  if (!body || typeof body !== 'object') {
+    return { status: 400, body: { error: 'Invalid request.' } };
+  }
+
+  const registerStaffId = typeof body.registerStaffId === 'string' ? body.registerStaffId.trim() : '';
+  if (!isRegisterStaffId(registerStaffId)) {
+    return { status: 400, body: { error: 'Invalid staff ID.' } };
+  }
+
+  const clear = body.clear === true;
+  const photo = /** @type {{ type?: unknown; data?: unknown } | undefined} */ (body.photo);
+  if (!clear) {
+    if (!photo || typeof photo.type !== 'string' || !ALLOWED_AVATAR_TYPES.has(photo.type)) {
+      return { status: 400, body: { error: 'Choose a JPEG photo.' } };
+    }
+    if (
+      typeof photo.data !== 'string' ||
+      photo.data.length < 100 ||
+      photo.data.length > MAX_AVATAR_BASE64_CHARS ||
+      !/^[A-Za-z0-9+/]+=*$/.test(photo.data)
+    ) {
+      return { status: 400, body: { error: 'Photo must be a valid image under 2 MB.' } };
+    }
+  }
+
+  const isOwner = Boolean(admin.owner);
+  try {
+    if (!isOwner) {
+      const list = await listRegisterStaff();
+      const existingRole = list.find((s) => s.id === registerStaffId)?.role ?? null;
+      const perm = checkRegisterStaffPermission({ action: 'pin', existingRole, isOwner });
+      if (!perm.ok) return { status: perm.status, body: { error: perm.error } };
+    }
+
+    const res = await postMedusa(
+      `register-staff/${registerStaffId}/avatar`,
+      clear
+        ? { clear: true, acted_by: admin.email }
+        : { photo: { type: photo.type, data: photo.data }, acted_by: admin.email },
+    );
+    return { status: 200, body: { ok: true, staff: res?.staff ?? null } };
+  } catch (err) {
+    const status = typeof /** @type {any} */ (err)?.status === 'number' ? /** @type {any} */ (err).status : 502;
+    const message = err instanceof Error ? err.message : 'Medusa could not be reached.';
+    return { status, body: { error: message } };
+  }
+}

@@ -3,7 +3,7 @@ export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
 import StaffAvatar from '@/components/admin/StaffAvatar.astro';
-import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { STORE_TIME_ZONE } from '@/lib/time-clock/hours.mjs';
 import { listStaff, openShiftsByStaff } from '@/lib/time-clock/store';
 import { svg } from '@/lib/admin-ui';
@@ -15,7 +15,6 @@ if (role !== 'manager' && role !== 'kiosk') return new Response('Not authorized'
 const env = Astro.locals.runtime.env;
 const db = env.DB;
 const [staff, openShifts, avatars] = await Promise.all([listStaff(db, true), openShiftsByStaff(db), loadStaffAvatars(env)]);
-const activeNames = staff.map((s) => s.display_name);
 
 const formatTime = new Intl.DateTimeFormat('en-US', {
   timeZone: STORE_TIME_ZONE,
@@ -28,7 +27,7 @@ const people = staff.map((person) => {
   const openSince = openShifts.get(person.id);
   const avatar = avatars.forPerson(
     { id: person.id, name: person.display_name, email: person.email },
-    { activeNames, px: 48 },
+    { px: 48 },
   );
   return {
     id: person.id,
@@ -75,7 +74,7 @@ const people = staff.map((person) => {
             data-action={person.openSince ? 'out' : 'in'}
             disabled={!person.canClock}
           >
-            <StaffAvatar name={person.name} photo={person.photo} photo2x={person.photo2x} px={48} class="clock-avatar" />
+            <StaffAvatar name={person.name} photo={person.photo} photo2x={person.photo2x} px={48} priority class="avatar-lg clock-avatar" />
             <span class="clock-name">{person.name}</span>
             {person.openSince ? (
               <span class="badge badge-open">In since {person.openSince}</span>
@@ -239,6 +238,7 @@ const people = staff.map((person) => {
 </style>
 
 <script>
+  import { watchAvatarImages } from '@/lib/admin/shell';
   import { STORE_TIME_ZONE } from '@/lib/time-clock/hours.mjs';
   import { post } from '@/lib/time-clock/admin-client';
 
@@ -327,8 +327,8 @@ const people = staff.map((person) => {
         clone.width = 44;
         clone.height = 44;
         clone.decoding = 'async';
-        clone.addEventListener('error', () => { clone.hidden = true; }, { once: true });
         pinAvatar.appendChild(clone);
+        watchAvatarImages(pinAvatar);
       }
       if (cardAvatar?.dataset.tone) pinAvatar.dataset.tone = cardAvatar.dataset.tone;
       actionLabel.textContent = verb;

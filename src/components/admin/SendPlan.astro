@@ -4,7 +4,7 @@
  * it streams to the browser first, and Gusto's response time only holds up this part.
  */
 import StaffAvatar from '@/components/admin/StaffAvatar.astro';
-import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { svg } from '@/lib/admin-ui';
 import { GustoError } from '@/lib/gusto/oauth.mjs';
 import { draftPayrolls, loadPlan, payrollToWorkOn } from '@/lib/gusto/send.mjs';
@@ -44,7 +44,6 @@ try {
   gustoProblem = err.message;
 }
 const avatars = await avatarsPromise;
-const planNames: string[] = [...new Set<string>((plan?.toSend ?? []).map((e: { display_name: string }) => e.display_name))];
 
 const dateLabel = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
 const day = (date: string) => dateLabel.format(new Date(`${date}T00:00:00Z`));
@@ -130,7 +129,7 @@ const totalMinutes = (plan?.toSend ?? []).reduce(
             </thead>
             <tbody>
               {plan.toSend.map((entry: { id: string; staff_id?: string; display_name: string; clock_in_at: string; regularMinutes: number; overtimeMinutes: number }) => {
-                const av = avatars.forPerson({ id: entry.staff_id, name: entry.display_name }, { activeNames: planNames, px: 28 });
+                const av = avatars.forPerson({ id: entry.staff_id, name: entry.display_name }, { px: 28 });
                 return (
                 <tr>
                   <td>

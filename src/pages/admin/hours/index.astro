@@ -3,7 +3,7 @@ export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
 import StaffAvatar from '@/components/admin/StaffAvatar.astro';
-import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { connectionStatus } from '@/lib/gusto/connection.mjs';
 import { canSendHours } from '@/lib/gusto/mcp-oauth.mjs';
 import { gustoConfig } from '@/lib/gusto/oauth.mjs';
@@ -45,7 +45,6 @@ const [entries, staff, schedule, avatars] = await Promise.all([
   loadStaffAvatars(env),
 ]);
 const staffById = new Map(staff.map((s) => [s.id, s]));
-const activeNames = staff.map((s) => s.display_name);
 const hours = hoursByEntry(entries);
 const myEmail = Astro.locals.admin.email;
 const scheduled = new Map(schedule.map((s) => [`${s.staff_id}|${s.date}`, s]));
@@ -194,7 +193,7 @@ const isThisWeek = weekStart === currentWeek;
         const staffRow = staffById.get(staffId);
         const av = avatars.forPerson(
           { id: staffId, name: person.name, email: staffRow?.email ?? person.rows[0]?.email ?? null },
-          { activeNames, px: 36 },
+          { px: 36 },
         );
         return (
           <section class="card person-card">

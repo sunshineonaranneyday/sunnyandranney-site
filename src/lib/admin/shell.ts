@@ -54,6 +54,7 @@ export async function refreshParts(...selectors: string[]): Promise<boolean> {
     if (focusedId)
       document.getElementById(focusedId)?.focus({ preventScroll: true });
     observeHorizontalScrollRows();
+    watchAvatarImages();
     return true;
   } catch {
     return false;
@@ -675,13 +676,18 @@ if (subnav && activeSubnav) {
 }
 observeHorizontalScrollRows();
 
-// Fade in the sidebar avatar photo once loaded, or hide it on error so the initials stay visible (CSP blocks inline onerror).
-for (const img of document.querySelectorAll<HTMLImageElement>(".who-avatar img")) {
-  if (img.complete) {
-    if (img.naturalWidth > 0) img.classList.add("loaded");
-    else img.hidden = true;
-  } else {
-    img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
-    img.addEventListener("error", () => { img.hidden = true; }, { once: true });
+// Fade in avatar photos once loaded, or hide them on error so initials stay visible (CSP blocks inline onerror).
+export function watchAvatarImages(root: Document | Element = document): void {
+  for (const img of root.querySelectorAll<HTMLImageElement>(".avatar-img, .who-avatar img")) {
+    if (img.dataset.avatarBound) continue;
+    img.dataset.avatarBound = "1";
+    if (img.complete) {
+      if (img.naturalWidth > 0) img.classList.add("loaded");
+      else img.hidden = true;
+    } else {
+      img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
+      img.addEventListener("error", () => { img.hidden = true; }, { once: true });
+    }
   }
 }
+watchAvatarImages();

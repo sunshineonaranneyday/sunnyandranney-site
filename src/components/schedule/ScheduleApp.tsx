@@ -33,7 +33,6 @@ import {
   firstName,
   listNames,
   formatPublished,
-  initials,
   postSchedule,
   storeNowMinutes,
   type ApiResult,

@@ -3,38 +3,14 @@ export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
 import BooksTabs from '@/components/admin/BooksTabs.astro';
-import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
 import { storeToday } from '@/lib/books';
-import { listRegisterStaff, medusaConfigured, type RegisterStaffMember } from '@/lib/medusa-admin';
-import { listStaff } from '@/lib/time-clock/store';
+import { medusaConfigured } from '@/lib/medusa-admin';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
 const env = Astro.locals.runtime.env;
 const today = storeToday();
 const connected = medusaConfigured(env);
-
-let avatarMapJson = '{"byId":{},"byName":{}}';
-if (connected) {
-  const [dbStaff, regStaff] = await Promise.all([
-    listStaff(env.DB).catch(() => []),
-    listRegisterStaff(env).catch(() => [] as RegisterStaffMember[]),
-  ]);
-  const avatars = await loadStaffAvatars(env, { registerStaff: regStaff });
-  const activeNames = [...new Set([...dbStaff.map((s) => s.display_name), ...regStaff.map((s) => s.display_name)])];
-  const byId: Record<string, string> = {};
-  const byName: Record<string, string> = {};
-  const addEntry = (id: string | undefined, name: string, email?: string | null) => {
-    const av = avatars.forPerson({ id, name, email }, { activeNames, px: 48 });
-    if (!av.url) return;
-    if (id) byId[id] = av.url;
-    const key = name.trim().toLowerCase();
-    if (key) byName[key] = av.url;
-  };
-  for (const s of dbStaff) addEntry(s.id, s.display_name, s.email);
-  for (const r of regStaff) addEntry(r.staff_id, r.display_name);
-  avatarMapJson = JSON.stringify({ byId, byName });
-}
 ---
 
 <AdminBase title="Store reports">
@@ -52,7 +28,7 @@ if (connected) {
       <span>Store reports need the Medusa connection (<code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>).</span>
     </div>
   ) : (
-    <div class="reports-root" id="reports-root" data-today={today} data-avatars={avatarMapJson}>
+    <div class="reports-root" id="reports-root" data-today={today}>
       <div class="notice" id="reports-error" hidden><span></span></div>
 
       <section class="card range-bar">
@@ -359,6 +335,7 @@ if (connected) {
 
 <script>
   import { initials, tone } from '@/lib/admin-ui';
+  import { watchAvatarImages } from '@/lib/admin/shell';
   import {
     computeSalesDelta,
     formatNiceRange,
@@ -372,13 +349,13 @@ if (connected) {
   const root = document.querySelector<HTMLElement>('#reports-root');
   if (root) {
     const today = root.dataset.today!;
-    const avatarLookup: { byId: Record<string, string>; byName: Record<string, string> } = (() => {
-      try {
-        return JSON.parse(root.dataset.avatars || '{"byId":{},"byName":{}}');
-      } catch {
-        return { byId: {}, byName: {} };
-      }
-    })();
+    let avatarLookup: { byId: Record<string, string>; byName: Record<string, string> } = { byId: {}, byName: {} };
+    const avatarsReady = fetch('/api/admin/staff-avatars/', { headers: { Accept: 'application/json' } })
+      .then((res) => (res.ok ? (res.json() as Promise<{ byId?: Record<string, string>; byName?: Record<string, string> }>) : null))
+      .then((data) => {
+        if (data) avatarLookup = { byId: data.byId ?? {}, byName: data.byName ?? {} };
+      })
+      .catch(() => {});
 
     function appendStaffLabel(container: HTMLElement, name: string, staffId?: string) {
       container.replaceChildren();
@@ -400,8 +377,8 @@ if (connected) {
         img.height = 24;
         img.loading = 'lazy';
         img.decoding = 'async';
-        img.addEventListener('error', () => { img.hidden = true; }, { once: true });
         av.appendChild(img);
+        watchAvatarImages(av);
       }
       const text = document.createElement('span');
       text.textContent = name;
@@ -559,6 +536,7 @@ if (connected) {
         const [ovRes, salesRes] = await Promise.all([
           fetch(`/api/admin/medusa/reports/overview/${qs}`, { headers: { Accept: 'application/json' }, signal: reqController.signal }),
           fetch(`/api/admin/medusa/reports/sales/${qs}`, { headers: { Accept: 'application/json' }, signal: reqController.signal }),
+          avatarsReady,
         ]);
         if (gen !== reqGen) return;
         if (!salesRes.ok) throw new Error(`Reports returned ${salesRes.status}`);

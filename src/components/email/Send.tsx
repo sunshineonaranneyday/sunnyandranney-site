@@ -104,13 +104,20 @@ function breakable(email: string) {
 }
 
 /** "AB" for Ann Banks, "C" for Cal; you, by your email ("dana.r@" is "DR"). */
+const initials = (p: TestPerson) => {
+  const words = (p.you ? p.email.split('@')[0] : p.name).split(/[\s._-]+/).filter(Boolean);
+  return words.slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+};
+
 function TestPersonAvatar({ person }: { person: TestPerson }) {
   const [broken, setBroken] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   return (
     <span class="em-avatar-face">
       {initials(person)}
       {person.avatarUrl && !broken && (
         <img
+          class={loaded ? 'loaded' : undefined}
           src={person.avatarUrl}
           srcSet={person.avatarUrl2x ? `${person.avatarUrl} 1x, ${person.avatarUrl2x} 2x` : undefined}
           alt=""
@@ -118,17 +125,13 @@ function TestPersonAvatar({ person }: { person: TestPerson }) {
           height={40}
           loading="lazy"
           decoding="async"
+          onLoad={() => setLoaded(true)}
           onError={() => setBroken(true)}
         />
       )}
     </span>
   );
 }
-
-const initials = (p: TestPerson) => {
-  const words = (p.you ? p.email.split('@')[0] : p.name).split(/[\s._-]+/).filter(Boolean);
-  return words.slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
-};
 const Tick = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M5 12.5l4.5 4.5L19 7.5" />
