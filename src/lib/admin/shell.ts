@@ -676,17 +676,20 @@ if (subnav && activeSubnav) {
 }
 observeHorizontalScrollRows();
 
-// Fade in avatar photos once loaded, or hide them on error so initials stay visible (CSP blocks inline onerror).
+// Hide avatar photos only on a genuine load error so initials stay visible (CSP blocks inline onerror).
+// Never hide an image whose fetch hasn't started yet (e.g. Safari/WebKit deferred lazy images or empty currentSrc).
 export function watchAvatarImages(root: Document | Element = document): void {
   for (const img of root.querySelectorAll<HTMLImageElement>(".avatar-img, .who-avatar img")) {
     if (img.dataset.avatarBound) continue;
     img.dataset.avatarBound = "1";
-    if (img.complete) {
-      if (img.naturalWidth > 0) img.classList.add("loaded");
-      else img.hidden = true;
-    } else {
-      img.addEventListener("load", () => img.classList.add("loaded"), { once: true });
-      img.addEventListener("error", () => { img.hidden = true; }, { once: true });
+    img.addEventListener("load", () => {
+      img.hidden = false;
+    });
+    img.addEventListener("error", () => {
+      img.hidden = true;
+    });
+    if (img.complete && img.naturalWidth === 0 && img.loading !== "lazy" && Boolean(img.currentSrc)) {
+      img.hidden = true;
     }
   }
 }

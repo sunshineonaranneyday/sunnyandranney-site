@@ -21,23 +21,20 @@ export function PersonAvatar({
   person: Pick<Person, 'name' | 'color' | 'avatarUrl' | 'avatarUrl2x'>;
   size?: number;
 }) {
-  const [broken, setBroken] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
+  const broken = Boolean(person.avatarUrl && brokenUrl === person.avatarUrl);
   return (
     <span class={`s-avatar c${person.color}`} aria-hidden="true">
       {initials(person.name)}
       {person.avatarUrl && !broken && (
         <img
-          class={loaded ? 'loaded' : undefined}
           src={person.avatarUrl}
           srcSet={person.avatarUrl2x ? `${person.avatarUrl} 1x, ${person.avatarUrl2x} 2x` : undefined}
           alt=""
           width={size}
           height={size}
-          loading="lazy"
           decoding="async"
-          onLoad={() => setLoaded(true)}
-          onError={() => setBroken(true)}
+          onError={() => setBrokenUrl(person.avatarUrl ?? null)}
         />
       )}
     </span>
