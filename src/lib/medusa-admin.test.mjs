@@ -29,4 +29,10 @@ test('emailing an order outlasts the 15 seconds Medusa gives the mail service', 
   for (const path of ['purchasing/orders/po_01ABC', 'purchasing/orders/po_01ABC/email/preview/']) assert.equal(patience(path), 15_000);
   for (const path of ['purchasing/store-buys', 'purchasing/store-buys/']) assert.equal(patience(path), 60_000);
   for (const path of ['catalog/products', 'catalog/products/', 'catalog/products/prod_01ABC/', 'purchasing/invoices/import', 'purchasing/invoices/import/']) assert.equal(patience(path), 45_000);
+  // Check now waits on Shopify's reports; the page's own read of the same path stays quick.
+  for (const path of ['reports/tie-out', 'reports/tie-out/']) {
+    assert.equal(patience(path, 'POST'), 45_000);
+    assert.equal(patience(path, 'GET'), 15_000);
+    assert.equal(patience(path), 15_000);
+  }
 });
