@@ -1,6 +1,7 @@
 ---
 export const prerender = false;
 
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { day, money, type Vendor } from '@/lib/buying';
@@ -109,7 +110,6 @@ const itemMismatches = summary.item_mismatches ?? 0;
 <AdminBase title="Order emails">
   <div class="page-header">
     <div>
-      <a class="back" href="/admin/buying/"><Fragment set:html={svg('left', 16)} />Purchase orders</a>
       <h1>Order emails</h1>
       <p class="muted">Verify vendor and Faire order confirmations against purchase orders, items, and approximate delivery dates.</p>
     </div>
@@ -123,6 +123,8 @@ const itemMismatches = summary.item_mismatches ?? 0;
       </button>
     </div>
   </div>
+
+  <SectionSubnav section="buying" current="/admin/buying/order-emails/" badges={{ '/admin/buying/order-emails/': summary.needs_review }} />
 
   {
     problem === 'not-connected' && (

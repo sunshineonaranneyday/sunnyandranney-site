@@ -1,6 +1,7 @@
 ---
 export const prerender = false;
 
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import VendorPicker from '@/components/buying/VendorPicker.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
@@ -70,32 +71,8 @@ const counts: Record<View, number> = {
     {
       !problem && (
         <div class="page-actions">
-          <a class="btn" href="/admin/buying/products/">
-            <Fragment set:html={svg('tag', 18)} />
-            Products
-          </a>
-          <a class="btn" href="/admin/buying/order-emails/">
-            <Fragment set:html={svg('mail', 18)} />
-            Order emails
-            {emailReviewCount > 0 && <span class="badge badge-pending">{emailReviewCount}</span>}
-          </a>
-          <a class="btn" href="/admin/buying/invoices/import/">
-            <Fragment set:html={svg('payroll', 18)} />
-            Import invoice
-          </a>
-          <a class="btn" href="/admin/buying/open-to-buy/">
-            Open-to-buy
-          </a>
-          <a class="btn" href="/admin/receiving/">
-            <Fragment set:html={svg('history', 18)} />
-            Receive a delivery
-          </a>
-          <a class="btn" href="/admin/receiving/store-buy/">
-            <Fragment set:html={svg('tag', 18)} />
-            Bought at a store
-          </a>
           <button type="button" class="btn" data-start-order>
-            <Fragment set:html={svg('plus', 18)} />
+            <Fragment set:html={svg('plus', 17)} />
             Start an order
           </button>
           <a class="btn btn-primary" href="/admin/buying/to-buy/">
@@ -105,6 +82,16 @@ const counts: Record<View, number> = {
       )
     }
   </div>
+
+  {
+    !problem && (
+      <SectionSubnav
+        section="buying"
+        current="/admin/buying/"
+        badges={{ '/admin/buying/order-emails/': emailReviewCount }}
+      />
+    )
+  }
 
   {
     problem === 'not-connected' && (
