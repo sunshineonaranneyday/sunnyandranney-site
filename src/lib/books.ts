@@ -230,8 +230,9 @@ export function liabilityDay(params: URLSearchParams, today: string): { on: stri
  * Check now (`POST /admin/reports/tie-out`, Medusa's spec/reports) runs the night's check while
  * the manager waits: the same 7 store days before today, each day saved again and its case
  * opened, updated or closed to match, never doubled, so pressing it twice is safe. It answers
- * the same `days` as the GET. It refuses (409) while the night's import or another check is
- * going, and gives up (504) when Shopify's reports take over 30 seconds, saving nothing.
+ * the same `days` as the GET. A database advisory lock returns 409 when another check is
+ * already running (or when Shopify is retired or keys are missing), and 502 if Shopify's
+ * reports fail, saving nothing.
  */
 
 export type TieOutFigures = { net_sales_cents: number; tax_cents: number; tenders: Record<string, number> };

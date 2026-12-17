@@ -78,15 +78,15 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
   {
     days && (
       <section class="card" id="tie-out-card">
-        <div class="section-head">
-          <h2>Daily tie-out</h2>
+        <div class="card-head">
+          <h2 id="tie-out-heading" tabindex="-1">Daily tie-out</h2>
           <button type="button" class="btn" id="tie-out-run">Check now</button>
         </div>
         <p class="form-error" id="tie-out-err" role="alert"></p>
         <p class="muted intro">
           Each night, the last 7 days of sales, tax and payments here are checked against the old register’s own sales report. A day that’s off opens a case with the
           difference, and it stays open until the day matches. A day the known reasons fully account for is marked explained, with the reasons. Check now runs the same
-          check of the 7 days before today right away, for a day you’ve just fixed. It waits while the nightly import is still going.
+          check of the 7 days before today right away, for a day you’ve just fixed.
         </p>
 
         {week.length === 0 ? (
@@ -254,10 +254,10 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
 
   document.addEventListener('click', async (event) => {
     const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('#tie-out-run');
-    if (!btn || btn.disabled) return;
+    if (!btn || btn.getAttribute('aria-disabled') === 'true') return;
     const card = document.getElementById('tie-out-live');
     const errEl = document.getElementById('tie-out-err');
-    btn.disabled = true;
+    btn.setAttribute('aria-disabled', 'true');
     btn.textContent = 'Checking...';
     card?.setAttribute('aria-busy', 'true');
     if (errEl) errEl.textContent = '';
@@ -274,12 +274,13 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
         window.location.reload();
         return;
       }
-      toast('Daily tie-out checked.');
+      document.getElementById('tie-out-heading')?.focus();
+      toast('Daily tie-out updated.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not run tie-out check.';
       if (errEl) errEl.textContent = msg;
       toast(msg, 'error');
-      btn.disabled = false;
+      btn.removeAttribute('aria-disabled');
       btn.textContent = 'Check now';
       card?.removeAttribute('aria-busy');
     }
@@ -287,9 +288,11 @@ const checkedAt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York
 </script>
 
 <style>
-  .section-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 0.25rem; }
+  .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 0.25rem; }
   section h2 { margin-bottom: 0.25rem; }
-  .section-head h2 { margin-bottom: 0; }
+  .card-head h2 { margin-bottom: 0; }
+  #tie-out-heading:focus { outline: none; }
+  #tie-out-run[aria-disabled='true'] { opacity: 0.6; cursor: progress; }
   #tie-out-err { margin-bottom: 0.75rem; }
   .intro { margin-bottom: 1rem; max-width: 70ch; }
   .empty { margin-top: 0.5rem; }

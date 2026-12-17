@@ -86,9 +86,8 @@ export const PORTAL_MEDUSA_PATH = /^vendor-catalogs\/[A-Z0-9]{2,8}\/portal-lists
  * How long Medusa gets. A store buy hosts its photos and, until the flip, makes the product in
  * Shopify before it's received, so it gets longer. Emailing an order waits up to 15 seconds for the mail service, so
  * asking for less than that plus Medusa's own work would give up on emails that went. The
- * tie-out's Check now (a POST; the page's own GET of the same path is a quick read) gives
- * Shopify's reports 30 seconds before it gives up saving nothing, then sums and saves the week,
- * so it gets 45 (CHECK_NOW_READ_MS in Medusa's reports/tie-out route).
+ * tie-out's Check now (a POST; the page's own GET of the same path is a quick read) runs live
+ * ShopifyQL queries and updates the week's rows and cases, so it gets 45 seconds.
  */
 export const patience = (path: string, method: 'GET' | 'POST' = 'GET') =>
   /^(purchasing\/store-buys|purchasing\/shopify-import-product|warehouse\/sold-furniture\/config)\/?$/.test(path)
