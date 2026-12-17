@@ -90,7 +90,7 @@ export const PORTAL_MEDUSA_PATH = /^vendor-catalogs\/[A-Z0-9]{2,8}\/portal-lists
 export const patience = (path: string) =>
   /^(purchasing\/store-buys|purchasing\/shopify-import-product|warehouse\/sold-furniture\/config)\/?$/.test(path)
     ? 60_000
-    : /^catalog\/products(\/[^/]+)?\/?$/.test(path)
+    : /^(catalog\/products(\/[^/]+)?|purchasing\/invoices\/import)\/?$/.test(path)
       ? 45_000
       : /^purchasing\/orders\/[^/]+\/email\/?$/.test(path)
         ? 30_000
