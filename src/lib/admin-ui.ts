@@ -8,12 +8,7 @@ export function initials(name: string): string {
   return (first + last).toUpperCase();
 }
 
-/** The same person always gets the same of four colors. */
-export function tone(name: string): string {
-  let hash = 0;
-  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return String(hash % 4);
-}
+export { tone } from './admin/tone.mjs';
 
 /** Inline line icons for empty states and buttons (Feather, MIT). */
 export const ICON = {

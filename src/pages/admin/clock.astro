@@ -78,17 +78,40 @@ const people = staff.map((person) => {
     )
   }
 
-  <dialog id="pin-dialog" aria-labelledby="pin-title">
+  <dialog id="pin-dialog" class="pin-dialog" aria-labelledby="pin-title">
     <form id="pin-form">
-      <h2 id="pin-title"></h2>
-      <p id="pin-error" class="form-error" role="alert"></p>
-      <div class="field">
-        <label for="pin-input">PIN</label>
-        <input id="pin-input" class="pin-input" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{4,8}" required />
+      <div class="pin-head">
+        <span class="avatar pin-avatar" id="pin-avatar" aria-hidden="true"></span>
+        <div>
+          <p class="pin-action-label" id="pin-action-label"></p>
+          <h2 id="pin-title"></h2>
+        </div>
       </div>
-      <div class="dialog-actions">
+      <p id="pin-error" class="form-error" role="alert"></p>
+      <span class="sr-only" id="pin-status" role="status" aria-live="polite">0 of 4 digits entered</span>
+      <div class="pin-dots" id="pin-dots" aria-hidden="true">
+        <span class="pin-dot"></span>
+        <span class="pin-dot"></span>
+        <span class="pin-dot"></span>
+        <span class="pin-dot"></span>
+      </div>
+      <div class="keypad" role="group" aria-label="PIN keypad">
+        <button type="button" class="key" data-digit="1">1</button>
+        <button type="button" class="key" data-digit="2">2</button>
+        <button type="button" class="key" data-digit="3">3</button>
+        <button type="button" class="key" data-digit="4">4</button>
+        <button type="button" class="key" data-digit="5">5</button>
+        <button type="button" class="key" data-digit="6">6</button>
+        <button type="button" class="key" data-digit="7">7</button>
+        <button type="button" class="key" data-digit="8">8</button>
+        <button type="button" class="key" data-digit="9">9</button>
+        <button type="button" class="key key-muted" data-key-action="clear">Clear</button>
+        <button type="button" class="key" data-digit="0">0</button>
+        <button type="button" class="key key-muted" data-key-action="back" aria-label="Backspace">⌫</button>
+      </div>
+      <div class="dialog-actions pin-actions">
         <button type="button" class="btn" id="pin-cancel">Cancel</button>
-        <button type="submit" class="btn btn-primary" id="pin-submit"></button>
+        <button type="submit" class="btn btn-primary" id="pin-submit" disabled></button>
       </div>
     </form>
   </dialog>
@@ -130,27 +153,147 @@ const people = staff.map((person) => {
     margin-bottom: 1rem;
   }
   .clock-result:empty { display: none; }
-  .pin-input { font-size: 1.75rem; letter-spacing: 0.5em; text-align: center; min-height: 64px; }
+
+  .pin-dialog { width: min(360px, calc(100vw - 2rem)); padding: 1.375rem; }
+  .pin-head { display: flex; align-items: center; gap: 0.875rem; margin-bottom: 1rem; }
+  .pin-head h2 { margin: 0; font-size: 1.25rem; line-height: 1.2; }
+  .pin-avatar { width: 44px; height: 44px; font-size: 0.9375rem; }
+  .pin-action-label { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--teal); margin-bottom: 0.125rem; }
+
+  .pin-dots {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    min-height: 52px;
+    margin-bottom: 1rem;
+    padding: 0.625rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--sunk);
+  }
+  .pin-dots.is-bad { border-color: var(--red); background: var(--red-soft); animation: pin-shake 0.28s var(--ease); }
+  @keyframes pin-shake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+  @media (prefers-reduced-motion: reduce) { .pin-dots.is-bad { animation: none; } }
+  .pin-dots :global(.pin-dot) {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid var(--line-strong);
+    background: transparent;
+    transition: background-color 0.12s var(--ease), border-color 0.12s var(--ease), transform 0.12s var(--ease);
+  }
+  .pin-dots :global(.pin-dot.is-filled) {
+    background: var(--ink);
+    border-color: var(--ink);
+    transform: scale(1.08);
+  }
+
+  .keypad {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+  }
+  .key {
+    display: grid;
+    place-items: center;
+    min-height: 58px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--panel);
+    color: var(--ink);
+    font: inherit;
+    font-size: 1.375rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    user-select: none;
+    touch-action: manipulation;
+    box-shadow: var(--shadow-sm);
+    transition: background-color 0.1s var(--ease), transform 0.08s var(--ease), border-color 0.1s var(--ease);
+  }
+  @media (hover: hover) {
+    .key:hover { background: var(--sunk); border-color: var(--line-strong); }
+  }
+  .key:active { transform: scale(0.96); background: var(--sunk); box-shadow: none; }
+  .key-muted { background: var(--sunk); color: var(--ink-2); font-size: 0.9375rem; font-weight: 600; box-shadow: none; }
+  .pin-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: 0; }
+  .pin-actions .btn { min-height: 48px; }
+  #pin-submit:disabled {
+    background: var(--sunk);
+    border-color: var(--line);
+    color: var(--ink-3);
+    opacity: 1;
+  }
 </style>
 
 <script>
+  import { STORE_TIME_ZONE } from '@/lib/time-clock/hours.mjs';
   import { post } from '@/lib/time-clock/admin-client';
 
   const dialog = document.querySelector<HTMLDialogElement>('#pin-dialog')!;
   const form = document.querySelector<HTMLFormElement>('#pin-form')!;
   const title = document.querySelector<HTMLElement>('#pin-title')!;
+  const actionLabel = document.querySelector<HTMLElement>('#pin-action-label')!;
+  const pinAvatar = document.querySelector<HTMLElement>('#pin-avatar')!;
   const error = document.querySelector<HTMLElement>('#pin-error')!;
-  const input = document.querySelector<HTMLInputElement>('#pin-input')!;
+  const pinStatus = document.querySelector<HTMLElement>('#pin-status')!;
+  const dotsWrap = document.querySelector<HTMLElement>('#pin-dots')!;
   const submit = document.querySelector<HTMLButtonElement>('#pin-submit')!;
   const result = document.querySelector<HTMLElement>('#clock-result')!;
   const now = document.querySelector<HTMLElement>('#clock-now');
   const tick = () => {
-    if (now) now.textContent = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
+    if (now) now.textContent = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: STORE_TIME_ZONE });
   };
   tick();
   setInterval(tick, 15_000);
 
   let selected: { id: string; action: string } | null = null;
+  let pinValue = '';
+  let inFlight = false;
+  let keepError = false;
+
+  function renderPin() {
+    const totalDots = Math.max(4, pinValue.length);
+    while (dotsWrap.children.length < totalDots) {
+      const dot = document.createElement('span');
+      dot.className = 'pin-dot';
+      dotsWrap.appendChild(dot);
+    }
+    while (dotsWrap.children.length > totalDots) {
+      dotsWrap.lastElementChild?.remove();
+    }
+    for (let i = 0; i < totalDots; i++) {
+      dotsWrap.children[i].classList.toggle('is-filled', i < pinValue.length);
+    }
+    pinStatus.textContent =
+      pinValue.length <= 4
+        ? `${pinValue.length} of 4 digits entered`
+        : `${pinValue.length} digits entered`;
+    submit.disabled = inFlight || pinValue.length < 4;
+  }
+
+  function pushDigit(digit: string) {
+    if (inFlight || pinValue.length >= 8) return;
+    dotsWrap.classList.remove('is-bad');
+    if (!keepError) error.textContent = '';
+    pinValue += digit;
+    renderPin();
+  }
+
+  function popDigit() {
+    if (inFlight || !pinValue) return;
+    pinValue = pinValue.slice(0, -1);
+    renderPin();
+  }
+
+  function clearPin() {
+    if (inFlight) return;
+    pinValue = '';
+    dotsWrap.classList.remove('is-bad');
+    renderPin();
+  }
 
   document.querySelectorAll<HTMLButtonElement>('.clock-person').forEach((button) => {
     button.addEventListener('click', () => {
@@ -158,42 +301,86 @@ const people = staff.map((person) => {
       if (!id || !action) return;
       selected = { id, action };
       const verb = action === 'in' ? 'Clock in' : 'Clock out';
-      title.textContent = `${verb}: ${name}`;
+      const cardAvatar = button.querySelector<HTMLElement>('.clock-avatar');
+      pinAvatar.textContent = cardAvatar?.textContent ?? '';
+      if (cardAvatar?.dataset.tone) pinAvatar.dataset.tone = cardAvatar.dataset.tone;
+      actionLabel.textContent = verb;
+      title.textContent = name ?? '';
       submit.textContent = verb;
       error.textContent = '';
-      input.value = '';
+      keepError = false;
+      inFlight = false;
+      clearPin();
       dialog.showModal();
-      input.focus();
     });
+  });
+
+  dialog.querySelector('.keypad')?.addEventListener('click', (event) => {
+    if (inFlight) return;
+    const btn = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
+    if (!btn) return;
+    if (btn.dataset.digit) pushDigit(btn.dataset.digit);
+    else if (btn.dataset.keyAction === 'back') popDigit();
+    else if (btn.dataset.keyAction === 'clear') clearPin();
+  });
+
+  dialog.addEventListener('keydown', (event) => {
+    if (inFlight) return;
+    const targetEl = event.target instanceof Element ? event.target : null;
+    const onButton = Boolean(targetEl?.closest('button'));
+    const onKeypad = Boolean(targetEl?.closest('.keypad button'));
+    if (onKeypad && (/^[0-9]$/.test(event.key) || event.key === 'Backspace' || event.key === 'Enter')) return;
+    if (/^[0-9]$/.test(event.key)) {
+      event.preventDefault();
+      pushDigit(event.key);
+    } else if (event.key === 'Backspace') {
+      event.preventDefault();
+      popDigit();
+    } else if (event.key === 'Enter' && !onButton && pinValue.length >= 4 && !submit.disabled) {
+      event.preventDefault();
+      form.requestSubmit();
+    }
   });
 
   document.querySelector('#pin-cancel')!.addEventListener('click', () => dialog.close());
 
   // Clear the PIN however the dialog closes, including the Escape key.
   dialog.addEventListener('close', () => {
-    input.value = '';
+    inFlight = false;
+    keepError = false;
+    clearPin();
     selected = null;
   });
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (!selected) return;
-    submit.disabled = true;
+    if (!selected || inFlight || pinValue.length < 4) return;
+    inFlight = true;
+    renderPin();
     error.textContent = '';
-    const { data, error: message } = await post<{ name: string; action: string; at: string }>('/api/admin/clock/', {
+    keepError = false;
+    const { data, error: message, status } = await post<{ name: string; action: string; at: string }>('/api/admin/clock/', {
       staffId: selected.id,
       action: selected.action,
-      pin: input.value,
+      pin: pinValue,
     });
-    submit.disabled = false;
+    inFlight = false;
     if (!data) {
       error.textContent = message;
-      input.value = '';
-      input.focus();
+      keepError = status === 429;
+      pinValue = '';
+      renderPin();
+      dotsWrap.classList.remove('is-bad');
+      void dotsWrap.offsetWidth;
+      dotsWrap.classList.add('is-bad');
       return;
     }
     dialog.close();
-    const at = new Date(data.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    const at = new Date(data.at).toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZone: STORE_TIME_ZONE,
+    });
     result.textContent = `${data.name} clocked ${data.action} at ${at}.`;
     setTimeout(() => location.reload(), 2500);
   });
