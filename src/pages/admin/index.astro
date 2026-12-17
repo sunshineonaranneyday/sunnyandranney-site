@@ -119,15 +119,91 @@ interface Missed {
   isSelf: boolean;
   suggestion: { at: string; local: string; source: 'schedule' | 'usual' } | null;
 }
+const medusaReady = medusaConfigured(Astro.locals.runtime.env);
 ---
 
 <AdminBase title="Today">
-  <div class="page-header">
+  <div class="page-header today-head">
     <div>
-      <p class="eyebrow">Today</p>
+      <p class="eyebrow" id="today-eyebrow">Today</p>
       <h1>{dayFmt.format(new Date(now))}</h1>
     </div>
+    <nav class="quick-dock" aria-label="Quick operations">
+      <a class="dock-pill" href="/admin/buying/to-buy/">What to buy</a>
+      <a class="dock-pill" href="/admin/sales-tax/books/reports/">Reports</a>
+      <a class="dock-pill" href="/admin/receiving/pickups/">Pickups</a>
+      <a class="dock-pill" href="/admin/receiving/transfers/">Transfers</a>
+      <a class="dock-pill" href="/admin/buying/products/">Products</a>
+      <a class="dock-pill" href="/admin/sales-tax/books/cases/">Cases</a>
+    </nav>
   </div>
+
+  {medusaReady && (
+    <section class="pulse-shell" id="store-pulse" aria-label="Live store sales">
+      <div class="pulse-bar">
+        <div class="pulse-title-wrap">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <h2 class="section-title">Store pulse</h2>
+          <span class="pulse-meta" id="pulse-meta">Loading live ledger…</span>
+          <a class="pulse-more" href="/admin/sales-tax/books/reports/">Full reports →</a>
+        </div>
+        <div class="pulse-presets" role="group" aria-label="Sales period">
+          <button type="button" class="preset-pill" aria-pressed="true" data-preset="today">Today</button>
+          <button type="button" class="preset-pill" aria-pressed="false" data-preset="yesterday">Yesterday</button>
+          <button type="button" class="preset-pill" aria-pressed="false" data-preset="7d">7D</button>
+          <button type="button" class="preset-pill" aria-pressed="false" data-preset="30d">30D</button>
+          <button type="button" class="preset-pill" aria-pressed="false" data-preset="month">Month</button>
+        </div>
+      </div>
+
+      <div class="notice pulse-error" id="pulse-error" hidden>
+        <span id="pulse-error-text"></span>
+        <button type="button" class="btn btn-small" id="pulse-retry">Try again</button>
+      </div>
+
+      <div class="pulse-grid" id="pulse-grid">
+        <div class="pulse-hero card">
+          <div class="pulse-hero-top">
+            <div>
+              <p class="stat-label">Net sales</p>
+              <p class="pulse-hero-value" id="pulse-net"><span class="sk pulse-sk-lg"></span></p>
+              <p class="pulse-hero-sub" id="pulse-sub">Orders &amp; average ticket</p>
+            </div>
+            <span class="pulse-delta" id="pulse-delta" hidden></span>
+          </div>
+          <div class="pulse-chart-wrap">
+            <div class="pulse-tooltip" id="pulse-tooltip" role="status" aria-live="polite" hidden></div>
+            <div class="pulse-chart" id="pulse-chart" role="img" aria-label="Sales trend chart">
+              <div class="sk pulse-sk-chart"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="pulse-kpis">
+          <a class="stat" id="pulse-profit-card" href="/admin/sales-tax/books/reports/#margin">
+            <p class="stat-label">Gross profit</p>
+            <p class="stat-value" id="pulse-profit"><span class="sk pulse-sk-sm"></span></p>
+            <p class="stat-note" id="pulse-margin">Ledger margin</p>
+          </a>
+          <a class="stat" href="/admin/sales-tax/books/reports/#discounts">
+            <p class="stat-label">Discounts</p>
+            <p class="stat-value" id="pulse-discounts"><span class="sk pulse-sk-sm"></span></p>
+            <p class="stat-note" id="pulse-disc-share">Share of gross</p>
+          </a>
+          <a class="stat stat-accent" href="/admin/donations/">
+            <p class="stat-label">Donations</p>
+            <p class="stat-value" id="pulse-giving"><span class="sk pulse-sk-sm"></span></p>
+            <p class="stat-note" id="pulse-giving-note">Gifts &amp; round-ups</p>
+          </a>
+          <a class="stat" id="pulse-drawers-card" href="/admin/sales-tax/books/tie-out/">
+            <p class="stat-label">Register drawers · recent closes</p>
+            <p class="stat-value" id="pulse-drawers"><span class="sk pulse-sk-sm"></span></p>
+            <p class="stat-note" id="pulse-drawers-note">Live shifts &amp; close tolerance</p>
+          </a>
+        </div>
+      </div>
+    </section>
+  )}
 
   <div class="today-grid" id="today-live">
     <section class="needs" aria-labelledby="needs-title">
@@ -353,6 +429,17 @@ interface Missed {
         </article>
       )}
 
+      <article class="task task-urgent" id="ops-cases-task" hidden aria-live="polite">
+        <span class="task-icon" aria-hidden="true"><Fragment set:html={svg('alert', 20)} /></span>
+        <div class="task-body">
+          <h3 id="ops-cases-title"></h3>
+          <p id="ops-cases-detail"></p>
+        </div>
+        <div class="task-actions">
+          <a class="btn btn-dark btn-small" id="ops-cases-link" href="/admin/sales-tax/books/cases/">Review cases</a>
+        </div>
+      </article>
+
       <article class="task task-quiet" id="payroll-task" hidden aria-live="polite">
         <span class="task-icon" aria-hidden="true"><Fragment set:html={svg('send', 20)} /></span>
         <div class="task-body">
@@ -438,6 +525,161 @@ interface Missed {
 
 <style>
   .eyebrow { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.15em; text-transform: uppercase; color: var(--teal); margin-bottom: 0.25rem; }
+  .today-head { align-items: center; }
+
+  .quick-dock { display: flex; flex-wrap: wrap; gap: 0.4375rem; align-items: center; }
+  .dock-pill {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0.4375rem 0.875rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--ink-2);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-decoration: none;
+    box-shadow: var(--shadow-sm);
+    transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease), color 0.15s var(--ease), transform 0.12s var(--ease);
+  }
+  @media (hover: hover) {
+    .dock-pill:hover { border-color: var(--line-strong); color: var(--ink); transform: translateY(-1px); }
+    .pulse-more:hover { text-decoration: underline; }
+    .panel-link:hover { text-decoration: underline; }
+    .floor-name:hover, .week-name:hover { text-decoration: underline; }
+  }
+
+  /* ── Executive Store Pulse ─────────────────────────────── */
+  .pulse-shell { margin-bottom: 1.75rem; }
+  .pulse-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .pulse-title-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.625rem; }
+  .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sage); box-shadow: 0 0 0 3px var(--sage-soft); }
+  .pulse-meta { font-size: 0.8125rem; color: var(--ink-3); font-weight: 500; }
+  .pulse-more { font-size: 0.78rem; font-weight: 700; color: var(--teal); text-decoration: none; margin-left: 0.25rem; }
+  .pulse-error { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem; }
+  .pulse-presets {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    padding: 0.1875rem;
+    border-radius: 999px;
+    background: var(--sunk);
+    border: 1px solid var(--line);
+  }
+  .preset-pill {
+    border: 0;
+    background: transparent;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    min-height: 44px;
+    padding: 0.3125rem 0.8125rem;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+  }
+  .preset-pill[aria-pressed='true'] { background: var(--ink); color: var(--bg); }
+  .pulse-grid { display: grid; gap: 0.875rem; transition: opacity 0.18s var(--ease); }
+  .pulse-grid[aria-busy='true'] { opacity: 0.55; }
+  @media (min-width: 1024px) { .pulse-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); } }
+  .pulse-hero {
+    margin-bottom: 0;
+    padding: 1.25rem 1.375rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .pulse-hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+  .pulse-hero-value { font-size: 2.125rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; margin-top: 0.2rem; font-variant-numeric: tabular-nums; }
+  .pulse-hero-sub { font-size: 0.8125rem; color: var(--ink-3); font-weight: 500; margin-top: 0.25rem; font-variant-numeric: tabular-nums; }
+  .pulse-delta {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.625rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    background: var(--sunk);
+    color: var(--ink-2);
+  }
+  .pulse-delta.up { background: var(--sage-soft); color: var(--sage); }
+  .pulse-delta.down { background: var(--red-soft); color: var(--red); }
+  .pulse-chart-wrap { position: relative; padding-top: 1.75rem; }
+  .pulse-tooltip {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 4;
+    padding: 0.25rem 0.625rem;
+    border-radius: 999px;
+    background: var(--ink);
+    color: var(--bg);
+    font-size: 0.75rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+    box-shadow: 0 4px 12px rgba(28, 27, 25, 0.18);
+    transition: left 0.14s var(--ease), opacity 0.14s var(--ease);
+  }
+  .pulse-chart { min-height: 112px; display: flex; align-items: flex-end; gap: 8px; }
+  .pulse-chart :global(.pulse-col) {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    height: 112px;
+    justify-content: flex-end;
+    cursor: pointer;
+    border-radius: 8px;
+    outline: none;
+  }
+  .pulse-chart :global(.pulse-col-bar) {
+    width: 100%;
+    max-width: 38px;
+    border-radius: 7px 7px 3px 3px;
+    background: linear-gradient(180deg, var(--teal) 0%, color-mix(in srgb, var(--teal) 76%, var(--ink)) 100%);
+    min-height: 2px;
+    transition: height 0.4s var(--ease), background-color 0.15s var(--ease), opacity 0.15s var(--ease), transform 0.15s var(--ease);
+  }
+  .pulse-chart :global(.pulse-col-bar.is-zero) { background: var(--line-strong); border-radius: 2px; opacity: 0.7; }
+  .pulse-chart :global(.pulse-col-bar.is-negative) { background: var(--red); }
+  .pulse-chart.has-active :global(.pulse-col:not(.is-active) .pulse-col-bar) { opacity: 0.38; }
+  .pulse-chart :global(.pulse-col.is-active .pulse-col-bar),
+  .pulse-chart :global(.pulse-col:focus-visible .pulse-col-bar) {
+    background: var(--ink);
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+  @media (hover: hover) {
+    .pulse-chart :global(.pulse-col:hover .pulse-col-bar) {
+      background: var(--ink);
+      opacity: 1;
+      transform: translateY(-2px);
+    }
+  }
+  .pulse-chart :global(.pulse-col-label) { font-size: 0.6875rem; min-height: 1em; color: var(--ink-3); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .pulse-chart :global(.pulse-col.is-active .pulse-col-label) { color: var(--ink); font-weight: 700; }
+  .pulse-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+  .pulse-kpis .stat { display: flex; flex-direction: column; justify-content: space-between; }
+  .pulse-sk-lg { width: 160px; height: 2rem; }
+  .pulse-sk-sm { width: 96px; height: 1.5rem; }
+  .pulse-sk-chart { width: 100%; height: 96px; border-radius: 10px; }
+
   .today-grid { display: grid; gap: 1.5rem; align-items: start; }
   @media (min-width: 1100px) { .today-grid { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 2rem; } }
 
@@ -504,14 +746,12 @@ interface Missed {
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 1.125rem 1.25rem; box-shadow: var(--shadow-sm); }
   .panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem; }
   .panel-link { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--teal); text-decoration: none; }
-  .panel-link:hover { text-decoration: underline; }
   .panel-empty { color: var(--ink-3); font-size: 0.9375rem; }
 
   .floor { list-style: none; display: grid; gap: 0.25rem; }
   .floor li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.75rem; padding: 0.375rem 0; }
   .floor .avatar { width: 32px; height: 32px; font-size: 0.75rem; }
   .floor-name, .week-name { font-weight: 600; color: var(--ink); text-decoration: none; }
-  .floor-name:hover, .week-name:hover { text-decoration: underline; }
   .floor-status { font-size: 0.8125rem; font-weight: 600; color: var(--ink-3); font-variant-numeric: tabular-nums; text-align: right; }
   .floor-status.is-working { color: var(--sage); }
   .floor-status.is-late { color: var(--clay); }
@@ -523,8 +763,11 @@ interface Missed {
   .week-hours.risk { color: var(--clay); }
   .week-plan { color: var(--ink-3); font-weight: 600; }
   .bar { position: relative; display: flex; height: 8px; border-radius: 999px; background: var(--sunk); overflow: visible; }
-  .bar-worked { background: var(--teal); border-radius: 999px 0 0 999px; }
-  .bar-planned { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--teal) 45%, transparent) 0 3px, transparent 3px 6px); }
+  .bar-worked { background: var(--teal); border-radius: 999px 0 0 999px; transform-origin: left center; animation: bar-in 0.55s var(--ease) both; }
+  .bar-planned { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--teal) 45%, transparent) 0 3px, transparent 3px 6px); transform-origin: left center; animation: bar-in 0.65s var(--ease) both; }
+  .today-grid.settled .bar-worked, .today-grid.settled .bar-planned { animation: none; }
+  @keyframes bar-in { from { transform: scaleX(0); } }
+  @media (prefers-reduced-motion: reduce) { .bar-worked, .bar-planned { animation: none; } }
   .bar-forty { position: absolute; left: var(--forty); top: -3px; bottom: -3px; width: 2px; border-radius: 1px; background: var(--ink); opacity: 0.55; }
   .week-key { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.875rem; margin-top: 0.875rem; font-size: 0.75rem; color: var(--ink-3); }
   .week-key span { display: inline-block; width: 12px; height: 8px; border-radius: 2px; margin-right: -0.5rem; vertical-align: middle; }
@@ -537,6 +780,17 @@ interface Missed {
   import { post } from '@/lib/time-clock/admin-client';
   import { refreshParts, toast } from '@/lib/admin/shell';
   import { sendToGusto } from '@/lib/admin/send-client';
+  import {
+    computeSalesDelta,
+    drawersSummary,
+    formatNiceRange,
+    marginSummary,
+    money,
+    normalizeSeries,
+    opsInboxSummary,
+    rangeForPreset,
+    todayInStore,
+  } from '@/lib/admin/pulse';
 
   interface SendSummary {
     shifts: number;
@@ -561,16 +815,20 @@ interface Missed {
   const day = (date: string) => shortDate.format(new Date(`${date.slice(0, 10)}T00:00:00Z`));
   let payrollCard: HTMLElement | null = null;
 
-  /** Re-renders the cards from the server, keeping the payroll card as it is until it refreshes. */
+  /** Re-renders the cards from the server, keeping payroll and ops cards intact until refreshed. */
   async function refresh(): Promise<void> {
-    const kept = document.querySelector<HTMLElement>('#payroll-task');
+    const keptPayroll = document.querySelector<HTMLElement>('#payroll-task');
+    const keptOps = document.querySelector<HTMLElement>('#ops-cases-task');
     await refreshParts('#today-live');
     const grid = document.querySelector('#today-live')!;
     grid.classList.add('settled');
-    const fresh = document.querySelector<HTMLElement>('#payroll-task');
-    if (kept && fresh && !kept.hidden) fresh.replaceWith(kept);
+    const freshPayroll = document.querySelector<HTMLElement>('#payroll-task');
+    if (keptPayroll && freshPayroll && !keptPayroll.hidden) freshPayroll.replaceWith(keptPayroll);
+    const freshOps = document.querySelector<HTMLElement>('#ops-cases-task');
+    if (keptOps && freshOps && !keptOps.hidden) freshOps.replaceWith(keptOps);
     updateCaughtUp();
     void loadPayroll();
+    void loadOpsInbox();
   }
 
   function updateCaughtUp() {
@@ -710,5 +968,223 @@ interface Missed {
     updateCaughtUp();
   }
 
+  // ─── Live Store Pulse + Operations Exceptions (Medusa) ──────
+
+  const pulseEl = document.querySelector<HTMLElement>('#store-pulse');
+  const pulseGrid = document.querySelector<HTMLElement>('#pulse-grid');
+  const pulseError = document.querySelector<HTMLElement>('#pulse-error');
+  const pulseErrorText = document.querySelector<HTMLElement>('#pulse-error-text');
+  let activePreset = 'today';
+  let pulseGen = 0;
+  let pulseController: AbortController | null = null;
+
+  async function loadStorePulse(preset = activePreset): Promise<void> {
+    if (!pulseEl) return;
+    activePreset = preset;
+    const range = rangeForPreset(preset, todayInStore());
+    const gen = ++pulseGen;
+    pulseController?.abort();
+    pulseController = new AbortController();
+
+    const meta = pulseEl.querySelector('#pulse-meta');
+    if (meta) meta.textContent = `Loading ${range.label.toLowerCase()}…`;
+    if (pulseError) pulseError.hidden = true;
+    pulseGrid?.setAttribute('aria-busy', 'true');
+
+    try {
+      const res = await fetch(`/api/admin/medusa/reports/overview/?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`, {
+        headers: { Accept: 'application/json' },
+        signal: pulseController.signal,
+      });
+      if (gen !== pulseGen) return;
+      if (!res.ok) throw new Error(`Server answered ${res.status}`);
+
+      const data = (await res.json()) as {
+        store?: { location?: string; drawer_tolerance_cents?: number; cost_coverage_target?: number };
+        sales: {
+          orders: number;
+          net_sales_cents: number;
+          gross_profit_cents: number;
+          discount_cents: number;
+          discount_share: number;
+          cost_coverage?: number;
+          donations: { total_cents: number; gifts: number; round_ups: number };
+        };
+        previous_sales?: { net_sales_cents: number };
+        series?: Array<{ label: string; net_sales_cents: number; orders: number }>;
+        open_shifts?: Array<{ device_name: string }>;
+        recent_closures?: Array<{ device_name: string; over_tolerance: boolean; cash_over_short_cents?: number | null }>;
+      };
+      if (gen !== pulseGen) return;
+
+      const s = data.sales;
+      const avg = s.orders > 0 ? Math.round(s.net_sales_cents / s.orders) : 0;
+      const margin = marginSummary(s.net_sales_cents, s.gross_profit_cents, s.cost_coverage, data.store?.cost_coverage_target ?? 0.95);
+      const drawers = drawersSummary(data.open_shifts, data.recent_closures, data.store?.drawer_tolerance_cents ?? 200);
+
+      if (data.store?.location) {
+        const eyebrow = document.querySelector('#today-eyebrow');
+        if (eyebrow) eyebrow.textContent = `Today · ${data.store.location}`;
+      }
+
+      const setText = (id: string, value: string) => {
+        const el = pulseEl.querySelector(id);
+        if (el) el.textContent = value;
+      };
+      setText('#pulse-meta', `${range.label} · ${formatNiceRange(range.from, range.to)}`);
+      setText('#pulse-net', money(s.net_sales_cents));
+      setText('#pulse-sub', `${s.orders} ${s.orders === 1 ? 'order' : 'orders'} · Avg ${money(avg)}`);
+      setText('#pulse-profit', money(s.gross_profit_cents));
+      setText('#pulse-margin', margin.text);
+      const profitCard = pulseEl.querySelector<HTMLAnchorElement>('#pulse-profit-card');
+      if (profitCard) profitCard.href = margin.href;
+
+      setText('#pulse-discounts', money(s.discount_cents));
+      setText('#pulse-disc-share', `${(s.discount_share * 100).toFixed(1)}% of gross`);
+      setText('#pulse-giving', money(s.donations.total_cents));
+      const giftCount = s.donations.gifts + s.donations.round_ups;
+      setText('#pulse-giving-note', `${giftCount} ${giftCount === 1 ? 'gift & round-up' : 'gifts & round-ups'}`);
+
+      const drawersCard = pulseEl.querySelector<HTMLElement>('#pulse-drawers-card');
+      drawersCard?.classList.toggle('stat-alert', drawers.alert);
+      setText('#pulse-drawers', drawers.value);
+      setText('#pulse-drawers-note', drawers.note);
+
+      const deltaEl = pulseEl.querySelector<HTMLElement>('#pulse-delta');
+      const delta = computeSalesDelta(s.net_sales_cents, data.previous_sales?.net_sales_cents, range);
+      if (deltaEl && delta) {
+        deltaEl.textContent = delta.text;
+        deltaEl.className = `pulse-delta ${delta.direction}`;
+        deltaEl.hidden = false;
+      } else if (deltaEl) {
+        deltaEl.hidden = true;
+      }
+
+      const chart = pulseEl.querySelector<HTMLElement>('#pulse-chart');
+      const tooltip = pulseEl.querySelector<HTMLElement>('#pulse-tooltip');
+      const normalized = normalizeSeries(data.series ?? [], 84);
+      if (chart) {
+        chart.textContent = '';
+        chart.classList.remove('has-active');
+        chart.setAttribute('aria-label', normalized.ariaSummary);
+        if (tooltip) tooltip.hidden = true;
+        if (normalized.bars.length === 0) {
+          chart.textContent = 'No sales recorded yet in this range.';
+        } else {
+          const showPoint = (col: HTMLElement, pt: { label: string; netSalesCents: number; orders: number }) => {
+            chart.querySelectorAll('.pulse-col').forEach((el) => el.classList.toggle('is-active', el === col));
+            chart.classList.add('has-active');
+            if (tooltip) {
+              tooltip.textContent = `${pt.label} · ${money(pt.netSalesCents)} · ${pt.orders} ${pt.orders === 1 ? 'order' : 'orders'}`;
+              const chartRect = chart.getBoundingClientRect();
+              const colRect = col.getBoundingClientRect();
+              const centerPct = chartRect.width > 0 ? ((colRect.left + colRect.width / 2 - chartRect.left) / chartRect.width) * 100 : 50;
+              tooltip.style.left = `${Math.max(16, Math.min(84, centerPct))}%`;
+              tooltip.hidden = false;
+            }
+          };
+          const clearPoint = () => {
+            chart.classList.remove('has-active');
+            chart.querySelectorAll('.pulse-col').forEach((el) => el.classList.remove('is-active'));
+            if (tooltip) tooltip.hidden = true;
+          };
+          chart.onmouseleave = clearPoint;
+          for (const pt of normalized.bars) {
+            const col = document.createElement('div');
+            col.className = 'pulse-col';
+            col.tabIndex = 0;
+            col.setAttribute('role', 'img');
+            col.setAttribute('aria-label', `${pt.label}: ${money(pt.netSalesCents)}, ${pt.orders} ${pt.orders === 1 ? 'order' : 'orders'}`);
+            col.addEventListener('mouseenter', () => showPoint(col, pt));
+            col.addEventListener('focus', () => showPoint(col, pt));
+            col.addEventListener('blur', clearPoint);
+            col.addEventListener('click', () => showPoint(col, pt));
+            const bar = document.createElement('div');
+            bar.className = `pulse-col-bar${pt.isZero ? ' is-zero' : ''}${pt.isNegative ? ' is-negative' : ''}`;
+            bar.style.height = `${pt.heightPx}px`;
+            const lbl = document.createElement('span');
+            lbl.className = 'pulse-col-label';
+            lbl.textContent = pt.showLabel ? pt.label : '';
+            col.appendChild(bar);
+            col.appendChild(lbl);
+            chart.appendChild(col);
+          }
+        }
+      }
+      pulseGrid?.removeAttribute('aria-busy');
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError' || gen !== pulseGen) return;
+      pulseGrid?.removeAttribute('aria-busy');
+      if (meta) meta.textContent = `${range.label} · unavailable`;
+      if (pulseError && pulseErrorText) {
+        pulseErrorText.textContent = `Couldn’t load sales for ${range.label.toLowerCase()}.`;
+        pulseError.hidden = false;
+      }
+    }
+  }
+
+  async function loadOpsInbox(): Promise<void> {
+    if (!pulseEl) return;
+    const card = document.querySelector<HTMLElement>('#ops-cases-task');
+    if (!card) return;
+    try {
+      const [casesRes, stuckRes] = await Promise.all([
+        fetch('/api/admin/medusa/operations/cases/?status=open&limit=5', { headers: { Accept: 'application/json' } }).catch(() => null),
+        fetch('/api/admin/medusa/operations/stuck-sales/?limit=5', { headers: { Accept: 'application/json' } }).catch(() => null),
+      ]);
+      if (!casesRes?.ok && !stuckRes?.ok) {
+        card.className = 'task task-quiet';
+        card.querySelector('#ops-cases-title')!.textContent = 'Couldn’t check ledger cases';
+        card.querySelector('#ops-cases-detail')!.textContent = 'Medusa didn’t answer in time, so open cases and stuck register events aren’t shown here.';
+        const link = card.querySelector<HTMLAnchorElement>('#ops-cases-link');
+        if (link) {
+          link.textContent = 'Open cases';
+          link.href = '/admin/sales-tax/books/cases/';
+        }
+        card.hidden = false;
+        return;
+      }
+      const casesData = casesRes?.ok ? ((await casesRes.json()) as { counts?: { open: number } }) : null;
+      const stuckData = stuckRes?.ok ? ((await stuckRes.json()) as { counts?: { dead: number; pending: number } }) : null;
+      const openCases = casesData?.counts?.open ?? 0;
+      const stuckCount = (stuckData?.counts?.dead ?? 0) + (stuckData?.counts?.pending ?? 0);
+      const summary = opsInboxSummary(openCases, stuckCount);
+      if (!summary) {
+        card.hidden = true;
+        updateCaughtUp();
+        return;
+      }
+      card.className = 'task task-urgent';
+      card.querySelector('#ops-cases-title')!.textContent = summary.title;
+      card.querySelector('#ops-cases-detail')!.textContent = summary.detail;
+      const link = card.querySelector<HTMLAnchorElement>('#ops-cases-link');
+      if (link) {
+        link.textContent = summary.actionLabel;
+        link.href = summary.href;
+      }
+      card.hidden = false;
+      updateCaughtUp();
+    } catch {
+      card.className = 'task task-quiet';
+      card.querySelector('#ops-cases-title')!.textContent = 'Couldn’t check ledger cases';
+      card.querySelector('#ops-cases-detail')!.textContent = 'Medusa didn’t answer in time, so open cases and stuck register events aren’t shown here.';
+      card.hidden = false;
+    }
+  }
+
+  pulseEl?.addEventListener('click', (event) => {
+    const retry = (event.target as Element | null)?.closest<HTMLButtonElement>('#pulse-retry');
+    if (retry) {
+      void loadStorePulse(activePreset);
+      return;
+    }
+    const btn = (event.target as Element | null)?.closest<HTMLButtonElement>('.preset-pill');
+    if (!btn || !btn.dataset.preset) return;
+    pulseEl.querySelectorAll('.preset-pill').forEach((p) => p.setAttribute('aria-pressed', String(p === btn)));
+    void loadStorePulse(btn.dataset.preset);
+  });
+
+  void loadStorePulse('today');
+  void loadOpsInbox();
   void loadPayroll();
 </script>
