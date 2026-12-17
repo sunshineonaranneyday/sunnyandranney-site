@@ -1,3 +1,16 @@
+import { STAFF_MEDUSA_PATH } from './staff-pins.mjs';
+
+export {
+  checkRegisterStaffPermission,
+  isRegisterRole,
+  isRegisterStaffId,
+  planRegisterStaffSync,
+  REGISTER_PIN_RE,
+  REGISTER_ROLES,
+  ROLE_LABELS,
+  STAFF_MEDUSA_PATH,
+} from './staff-pins.mjs';
+
 /**
  * The admin's line to the Medusa backend, where purchasing, receiving and the
  * warehouse live. Server-side only: the secret key never reaches a browser.
@@ -8,6 +21,34 @@
 export interface MedusaEnv {
   MEDUSA_BACKEND_URL?: string;
   MEDUSA_ADMIN_KEY?: string;
+}
+
+export type RegisterStaffRole = 'associate' | 'manager' | 'owner';
+
+export interface RegisterStaffMember {
+  id: string;
+  staff_id: string;
+  display_name: string;
+  role: RegisterStaffRole;
+  active: boolean;
+  has_pin: boolean;
+  has_approval_code: boolean;
+}
+
+export interface DirectoryUser {
+  id: string;
+  email: string;
+  name: string;
+  domain: string;
+  org_unit: string | null;
+  title: string | null;
+}
+
+export interface DirectoryResult {
+  configured: boolean;
+  domains: string[];
+  users: DirectoryUser[];
+  errors: string[];
 }
 
 /** Medusa answered with an error, or couldn't be reached. `message` is fit to show. */
@@ -58,12 +99,12 @@ export const patience = (path: string) =>
 export async function medusaFetch(
   env: MedusaEnv,
   path: string,
-  init: { method?: 'GET' | 'POST'; body?: unknown; search?: string; signal?: AbortSignal } = {},
+  init: { method?: 'GET' | 'POST'; body?: unknown; search?: string; signal?: AbortSignal; actor?: string } = {},
 ): Promise<Response> {
   if (!medusaConfigured(env)) {
     throw new MedusaProblem('The admin isn’t connected to Medusa yet. Set MEDUSA_BACKEND_URL and MEDUSA_ADMIN_KEY.', 503);
   }
-  if (!MEDUSA_PATH.test(path) && !OWNER_MEDUSA_PATH.test(path) && !PORTAL_MEDUSA_PATH.test(path)) {
+  if (!MEDUSA_PATH.test(path) && !OWNER_MEDUSA_PATH.test(path) && !PORTAL_MEDUSA_PATH.test(path) && !STAFF_MEDUSA_PATH.test(path)) {
     throw new MedusaProblem(`Not an admin path the admin may use: ${path}`, 400);
   }
   const base = env.MEDUSA_BACKEND_URL!.replace(/\/+$/, '');
@@ -74,6 +115,7 @@ export async function medusaFetch(
       method: init.method ?? 'GET',
       headers: {
         Authorization: `Basic ${btoa(`${env.MEDUSA_ADMIN_KEY}:`)}`,
+        ...(init.actor ? { 'X-Admin-Actor': init.actor } : {}),
         ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
@@ -99,4 +141,13 @@ export async function medusaJson<T>(env: MedusaEnv, path: string, init: Paramete
     throw new MedusaProblem(message, res.status);
   }
   return body as T;
+}
+
+export async function listRegisterStaff(env: MedusaEnv): Promise<RegisterStaffMember[]> {
+  const res = await medusaJson<{ staff: RegisterStaffMember[] }>(env, 'register-staff');
+  return (res.staff ?? []).filter((person) => person.active);
+}
+
+export async function listDirectoryUsers(env: MedusaEnv, actor: string): Promise<DirectoryResult> {
+  return medusaJson<DirectoryResult>(env, 'register-staff/directory', { actor });
 }
