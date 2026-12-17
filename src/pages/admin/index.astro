@@ -119,15 +119,82 @@ interface Missed {
   isSelf: boolean;
   suggestion: { at: string; local: string; source: 'schedule' | 'usual' } | null;
 }
+const medusaReady = medusaConfigured(Astro.locals.runtime.env);
 ---
 
 <AdminBase title="Today">
-  <div class="page-header">
+  <div class="page-header today-head">
     <div>
-      <p class="eyebrow">Today</p>
+      <p class="eyebrow">Today · 109 Oak Street</p>
       <h1>{dayFmt.format(new Date(now))}</h1>
     </div>
+    <nav class="quick-dock" aria-label="Quick operations">
+      <a class="dock-pill dock-primary" href="/admin/buying/to-buy/">What to buy</a>
+      <a class="dock-pill" href="/admin/receiving/pickups/">Pickups</a>
+      <a class="dock-pill" href="/admin/receiving/transfers/">Transfers</a>
+      <a class="dock-pill" href="/admin/buying/products/">Products</a>
+      <a class="dock-pill" href="/admin/sales-tax/books/tie-out/">Tie-out</a>
+      <a class="dock-pill" href="/admin/sales-tax/books/cases/">Cases</a>
+    </nav>
   </div>
+
+  {medusaReady && (
+    <section class="pulse-shell" id="store-pulse" aria-label="Live store sales">
+      <div class="pulse-bar">
+        <div class="pulse-title-wrap">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <h2 class="section-title">Store pulse</h2>
+          <span class="pulse-meta" id="pulse-meta">Loading live ledger…</span>
+        </div>
+        <div class="pulse-presets" role="tablist" aria-label="Sales period">
+          <button type="button" class="preset-pill" role="tab" aria-selected="true" data-preset="today">Today</button>
+          <button type="button" class="preset-pill" role="tab" aria-selected="false" data-preset="yesterday">Yesterday</button>
+          <button type="button" class="preset-pill" role="tab" aria-selected="false" data-preset="7d">7D</button>
+          <button type="button" class="preset-pill" role="tab" aria-selected="false" data-preset="30d">30D</button>
+          <button type="button" class="preset-pill" role="tab" aria-selected="false" data-preset="month">Month</button>
+        </div>
+      </div>
+
+      <div class="pulse-grid" id="pulse-grid">
+        <div class="pulse-hero card">
+          <div class="pulse-hero-top">
+            <div>
+              <p class="stat-label">Net sales</p>
+              <p class="pulse-hero-value" id="pulse-net"><span class="sk pulse-sk-lg"></span></p>
+              <p class="pulse-hero-sub" id="pulse-sub">Orders &amp; average ticket</p>
+            </div>
+            <span class="pulse-delta" id="pulse-delta" hidden></span>
+          </div>
+          <div class="pulse-chart" id="pulse-chart" aria-label="Sales trend chart">
+            <div class="sk pulse-sk-chart"></div>
+          </div>
+        </div>
+
+        <div class="pulse-kpis">
+          <a class="stat" href="/admin/sales-tax/books/">
+            <p class="stat-label">Gross profit</p>
+            <p class="stat-value" id="pulse-profit"><span class="sk pulse-sk-sm"></span></p>
+            <p class="stat-note" id="pulse-margin">Ledger margin</p>
+          </a>
+          <a class="stat" href="/admin/sales-tax/books/">
+            <p class="stat-label">Discounts</p>
+            <p class="stat-value" id="pulse-discounts"><span class="sk pulse-sk-sm"></span></p>
+            <p class="stat-note" id="pulse-disc-share">Share of gross</p>
+          </a>
+          <a class="stat stat-accent" href="/admin/donations/">
+            <p class="stat-label">Giving · SOARD</p>
+            <p class="stat-value" id="pulse-giving"><span class="sk pulse-sk-sm"></span></p>
+            <p class="stat-note" id="pulse-giving-note">Gifts &amp; round-ups</p>
+          </a>
+          <a class="stat" id="pulse-drawers-card" href="/admin/sales-tax/books/">
+            <p class="stat-label">Register drawers</p>
+            <p class="stat-value" id="pulse-drawers"><span class="sk pulse-sk-sm"></span></p>
+            <p class="stat-note" id="pulse-drawers-note">Live shifts &amp; close variance</p>
+          </a>
+        </div>
+      </div>
+    </section>
+  )}
 
   <div class="today-grid" id="today-live">
     <section class="needs" aria-labelledby="needs-title">
@@ -353,6 +420,17 @@ interface Missed {
         </article>
       )}
 
+      <article class="task task-urgent" id="ops-cases-task" hidden aria-live="polite">
+        <span class="task-icon" aria-hidden="true"><Fragment set:html={svg('alert', 20)} /></span>
+        <div class="task-body">
+          <h3 id="ops-cases-title"></h3>
+          <p id="ops-cases-detail"></p>
+        </div>
+        <div class="task-actions">
+          <a class="btn btn-dark btn-small" href="/admin/sales-tax/books/cases/">Review cases</a>
+        </div>
+      </article>
+
       <article class="task task-quiet" id="payroll-task" hidden aria-live="polite">
         <span class="task-icon" aria-hidden="true"><Fragment set:html={svg('send', 20)} /></span>
         <div class="task-body">
@@ -438,6 +516,116 @@ interface Missed {
 
 <style>
   .eyebrow { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.15em; text-transform: uppercase; color: var(--teal); margin-bottom: 0.25rem; }
+  .today-head { align-items: center; }
+
+  .quick-dock { display: flex; flex-wrap: wrap; gap: 0.4375rem; align-items: center; }
+  .dock-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.4375rem 0.8125rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--ink-2);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-decoration: none;
+    box-shadow: var(--shadow-sm);
+    transition: background-color 0.15s var(--ease), border-color 0.15s var(--ease), color 0.15s var(--ease), transform 0.12s var(--ease);
+  }
+  .dock-primary { background: var(--gold); border-color: color-mix(in srgb, var(--gold) 80%, #000); color: var(--on-gold); font-weight: 700; }
+  @media (hover: hover) {
+    .dock-pill:hover { border-color: var(--line-strong); color: var(--ink); transform: translateY(-1px); }
+    .dock-primary:hover { background: color-mix(in srgb, var(--gold) 88%, #000); color: var(--on-gold); }
+  }
+
+  /* ── Executive Store Pulse ─────────────────────────────── */
+  .pulse-shell { margin-bottom: 1.75rem; }
+  .pulse-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .pulse-title-wrap { display: flex; align-items: center; gap: 0.5rem; }
+  .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sage); box-shadow: 0 0 0 3px var(--sage-soft); }
+  .pulse-meta { font-size: 0.8125rem; color: var(--ink-3); font-weight: 500; }
+  .pulse-presets {
+    display: inline-flex;
+    gap: 0.25rem;
+    padding: 0.1875rem;
+    border-radius: 999px;
+    background: var(--sunk);
+    border: 1px solid var(--line);
+  }
+  .preset-pill {
+    border: 0;
+    background: transparent;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 0.3125rem 0.75rem;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+  }
+  .preset-pill[aria-selected='true'] { background: var(--ink); color: var(--bg); }
+  .pulse-grid { display: grid; gap: 0.875rem; }
+  @media (min-width: 1024px) { .pulse-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); } }
+  .pulse-hero {
+    margin-bottom: 0;
+    padding: 1.25rem 1.375rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .pulse-hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+  .pulse-hero-value { font-size: 2.125rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; margin-top: 0.2rem; font-variant-numeric: tabular-nums; }
+  .pulse-hero-sub { font-size: 0.8125rem; color: var(--ink-3); font-weight: 500; margin-top: 0.25rem; font-variant-numeric: tabular-nums; }
+  .pulse-delta {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.625rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    background: var(--sunk);
+    color: var(--ink-2);
+  }
+  .pulse-delta.up { background: var(--sage-soft); color: var(--sage); }
+  .pulse-delta.down { background: var(--red-soft); color: var(--red); }
+  .pulse-chart { min-height: 112px; display: flex; align-items: flex-end; gap: 8px; padding-top: 0.25rem; }
+  .pulse-chart :global(.pulse-col) {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    height: 112px;
+    justify-content: flex-end;
+  }
+  .pulse-chart :global(.pulse-col-bar) {
+    width: 100%;
+    max-width: 38px;
+    border-radius: 7px 7px 3px 3px;
+    background: linear-gradient(180deg, var(--teal) 0%, color-mix(in srgb, var(--teal) 76%, var(--ink)) 100%);
+    min-height: 6px;
+    transition: height 0.4s var(--ease), background-color 0.15s var(--ease), transform 0.15s var(--ease);
+  }
+  .pulse-chart :global(.pulse-col:hover .pulse-col-bar) { background: var(--ink); transform: translateY(-2px); }
+  .pulse-chart :global(.pulse-col-label) { font-size: 0.6875rem; color: var(--ink-3); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .pulse-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+  .pulse-kpis .stat { display: flex; flex-direction: column; justify-content: space-between; }
+  .pulse-sk-lg { width: 160px; height: 2rem; }
+  .pulse-sk-sm { width: 96px; height: 1.5rem; }
+  .pulse-sk-chart { width: 100%; height: 96px; border-radius: 10px; }
+
   .today-grid { display: grid; gap: 1.5rem; align-items: start; }
   @media (min-width: 1100px) { .today-grid { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 2rem; } }
 
@@ -523,8 +711,10 @@ interface Missed {
   .week-hours.risk { color: var(--clay); }
   .week-plan { color: var(--ink-3); font-weight: 600; }
   .bar { position: relative; display: flex; height: 8px; border-radius: 999px; background: var(--sunk); overflow: visible; }
-  .bar-worked { background: var(--teal); border-radius: 999px 0 0 999px; }
-  .bar-planned { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--teal) 45%, transparent) 0 3px, transparent 3px 6px); }
+  .bar-worked { background: var(--teal); border-radius: 999px 0 0 999px; transform-origin: left center; animation: bar-in 0.55s var(--ease) both; }
+  .bar-planned { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--teal) 45%, transparent) 0 3px, transparent 3px 6px); transform-origin: left center; animation: bar-in 0.65s var(--ease) both; }
+  @keyframes bar-in { from { transform: scaleX(0); } }
+  @media (prefers-reduced-motion: reduce) { .bar-worked, .bar-planned { animation: none; } }
   .bar-forty { position: absolute; left: var(--forty); top: -3px; bottom: -3px; width: 2px; border-radius: 1px; background: var(--ink); opacity: 0.55; }
   .week-key { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.875rem; margin-top: 0.875rem; font-size: 0.75rem; color: var(--ink-3); }
   .week-key span { display: inline-block; width: 12px; height: 8px; border-radius: 2px; margin-right: -0.5rem; vertical-align: middle; }
@@ -710,5 +900,171 @@ interface Missed {
     updateCaughtUp();
   }
 
+  // ─── Live Store Pulse + Operations Exceptions (Medusa) ──────
+
+  const pulseEl = document.querySelector<HTMLElement>('#store-pulse');
+
+  function formatMoney(cents: number): string {
+    const neg = cents < 0;
+    const abs = Math.abs(Math.round(cents));
+    const dollars = Math.floor(abs / 100).toLocaleString('en-US');
+    const frac = String(abs % 100).padStart(2, '0');
+    return `${neg ? '-' : ''}$${dollars}.${frac}`;
+  }
+
+  function storeDayOffset(offsetDays: number): string {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  }
+
+  function rangeForPreset(preset: string): { from: string; to: string; label: string } {
+    const today = storeDayOffset(0);
+    if (preset === 'yesterday') {
+      const y = storeDayOffset(-1);
+      return { from: y, to: y, label: 'Yesterday' };
+    }
+    if (preset === '7d') return { from: storeDayOffset(-6), to: today, label: 'Last 7 days' };
+    if (preset === '30d') return { from: storeDayOffset(-29), to: today, label: 'Last 30 days' };
+    if (preset === 'month') return { from: `${today.slice(0, 7)}-01`, to: today, label: 'Month to date' };
+    return { from: today, to: today, label: 'Today' };
+  }
+
+  async function loadStorePulse(preset = 'today'): Promise<void> {
+    if (!pulseEl) return;
+    const { from, to, label } = rangeForPreset(preset);
+    const meta = pulseEl.querySelector('#pulse-meta');
+    if (meta) meta.textContent = `Loading ${label.toLowerCase()}…`;
+    try {
+      const res = await fetch(`/api/admin/medusa/reports/overview/?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) {
+        pulseEl.hidden = true;
+        return;
+      }
+      const data = (await res.json()) as {
+        sales: {
+          orders: number;
+          net_sales_cents: number;
+          gross_profit_cents: number;
+          discount_cents: number;
+          discount_share: number;
+          donations: { total_cents: number; gifts: number; round_ups: number };
+        };
+        previous_sales?: { net_sales_cents: number };
+        series?: Array<{ label: string; net_sales_cents: number; orders: number }>;
+        open_shifts?: Array<{ device_name: string }>;
+        recent_closures?: Array<{ device_name: string; over_tolerance: boolean; cash_over_short_cents?: number | null }>;
+      };
+
+      const s = data.sales;
+      const avg = s.orders > 0 ? Math.round(s.net_sales_cents / s.orders) : 0;
+      const margin = s.net_sales_cents > 0 ? `${((s.gross_profit_cents / s.net_sales_cents) * 100).toFixed(1)}% margin` : 'No cost data';
+
+      const setText = (id: string, value: string) => {
+        const el = pulseEl.querySelector(id);
+        if (el) el.textContent = value;
+      };
+      setText('#pulse-meta', `${label} · Live ledger`);
+      setText('#pulse-net', formatMoney(s.net_sales_cents));
+      setText('#pulse-sub', `${s.orders} ${s.orders === 1 ? 'order' : 'orders'} · Avg ${formatMoney(avg)}`);
+      setText('#pulse-profit', formatMoney(s.gross_profit_cents));
+      setText('#pulse-margin', margin);
+      setText('#pulse-discounts', formatMoney(s.discount_cents));
+      setText('#pulse-disc-share', `${(s.discount_share * 100).toFixed(1)}% of gross`);
+      setText('#pulse-giving', formatMoney(s.donations.total_cents));
+      const giftCount = s.donations.gifts + s.donations.round_ups;
+      setText('#pulse-giving-note', `${giftCount} ${giftCount === 1 ? 'gift & round-up' : 'gifts & round-ups'}`);
+
+      const openCount = data.open_shifts?.length ?? 0;
+      const flagged = (data.recent_closures ?? []).filter((c) => c.over_tolerance);
+      const drawersCard = pulseEl.querySelector<HTMLElement>('#pulse-drawers-card');
+      if (flagged.length > 0) {
+        drawersCard?.classList.add('stat-alert');
+        setText('#pulse-drawers', `${flagged.length} off`);
+        setText('#pulse-drawers-note', `${flagged[0].device_name} outside $2 target`);
+      } else {
+        drawersCard?.classList.remove('stat-alert');
+        setText('#pulse-drawers', `${openCount} open`);
+        setText('#pulse-drawers-note', openCount > 0 ? 'All closed drawers balanced' : 'No open register shifts');
+      }
+
+      const deltaEl = pulseEl.querySelector<HTMLElement>('#pulse-delta');
+      const prevNet = data.previous_sales?.net_sales_cents ?? 0;
+      if (deltaEl && prevNet > 0) {
+        const pctDiff = ((s.net_sales_cents - prevNet) / prevNet) * 100;
+        deltaEl.textContent = `${pctDiff >= 0 ? '↗ +' : '↘ '}${pctDiff.toFixed(1)}%`;
+        deltaEl.className = `pulse-delta ${pctDiff >= 0 ? 'up' : 'down'}`;
+        deltaEl.hidden = false;
+      } else if (deltaEl) {
+        deltaEl.hidden = true;
+      }
+
+      const chart = pulseEl.querySelector<HTMLElement>('#pulse-chart');
+      const series = (data.series ?? []).slice(-12);
+      if (chart) {
+        chart.textContent = '';
+        const peak = Math.max(1, ...series.map((p) => p.net_sales_cents));
+        if (series.length === 0) {
+          chart.textContent = 'No sales recorded yet in this range.';
+        } else {
+          for (const pt of series) {
+            const col = document.createElement('div');
+            col.className = 'pulse-col';
+            col.title = `${pt.label}: ${formatMoney(pt.net_sales_cents)} (${pt.orders} ${pt.orders === 1 ? 'order' : 'orders'})`;
+            const bar = document.createElement('div');
+            bar.className = 'pulse-col-bar';
+            const heightPct = Math.max(6, Math.round((pt.net_sales_cents / peak) * 84));
+            bar.style.height = `${heightPct}px`;
+            const lbl = document.createElement('span');
+            lbl.className = 'pulse-col-label';
+            lbl.textContent = pt.label;
+            col.appendChild(bar);
+            col.appendChild(lbl);
+            chart.appendChild(col);
+          }
+        }
+      }
+    } catch {
+      pulseEl.hidden = true;
+    }
+  }
+
+  async function loadOpsInbox(): Promise<void> {
+    if (!pulseEl) return;
+    try {
+      const [casesRes, stuckRes] = await Promise.all([
+        fetch('/api/admin/medusa/operations/cases/?status=open&limit=5', { headers: { Accept: 'application/json' } }).catch(() => null),
+        fetch('/api/admin/medusa/operations/stuck-sales/?limit=5', { headers: { Accept: 'application/json' } }).catch(() => null),
+      ]);
+      const casesData = casesRes?.ok ? ((await casesRes.json()) as { counts?: { open: number } }) : null;
+      const stuckData = stuckRes?.ok ? ((await stuckRes.json()) as { counts?: { dead: number; pending: number } }) : null;
+      const openCases = casesData?.counts?.open ?? 0;
+      const stuckCount = (stuckData?.counts?.dead ?? 0) + (stuckData?.counts?.pending ?? 0);
+      const card = document.querySelector<HTMLElement>('#ops-cases-task');
+      if (!card || (openCases === 0 && stuckCount === 0)) return;
+      const parts = [
+        openCases > 0 ? `${openCases} open ledger ${openCases === 1 ? 'case' : 'cases'}` : null,
+        stuckCount > 0 ? `${stuckCount} stuck POS ${stuckCount === 1 ? 'event' : 'events'}` : null,
+      ].filter(Boolean);
+      card.querySelector('#ops-cases-title')!.textContent = `${parts.join(' and ')} need attention`;
+      card.querySelector('#ops-cases-detail')!.textContent = 'Review oversells, count variances, bounced checks, or retry offline register syncs.';
+      card.hidden = false;
+      updateCaughtUp();
+    } catch {
+      // Ignore when Medusa isn't connected.
+    }
+  }
+
+  pulseEl?.addEventListener('click', (event) => {
+    const btn = (event.target as Element | null)?.closest<HTMLButtonElement>('.preset-pill');
+    if (!btn || !btn.dataset.preset) return;
+    pulseEl.querySelectorAll('.preset-pill').forEach((p) => p.setAttribute('aria-selected', String(p === btn)));
+    void loadStorePulse(btn.dataset.preset);
+  });
+
+  void loadStorePulse('today');
+  void loadOpsInbox();
   void loadPayroll();
 </script>

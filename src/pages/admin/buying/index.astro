@@ -70,28 +70,8 @@ const counts: Record<View, number> = {
     {
       !problem && (
         <div class="page-actions">
-          <a class="btn" href="/admin/buying/products/">
-            <Fragment set:html={svg('tag', 18)} />
-            Products
-          </a>
-          <a class="btn" href="/admin/buying/order-emails/">
-            <Fragment set:html={svg('mail', 18)} />
-            Order emails
-            {emailReviewCount > 0 && <span class="badge badge-pending">{emailReviewCount}</span>}
-          </a>
-          <a class="btn" href="/admin/buying/open-to-buy/">
-            Open-to-buy
-          </a>
-          <a class="btn" href="/admin/receiving/">
-            <Fragment set:html={svg('history', 18)} />
-            Receive a delivery
-          </a>
-          <a class="btn" href="/admin/receiving/store-buy/">
-            <Fragment set:html={svg('tag', 18)} />
-            Bought at a store
-          </a>
           <button type="button" class="btn" data-start-order>
-            <Fragment set:html={svg('plus', 18)} />
+            <Fragment set:html={svg('plus', 17)} />
             Start an order
           </button>
           <a class="btn btn-primary" href="/admin/buying/to-buy/">
@@ -101,6 +81,23 @@ const counts: Record<View, number> = {
       )
     }
   </div>
+
+  {
+    !problem && (
+      <nav class="subnav" aria-label="Buying sections">
+        <a class="subnav-link" href="/admin/buying/" aria-current="page">Orders</a>
+        <a class="subnav-link" href="/admin/buying/to-buy/">What to buy</a>
+        <a class="subnav-link" href="/admin/buying/products/">Products</a>
+        <a class="subnav-link" href="/admin/buying/order-emails/">
+          Order emails
+          {emailReviewCount > 0 && <span class="subnav-badge">{emailReviewCount}</span>}
+        </a>
+        <a class="subnav-link" href="/admin/buying/open-to-buy/">Open-to-buy</a>
+        <a class="subnav-link" href="/admin/buying/costs/">Costs to match</a>
+        <a class="subnav-link" href="/admin/receiving/store-buy/">Bought at a store</a>
+      </nav>
+    )
+  }
 
   {
     problem === 'not-connected' && (

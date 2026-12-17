@@ -32,39 +32,36 @@ if (!problem) {
   <div class="page-header">
     <div>
       <h1>Receiving</h1>
-      <p class="muted">Count what came off the truck. Its labels are ready to print the moment you finish: price tags at the store, piece and box labels at the warehouse.</p>
+      <p class="muted">Count what came off the truck. Labels are ready to print the moment you finish: price tags at the store, piece and box labels at the warehouse.</p>
     </div>
     {
       !problem && (
         <div class="page-actions">
-          <a class="btn btn-primary" href="/admin/receiving/transfers/">
-            Transfers
-          </a>
-          <a class="btn" href="/admin/receiving/pickups/">
-            Customer pickups
-          </a>
-          <a class="btn" href="/admin/receiving/sold-furniture/">
-            Sold furniture
-          </a>
-          <a class="btn" href="/admin/receiving/vendor-returns/">
-            Vendor returns
-          </a>
-          <a class="btn" href="/admin/receiving/claims/">
-            Freight claims
-          </a>
-          <a class="btn" href="/admin/receiving/counts/">
-            Cycle counts
-          </a>
-          <button type="button" class="btn" data-no-po>
-            A delivery with no order
-          </button>
           <a class="btn" href="/admin/receiving/store-buy/">
             Bought at a store
           </a>
+          <button type="button" class="btn btn-primary" data-no-po>
+            Delivery with no order
+          </button>
         </div>
       )
     }
   </div>
+
+  {
+    !problem && (
+      <nav class="subnav" aria-label="Receiving and warehouse sections">
+        <a class="subnav-link" href="/admin/receiving/" aria-current="page">Deliveries</a>
+        <a class="subnav-link" href="/admin/receiving/pickups/">Pickups</a>
+        <a class="subnav-link" href="/admin/receiving/transfers/">Transfers</a>
+        <a class="subnav-link" href="/admin/receiving/sold-furniture/">Sold furniture</a>
+        <a class="subnav-link" href="/admin/receiving/vendor-returns/">Vendor returns</a>
+        <a class="subnav-link" href="/admin/receiving/claims/">Freight claims</a>
+        <a class="subnav-link" href="/admin/receiving/counts/">Cycle counts</a>
+        <a class="subnav-link" href="/admin/receiving/printers/">Printers</a>
+      </nav>
+    )
+  }
 
   {problem && <div class="notice"><span>{problem}</span></div>}
 

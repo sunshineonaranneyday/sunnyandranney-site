@@ -57,31 +57,98 @@ export async function refreshParts(...selectors: string[]): Promise<boolean> {
   }
 }
 
+// ─── Navigation progress bar ─────────────────────────────────
+
+let progressBar: HTMLElement | null = null;
+
+function startNavProgress(): void {
+  if (!progressBar) {
+    progressBar = document.createElement("div");
+    progressBar.className = "nav-progress";
+    progressBar.setAttribute("aria-hidden", "true");
+    document.body.appendChild(progressBar);
+  }
+  progressBar.classList.remove("active");
+  void progressBar.offsetWidth;
+  progressBar.classList.add("active");
+}
+
+document.addEventListener("click", (event) => {
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  const link = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href]");
+  if (!link || link.target || link.hasAttribute("download")) return;
+  try {
+    const url = new URL(link.href, location.href);
+    if (url.origin === location.origin && url.pathname !== location.pathname) startNavProgress();
+  } catch {
+    // Ignore malformed hrefs.
+  }
+});
+addEventListener("pageshow", () => progressBar?.classList.remove("active"));
+
 // ─── Command palette (⌘K) ────────────────────────────────────
 
 interface Command {
   label: string;
+  sub?: string;
   hint: string;
+  group: "Quick Actions" | "Pages" | "Team" | "Customers";
   href: string;
+  shortcut?: string;
 }
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
 let palette: HTMLDialogElement | null = null;
 let people: Command[] | null = null;
+let customerResults: Command[] = [];
+let customerTimer = 0;
+let customerReqGen = 0;
+
+const QUICK_ACTIONS: Command[] = [
+  { label: "What to buy", sub: "Restock suggestions across vendors", hint: "Action", group: "Quick Actions", href: "/admin/buying/to-buy/" },
+  { label: "Customer pickups", sub: "Ready pickups & damaged special orders", hint: "Action", group: "Quick Actions", href: "/admin/receiving/pickups/" },
+  { label: "Start a transfer", sub: "Move stock between warehouse & store", hint: "Action", group: "Quick Actions", href: "/admin/receiving/transfers/new/" },
+  { label: "Add a product", sub: "Create item in Medusa catalog", hint: "Action", group: "Quick Actions", href: "/admin/buying/products/new/" },
+  { label: "Daily Shopify tie-out", sub: "Check penny-exact sales reconciliation", hint: "Action", group: "Quick Actions", href: "/admin/sales-tax/books/tie-out/" },
+  { label: "Ledger cases & stuck sales", sub: "Resolve exceptions and retry syncs", hint: "Action", group: "Quick Actions", href: "/admin/sales-tax/books/cases/" },
+  { label: "Bought at a store", sub: "Record an off-PO store run receipt", hint: "Action", group: "Quick Actions", href: "/admin/receiving/store-buy/" },
+];
+
+const SHORTCUT_FOR_HREF: Record<string, string> = {
+  "/admin/": "G T",
+  "/admin/schedule/": "G C",
+  "/admin/hours/": "G H",
+  "/admin/staff/": "G S",
+  "/admin/buying/": "G B",
+  "/admin/receiving/": "G R",
+  "/admin/vendors/": "G V",
+  "/admin/email/": "G E",
+  "/admin/customers/": "G K",
+  "/admin/payroll/": "G P",
+  "/admin/sales-tax/": "G X",
+};
 
 function pageCommands(): Command[] {
   const seen = new Set<string>();
   const links = [...document.querySelectorAll<HTMLAnchorElement>(".side-link")]
     .filter((link) => !seen.has(link.href) && seen.add(link.href))
-    .map((link) => ({
-      // The label alone, not the work waiting beside it.
-      label: link.querySelector(".side-label")?.textContent?.trim() ?? "",
-      hint: "Page",
-      href: link.href,
-      found: JSON.parse(link.dataset.found ?? "[]") as { href: string; label: string }[],
-    }));
+    .map((link) => {
+      const pathname = new URL(link.href, location.origin).pathname;
+      return {
+        // The label alone, not the work waiting beside it.
+        label: link.querySelector(".side-label")?.textContent?.trim() ?? "",
+        hint: "Page",
+        group: "Pages" as const,
+        href: link.href,
+        shortcut: SHORTCUT_FOR_HREF[pathname],
+        found: JSON.parse(link.dataset.found ?? "[]") as { href: string; label: string }[],
+      };
+    });
   // Each page, then the ones opened from a button on it.
-  return links.flatMap(({ found, ...page }) => [page, ...found.map((each) => ({ ...each, hint: "Page" }))]);
+  return links.flatMap(({ found, ...page }) => [
+    page,
+    ...found.map((each) => ({ ...each, hint: "Page", group: "Pages" as const })),
+  ]);
 }
 
 async function loadPeople(): Promise<Command[]> {
@@ -95,7 +162,8 @@ async function loadPeople(): Promise<Command[]> {
       : { people: [] };
     people = data.people.map((p) => ({
       label: p.name,
-      hint: "Person",
+      hint: "Team",
+      group: "Team",
       href: `/admin/staff/${encodeURIComponent(p.id)}/`,
     }));
   } catch {
@@ -104,24 +172,54 @@ async function loadPeople(): Promise<Command[]> {
   return people;
 }
 
-/** Matches every typed word against the start of a word in the label. */
-function matches(label: string, query: string): boolean {
-  const words = label.toLowerCase().split(/[\s&-]+/);
+function scheduleCustomerSearch(dialog: HTMLDialogElement, rawQuery: string): void {
+  clearTimeout(customerTimer);
+  const q = rawQuery.trim();
+  if (q.length < 2) {
+    customerResults = [];
+    return;
+  }
+  const gen = ++customerReqGen;
+  customerTimer = window.setTimeout(async () => {
+    try {
+      const res = await fetch(`/api/admin/medusa/operations/customers/?q=${encodeURIComponent(q)}&limit=5`, {
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok || gen !== customerReqGen || !dialog.open) return;
+      const data = (await res.json()) as {
+        customers?: Array<{ id: string; name?: string; email?: string; phone?: string; company_name?: string }>;
+      };
+      customerResults = (data.customers ?? []).map((c) => ({
+        label: c.name || c.company_name || c.email || "Customer",
+        sub: [c.email, c.phone].filter(Boolean).join(" · "),
+        hint: "Customer",
+        group: "Customers",
+        href: `/admin/customers/${encodeURIComponent(c.id)}/`,
+      }));
+      const input = dialog.querySelector<HTMLInputElement>("input");
+      if (dialog.open && input) render(dialog, input.value);
+    } catch {
+      // Ignore search errors if Medusa isn't connected.
+    }
+  }, 220);
+}
+
+/** Matches every typed word against the start of a word in the label or subtitle. */
+function matches(command: Command, query: string): boolean {
+  const haystack = `${command.label} ${command.sub ?? ""}`.toLowerCase();
+  const words = haystack.split(/[\s&-]+/);
   return query
     .toLowerCase()
     .split(/\s+/)
     .filter(Boolean)
-    .every(
-      (part) =>
-        words.some((word) => word.startsWith(part)) ||
-        label.toLowerCase().includes(part),
-    );
+    .every((part) => words.some((word) => word.startsWith(part)) || haystack.includes(part));
 }
 
 function openPalette(): void {
   if (!palette) palette = buildPalette();
   const input = palette.querySelector<HTMLInputElement>("input")!;
   input.value = "";
+  customerResults = [];
   palette.showModal();
   render(palette, "");
   void loadPeople().then(() => palette?.open && render(palette, input.value));
@@ -130,53 +228,52 @@ function openPalette(): void {
 function buildPalette(): HTMLDialogElement {
   const dialog = document.createElement("dialog");
   dialog.className = "palette";
-  dialog.setAttribute("aria-label", "Go to");
+  dialog.setAttribute("aria-label", "Command palette");
   dialog.innerHTML = `
     <div class="palette-box">
-      <input type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"
-        placeholder="Go to a page or a person" autocomplete="off" spellcheck="false" />
+      <div class="palette-head">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+        <input type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"
+          placeholder="Jump to a page, action, staff member, or customer..." autocomplete="off" spellcheck="false" />
+        <kbd>Esc</kbd>
+      </div>
       <ul id="palette-list" role="listbox"></ul>
-      <p class="palette-foot"><kbd>↑</kbd><kbd>↓</kbd> to choose · <kbd>Enter</kbd> to open · <kbd>Esc</kbd> to close</p>
+      <p class="palette-foot"><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open · <kbd>?</kbd> shortcuts</p>
     </div>`;
   document.body.appendChild(dialog);
   const input = dialog.querySelector<HTMLInputElement>("input")!;
-  input.addEventListener("input", () => render(dialog, input.value));
+  input.addEventListener("input", () => {
+    render(dialog, input.value);
+    scheduleCustomerSearch(dialog, input.value);
+  });
   input.addEventListener("keydown", (event) => {
-    const options = [
-      ...dialog.querySelectorAll<HTMLElement>('[role="option"]'),
-    ];
-    const current = options.findIndex(
-      (option) => option.getAttribute("aria-selected") === "true",
-    );
+    const options = [...dialog.querySelectorAll<HTMLElement>('[role="option"]')];
+    const current = options.findIndex((option) => option.getAttribute("aria-selected") === "true");
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      const next =
-        (current + (event.key === "ArrowDown" ? 1 : -1) + options.length) %
-        options.length;
+      if (options.length === 0) return;
+      const next = (current + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
       select(input, options, next);
     } else if (event.key === "Enter" && options[current]) {
       event.preventDefault();
+      startNavProgress();
       location.href = options[current].dataset.href!;
     }
   });
   dialog.addEventListener("click", (event) => {
-    const option = (event.target as HTMLElement).closest<HTMLElement>(
-      '[role="option"]',
-    );
-    if (option) location.href = option.dataset.href!;
-    else if (event.target === dialog) dialog.close();
+    const option = (event.target as HTMLElement).closest<HTMLElement>('[role="option"]');
+    if (option) {
+      startNavProgress();
+      location.href = option.dataset.href!;
+    } else if (event.target === dialog) {
+      dialog.close();
+    }
   });
   return dialog;
 }
 
-function select(
-  input: HTMLInputElement,
-  options: HTMLElement[],
-  index: number,
-): void {
-  options.forEach((option, i) =>
-    option.setAttribute("aria-selected", String(i === index)),
-  );
+function select(input: HTMLInputElement, options: HTMLElement[], index: number): void {
+  options.forEach((option, i) => option.setAttribute("aria-selected", String(i === index)));
   const chosen = options[index];
   if (chosen) {
     input.setAttribute("aria-activedescendant", chosen.id);
@@ -184,49 +281,104 @@ function select(
   }
 }
 
+function groupIcon(group: Command["group"]): string {
+  switch (group) {
+    case "Quick Actions":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
+    case "Team":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
+    case "Customers":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>';
+    default:
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+  }
+}
+
 function render(dialog: HTMLDialogElement, query: string): void {
   const list = dialog.querySelector("ul")!;
-  const all = [...pageCommands(), ...(people ?? [])];
-  // Nothing typed: every page, so none is out of reach. Typed: the best dozen.
-  const found = query.trim()
-    ? all.filter((command) => matches(command.label, query)).slice(0, 12)
-    : pageCommands();
+  const trimmed = query.trim();
+  const pages = pageCommands();
+  const found: Command[] = trimmed
+    ? [
+        ...QUICK_ACTIONS.filter((c) => matches(c, trimmed)),
+        ...pages.filter((c) => matches(c, trimmed)),
+        ...(people ?? []).filter((c) => matches(c, trimmed)),
+        ...customerResults,
+      ].slice(0, 14)
+    : [...QUICK_ACTIONS.slice(0, 5), ...pages];
+
   list.textContent = "";
-  found.forEach((command, index) => {
+  let optionIndex = 0;
+  let lastGroup = "";
+  for (const command of found) {
+    if (command.group !== lastGroup) {
+      lastGroup = command.group;
+      const heading = document.createElement("li");
+      heading.className = "palette-group";
+      heading.setAttribute("role", "presentation");
+      heading.textContent = command.group;
+      list.appendChild(heading);
+    }
     const li = document.createElement("li");
-    li.id = `palette-${index}`;
+    li.id = `palette-${optionIndex++}`;
     li.setAttribute("role", "option");
     li.dataset.href = command.href;
+
+    const main = document.createElement("span");
+    main.className = "palette-item-main";
+    main.innerHTML = groupIcon(command.group);
     const label = document.createElement("span");
     label.textContent = command.label;
-    const hint = document.createElement("span");
-    hint.className = "palette-hint";
-    hint.textContent = command.hint;
-    li.appendChild(label);
-    li.appendChild(hint);
+    main.appendChild(label);
+    if (command.sub) {
+      const sub = document.createElement("span");
+      sub.className = "palette-item-sub";
+      sub.textContent = `· ${command.sub}`;
+      main.appendChild(sub);
+    }
+
+    const right = document.createElement("span");
+    right.className = "palette-right";
+    if (command.shortcut) {
+      for (const key of command.shortcut.split(" ")) {
+        const kbd = document.createElement("kbd");
+        kbd.textContent = key;
+        right.appendChild(kbd);
+      }
+    } else {
+      const hint = document.createElement("span");
+      hint.className = "palette-hint";
+      hint.textContent = command.hint;
+      right.appendChild(hint);
+    }
+
+    li.appendChild(main);
+    li.appendChild(right);
     list.appendChild(li);
-  });
+  }
   if (found.length === 0) {
     const empty = document.createElement("li");
     empty.className = "palette-empty";
     empty.textContent = "Nothing matches.";
     list.appendChild(empty);
   }
-  select(
-    dialog.querySelector("input")!,
-    [...list.querySelectorAll<HTMLElement>('[role="option"]')],
-    0,
-  );
+  select(dialog.querySelector("input")!, [...list.querySelectorAll<HTMLElement>('[role="option"]')], 0);
 }
 
 // ─── Keyboard shortcuts ──────────────────────────────────────
 
 const GO: Record<string, { href: string; label: string }> = {
   t: { href: "/admin/", label: "Today" },
+  c: { href: "/admin/schedule/", label: "Schedule" },
   h: { href: "/admin/hours/", label: "Hours" },
   s: { href: "/admin/staff/", label: "Staff" },
+  b: { href: "/admin/buying/", label: "Purchase orders" },
+  r: { href: "/admin/receiving/", label: "Receiving" },
+  v: { href: "/admin/vendors/", label: "Vendors" },
+  e: { href: "/admin/email/", label: "Weekly email" },
+  k: { href: "/admin/customers/", label: "Customers" },
   p: { href: "/admin/payroll/", label: "Payroll" },
-  c: { href: "/admin/schedule/", label: "Schedule" },
+  x: { href: "/admin/sales-tax/", label: "Sales tax" },
 };
 
 let help: HTMLDialogElement | null = null;
