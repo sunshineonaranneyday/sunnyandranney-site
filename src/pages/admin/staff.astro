@@ -3,18 +3,45 @@ export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
 import { liveGusto } from '@/lib/gusto/client.mjs';
+import {
+  listRegisterStaff,
+  medusaConfigured,
+  REGISTER_ROLES,
+  ROLE_LABELS,
+  type RegisterStaffMember,
+} from '@/lib/medusa-admin';
 import { listStaff } from '@/lib/time-clock/store';
 import { initials, svg, tone } from '@/lib/admin-ui';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
 const env = Astro.locals.runtime.env;
-// Shown at once from the store's database. The page script then asks Gusto for
-// changes, and re-renders the list only if there were any.
-const gusto = await liveGusto(env);
+const hasMedusa = medusaConfigured(env);
 
-const everyone = await listStaff(env.DB);
+// Shown at once from the store's database and Medusa. The page script then asks
+// Gusto for changes, and re-renders the list only if there were any.
+const [gusto, everyone, registerResult] = await Promise.all([
+  liveGusto(env),
+  listStaff(env.DB),
+  hasMedusa
+    ? listRegisterStaff(env).then(
+        (list) => ({ list, error: null as string | null }),
+        (err: Error) => ({ list: [] as RegisterStaffMember[], error: err.message }),
+      )
+    : Promise.resolve({ list: [] as RegisterStaffMember[], error: null as string | null }),
+]);
+
+const registerStaff = registerResult.list;
+const registerError = registerResult.error;
+const registerByStaffId = new Map(registerStaff.map((person) => [person.staff_id, person]));
+const everyoneIds = new Set(everyone.map((person) => person.id));
+const allStaffEmails = everyone
+  .map((person) => person.email?.trim().toLowerCase())
+  .filter((value): value is string => Boolean(value));
+const unlinkedRegister = registerStaff.filter((person) => !everyoneIds.has(person.staff_id));
+
 const isOwner = Boolean(Astro.locals.admin?.owner);
+const assignableRoles = isOwner ? REGISTER_ROLES : REGISTER_ROLES.filter((r) => r !== 'owner');
 const connected = gusto.state === 'ready';
 // The Gusto company also holds the charity's staff, and people who have left.
 // By default this page shows the store: Gusto's store department, plus anyone added by hand.
@@ -25,6 +52,10 @@ const staff = showAll ? everyone : everyone.filter(isStorePerson);
 const hiddenCount = everyone.length - everyone.filter(isStorePerson).length;
 const counts = {
   onClock: staff.filter((person) => person.active && person.pin_hash).length,
+  onPos: staff.filter((person) => {
+    const reg = registerByStaffId.get(person.id);
+    return person.active && reg?.has_pin;
+  }).length,
   needPin: staff.filter((person) => person.active && !person.pin_hash).length,
   store: staff.filter((person) => person.store_staff).length,
 };
@@ -36,8 +67,8 @@ const counts = {
       <h1>Staff</h1>
       <p class="muted">
         {connected
-          ? 'Store staff come from the Sunny & Ranney department in Gusto. Give each person a clock PIN.'
-          : 'Who can use the time clock, and who counts as store staff.'}
+          ? 'Store staff come from the Sunny & Ranney department in Gusto. Manage time clock, POS, and Warehouse PINs here.'
+          : 'Manage employees, time clock PINs, and POS and Warehouse access.'}
       </p>
     </div>
     <div class="page-actions">
@@ -45,9 +76,19 @@ const counts = {
     </div>
   </div>
 
-  <p class="notice" id="staff-problem" hidden></p>
+  <p class="notice" id="gusto-problem" hidden></p>
 
-  <div id="staff-live" data-connected={gusto.client ? '1' : ''}>
+  <div
+    id="staff-live"
+    data-connected={gusto.client ? '1' : ''}
+    data-medusa={hasMedusa ? '1' : ''}
+    data-owner={isOwner ? '1' : ''}
+    data-all-emails={JSON.stringify(allStaffEmails)}
+  >
+    <p class="notice" id="medusa-problem" hidden={!registerError}>
+      {registerError ? `Could not load POS and Warehouse PINs. ${registerError}` : ''}
+    </p>
+
   {
     hiddenCount > 0 && (
       <p class="view-toggle">
@@ -68,6 +109,13 @@ const counts = {
           <p class="stat-value">{counts.onClock}</p>
           <p class="stat-note">active with a PIN</p>
         </div>
+        {hasMedusa && !registerError && (
+          <div class="stat">
+            <p class="stat-label">POS &amp; Warehouse</p>
+            <p class="stat-value">{counts.onPos}</p>
+            <p class="stat-note">ready with a 4-digit PIN</p>
+          </div>
+        )}
         <div class:list={['stat', { 'stat-accent': counts.needPin > 0 }]}>
           <p class="stat-label">Need a PIN</p>
           <p class="stat-value">{counts.needPin}</p>
@@ -81,7 +129,6 @@ const counts = {
       </div>
     )
   }
-
 
   {
     staff.length === 0 ? (
@@ -103,11 +150,12 @@ const counts = {
     ) : (
       <section class="card">
         <div class="table-scroll">
-          <table class="staff-table">
+          <table class:list={['staff-table', { 'has-medusa': hasMedusa }]}>
             <thead>
               <tr class="staff-head">
                 <th>Name</th>
                 <th>Time clock</th>
+                {hasMedusa && <th>POS &amp; Warehouse</th>}
                 <th class="wide-only">Gusto department</th>
                 <th class="wide-only">Overtime</th>
                 <th>Store staff</th>
@@ -115,54 +163,158 @@ const counts = {
               </tr>
             </thead>
             <tbody>
-              {staff.map((person) => (
-                <tr>
-                  <td class="c-name">
-                    <a class="person person-link" href={`/admin/staff/${encodeURIComponent(person.id)}/`}>
-                      <span class="avatar" data-tone={tone(person.display_name)}>{initials(person.display_name)}</span>
-                      {person.display_name}
-                    </a>
-                  </td>
-                  <td class="c-clock">
-                    {!person.active ? (
-                      <span class="badge">Inactive</span>
-                    ) : person.pin_hash ? (
-                      <span class="badge badge-approved">Active</span>
-                    ) : (
-                      <span class="badge badge-pending">Needs a PIN</span>
+              {staff.map((person) => {
+                const reg = registerByStaffId.get(person.id);
+                return (
+                  <tr>
+                    <td class="c-name">
+                      <a class="person person-link" href={`/admin/staff/${encodeURIComponent(person.id)}/`}>
+                        <span class="avatar" data-tone={tone(person.display_name)}>{initials(person.display_name)}</span>
+                        {person.display_name}
+                      </a>
+                    </td>
+                    <td class="c-clock">
+                      {!person.active ? (
+                        <span class="badge">Inactive</span>
+                      ) : person.pin_hash ? (
+                        <span class="badge badge-approved">Active</span>
+                      ) : (
+                        <span class="badge badge-pending">Needs a PIN</span>
+                      )}
+                    </td>
+                    {hasMedusa && (
+                      <td class="c-pos">
+                        {registerError ? (
+                          <span class="quiet faint">Unavailable</span>
+                        ) : reg ? (
+                          reg.has_pin ? (
+                            <span class="badge badge-approved">{ROLE_LABELS[reg.role]}</span>
+                          ) : (
+                            <span class="badge badge-pending">{ROLE_LABELS[reg.role]} · Needs PIN</span>
+                          )
+                        ) : (
+                          <span class="quiet faint">Off</span>
+                        )}
+                      </td>
                     )}
-                  </td>
-                  <td class="wide-only">
-                    {person.gusto_terminated ? (
-                      <span class="badge">Left the company</span>
-                    ) : person.gusto_employee_uuid && !person.gusto_job_uuid ? (
-                      <span class="badge badge-pending">Needs a job in Gusto</span>
-                    ) : person.gusto_employee_uuid ? (
-                      <span class="quiet">{person.gusto_department ?? 'No department'}</span>
-                    ) : (
-                      <span class="quiet faint">Added by hand</span>
-                    )}
-                  </td>
-                  <td class="wide-only"><span class="quiet">{person.overtime_eligible ? 'Eligible' : 'Exempt'}</span></td>
-                  <td class="c-store">{person.store_staff ? <span class="quiet">Yes</span> : <span class="quiet faint">No</span>}</td>
-                  <td class="num c-edit">
-                    <button
-                      type="button"
-                      class="btn btn-small"
-                      data-edit
-                      data-id={person.id}
-                      data-name={person.display_name}
-                      data-email={person.email ?? ''}
-                      data-overtime={person.overtime_eligible ? '1' : ''}
-                      data-active={person.active ? '1' : ''}
-                      data-store={person.store_staff ? '1' : ''}
-                      data-linked={person.gusto_employee_uuid ? '1' : ''}
-                    >
-                      Edit
-                    </button>
-                  </td>
-                </tr>
-              ))}
+                    <td class="wide-only">
+                      {person.gusto_terminated ? (
+                        <span class="badge">Left the company</span>
+                      ) : person.gusto_employee_uuid && !person.gusto_job_uuid ? (
+                        <span class="badge badge-pending">Needs a job in Gusto</span>
+                      ) : person.gusto_employee_uuid ? (
+                        <span class="quiet">{person.gusto_department ?? 'No department'}</span>
+                      ) : (
+                        <span class="quiet faint">Added by hand</span>
+                      )}
+                    </td>
+                    <td class="wide-only"><span class="quiet">{person.overtime_eligible ? 'Eligible' : 'Exempt'}</span></td>
+                    <td class="c-store">{person.store_staff ? <span class="quiet">Yes</span> : <span class="quiet faint">No</span>}</td>
+                    <td class="num c-edit">
+                      <button
+                        type="button"
+                        class="btn btn-small"
+                        data-edit
+                        data-id={person.id}
+                        data-name={person.display_name}
+                        data-email={person.email ?? ''}
+                        data-overtime={person.overtime_eligible ? '1' : ''}
+                        data-active={person.active ? '1' : ''}
+                        data-store={person.store_staff ? '1' : ''}
+                        data-linked={person.gusto_employee_uuid ? '1' : ''}
+                        data-pos-enabled={reg ? '1' : ''}
+                        data-pos-pin={reg?.has_pin ? '1' : ''}
+                        data-pos-role={reg?.role ?? 'associate'}
+                      >
+                        Edit
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    )
+  }
+
+  {
+    unlinkedRegister.length > 0 && (
+      <section class="card extra-pos-card">
+        <div class="extra-pos-head">
+          <div>
+            <h2>POS &amp; Warehouse only</h2>
+            <p class="muted">Sign-in PINs not tied to a time clock employee (such as test or review accounts).</p>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="extra-pos-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>ID</th>
+                <th>Role</th>
+                <th>PIN</th>
+                <th><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {unlinkedRegister.map((reg) => {
+                const lockedOwner = reg.role === 'owner' && !isOwner;
+                return (
+                  <tr>
+                    <td class="ep-name"><strong>{reg.display_name}</strong></td>
+                    <td class="ep-id"><span class="quiet">{reg.staff_id}</span></td>
+                    <td class="ep-role">
+                      <select
+                        class="inline-select"
+                        aria-label={`Role for ${reg.display_name}`}
+                        data-reg-role={reg.id}
+                        data-reg-name={reg.display_name}
+                        data-reg-current={reg.role}
+                        disabled={lockedOwner}
+                      >
+                        {REGISTER_ROLES.map((r) => (
+                          <option value={r} selected={reg.role === r} disabled={r === 'owner' && !isOwner}>
+                            {ROLE_LABELS[r]}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td class="ep-pin">
+                      {reg.has_pin ? (
+                        <span class="badge badge-approved">PIN set</span>
+                      ) : (
+                        <span class="badge badge-pending">No PIN</span>
+                      )}
+                    </td>
+                    <td class="num ep-actions">
+                      <div class="extra-actions">
+                        <button
+                          type="button"
+                          class="btn btn-small"
+                          data-reg-pin={reg.id}
+                          data-reg-name={reg.display_name}
+                          data-reg-has-pin={reg.has_pin ? '1' : ''}
+                          disabled={lockedOwner}
+                        >
+                          {reg.has_pin ? 'Change PIN' : 'Set PIN'}
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-small btn-danger"
+                          data-reg-remove={reg.id}
+                          data-reg-name={reg.display_name}
+                          disabled={lockedOwner}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -175,23 +327,69 @@ const counts = {
     <form id="staff-form">
       <h2 id="staff-title"></h2>
       <p id="staff-error" class="form-error" role="alert"></p>
+      <div class="source-wrap" id="staff-source-wrap" hidden>
+        <fieldset class="source-group">
+          <legend class="sr-only">Employee source</legend>
+          <label class="source-option">
+            <input type="radio" name="staff-source" value="google" checked />
+            <span>Google domain</span>
+          </label>
+          <label class="source-option">
+            <input type="radio" name="staff-source" value="manual" />
+            <span>Outside Google</span>
+          </label>
+        </fieldset>
+        <div class="directory-box" id="directory-box">
+          <label for="directory-search" class="sr-only">Search Google Workspace</label>
+          <input id="directory-search" type="search" placeholder="Search name or email in Google Workspace..." autocomplete="off" />
+          <p class="directory-note" id="directory-status">Loading Google Workspace directory...</p>
+          <ul class="directory-list" id="directory-list" hidden></ul>
+          <p class="directory-note" id="directory-cap" hidden></p>
+        </div>
+      </div>
       <div class="field">
         <label for="staff-name">Name</label>
         <input id="staff-name" type="text" maxlength="100" required />
       </div>
       <div class="field">
-        <label for="staff-email">Admin login email (managers only)</label>
+        <label for="staff-email">Work email</label>
         <input id="staff-email" type="email" autocomplete="off" />
+        <p class="field-note">Optional. Managers use this email to sign in to admin.sunnyandranney.com.</p>
       </div>
+      {hasMedusa && (
+        <div class="field" id="staff-pos-field">
+          <label class="check"><input id="staff-pos" type="checkbox" /> Can sign in to POS &amp; Warehouse</label>
+        </div>
+      )}
+      {hasMedusa && (
+        <div class="field" id="staff-pos-role-field">
+          <label for="staff-pos-role">POS &amp; Warehouse role</label>
+          <select id="staff-pos-role">
+            {assignableRoles.map((r) => (
+              <option value={r}>{ROLE_LABELS[r]}</option>
+            ))}
+            {!isOwner && (
+              <option value="owner" disabled hidden data-owner-only>
+                {ROLE_LABELS.owner}
+              </option>
+            )}
+          </select>
+          <p class="field-note" id="staff-owner-note" hidden>Only the store owner can change an Owner's POS role.</p>
+        </div>
+      )}
       <div class="field">
-        <label for="staff-pin" id="staff-pin-label">Clock PIN (4 to 8 digits)</label>
+        <label for="staff-pin" id="staff-pin-label">4-digit PIN (Time clock, POS &amp; Warehouse)</label>
         <input id="staff-pin" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{4,8}" />
+        <p class="field-note" id="staff-pin-note">PINs are saved securely and can't be viewed after saving.</p>
       </div>
       <div class="field">
         <label class="check"><input id="staff-overtime" type="checkbox" /> Overtime eligible</label>
       </div>
       <div class="field" id="staff-active-field">
-        <label class="check"><input id="staff-active" type="checkbox" /> Active on the time clock</label>
+        <label class="check">
+          <input id="staff-active" type="checkbox" />
+          {hasMedusa ? 'Active (can use the time clock, POS, and Warehouse)' : 'Active on the time clock'}
+        </label>
       </div>
       <div class="field" id="staff-store-field">
         <label class="check"><input id="staff-store" type="checkbox" /> Store staff (shows on Payroll and Gusto history)</label>
@@ -199,7 +397,22 @@ const counts = {
       </div>
       <div class="dialog-actions">
         <button type="button" class="btn" id="staff-cancel">Cancel</button>
-        <button type="submit" class="btn btn-primary">Save</button>
+        <button type="submit" class="btn btn-primary" id="staff-submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="reg-pin-dialog" aria-labelledby="reg-pin-title">
+    <form id="reg-pin-form">
+      <h2 id="reg-pin-title">Change PIN</h2>
+      <p id="reg-pin-error" class="form-error" role="alert"></p>
+      <div class="field">
+        <label for="reg-pin-input">New 4-digit PIN</label>
+        <input id="reg-pin-input" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{4}" maxlength="4" required />
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="reg-pin-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="reg-pin-submit">Save PIN</button>
       </div>
     </form>
   </dialog>
@@ -211,9 +424,137 @@ const counts = {
   .quiet { color: var(--ink-2); font-weight: 500; }
   .view-toggle { margin: -0.5rem 0 1.25rem; color: var(--ink-3); font-size: 0.9375rem; }
   .field-note { margin: 0.375rem 0 0 1.875rem; color: var(--ink-3); font-size: 0.8125rem; }
+  .field label + input + .field-note,
+  .field label + select + .field-note { margin-left: 0; }
   .faint { color: var(--ink-3); }
   .person-link { color: var(--ink); text-decoration: none; font-weight: 600; }
   .person-link:hover { text-decoration: underline; }
+  .extra-pos-card { margin-top: 1.25rem; }
+  .extra-pos-head { margin-bottom: 0.75rem; }
+  .extra-pos-head h2 { margin-bottom: 0.25rem; }
+  .extra-actions { display: inline-flex; justify-content: flex-end; align-items: center; gap: 0.5rem; }
+  .inline-select {
+    font: inherit;
+    font-size: 0.875rem;
+    min-height: 44px;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--ink);
+  }
+  .source-wrap { margin-bottom: 1rem; }
+  .source-group {
+    border: 0;
+    padding: 4px;
+    margin: 0 0 0.75rem;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    border-radius: var(--r-md);
+    background: var(--sunk);
+  }
+  .source-option {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--r-sm);
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--ink-2);
+    cursor: pointer;
+    user-select: none;
+  }
+  .source-option input {
+    position: absolute;
+    opacity: 0;
+    inset: 0;
+    margin: 0;
+    cursor: pointer;
+  }
+  .source-option:has(input:checked) {
+    background: var(--panel);
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+  }
+  .source-option:has(input:focus-visible) {
+    outline: 2px solid var(--teal);
+    outline-offset: 2px;
+  }
+  .directory-box {
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    padding: 0.65rem;
+    background: var(--bg);
+  }
+  .directory-box input[type='search'] {
+    width: 100%;
+    min-height: 44px;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--panel);
+    font: inherit;
+    font-size: 0.875rem;
+    color: var(--ink);
+  }
+  .directory-note {
+    margin: 0.5rem 0 0;
+    font-size: 0.8125rem;
+    color: var(--ink-3);
+  }
+  .directory-list {
+    list-style: none;
+    margin: 0.5rem 0 0;
+    padding: 0;
+    max-height: 185px;
+    overflow-y: auto;
+    display: grid;
+    gap: 2px;
+  }
+  .directory-list :global(.directory-item) {
+    width: 100%;
+    min-height: 44px;
+    text-align: left;
+    border: 1px solid transparent;
+    background: var(--panel);
+    border-radius: var(--r-sm);
+    padding: 0.5rem 0.65rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    cursor: pointer;
+    font: inherit;
+    box-sizing: border-box;
+  }
+  .directory-list :global(.directory-item:hover:not(:disabled)) {
+    border-color: var(--line);
+  }
+  .directory-list :global(.directory-item:disabled) {
+    opacity: 0.65;
+    cursor: default;
+  }
+  .directory-list :global(.directory-item.is-selected) {
+    border-color: var(--teal);
+    background: var(--panel);
+  }
+  .directory-list :global(.directory-item-name) {
+    display: block;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--ink);
+    line-height: 1.3;
+  }
+  .directory-list :global(.directory-item-meta) {
+    display: block;
+    font-size: 0.75rem;
+    color: var(--ink-3);
+    line-height: 1.3;
+  }
 
   @media (max-width: 640px) {
     .wide-only { display: none; }
@@ -232,25 +573,56 @@ const counts = {
     .staff-table td { padding: 0; border: 0; }
     .c-name { grid-column: 1; grid-row: 1; }
     .c-edit { grid-column: 2; grid-row: 1 / 3; }
-    .c-clock, .c-store { grid-column: 1; padding-left: 3rem !important; }
+    .staff-table.has-medusa .c-edit { grid-row: 1 / 4; }
+    .c-clock, .c-pos, .c-store { grid-column: 1; padding-left: 3rem !important; }
     .c-clock { grid-row: 2; display: flex !important; gap: 0.5rem; align-items: center; }
+    .c-pos { grid-row: 3; display: flex !important; gap: 0.5rem; align-items: center; font-size: 0.875rem; }
+    .c-pos::before { content: 'POS & Warehouse: '; color: var(--ink-3); }
     .c-store { grid-row: 3; font-size: 0.875rem; }
+    .staff-table.has-medusa .c-store { grid-row: 4; }
     .c-store::before { content: 'Store staff: '; color: var(--ink-3); }
+
+    /* Dedicated compact layout for POS & Warehouse only accounts. */
+    .extra-pos-table, .extra-pos-table tbody, .extra-pos-table td { display: block; }
+    .extra-pos-table thead { display: none; }
+    .extra-pos-table tr {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 0.5rem;
+      padding: 0.875rem 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .extra-pos-table tbody tr:last-child { border-bottom: 0; }
+    .extra-pos-table td { padding: 0; border: 0; text-align: left; }
+    .ep-role::before { content: 'Role: '; color: var(--ink-3); margin-right: 0.5rem; font-size: 0.875rem; }
+    .ep-pin::before { content: 'PIN: '; color: var(--ink-3); margin-right: 0.5rem; font-size: 0.875rem; }
+    .ep-actions .extra-actions { justify-content: flex-start; flex-wrap: wrap; }
   }
 </style>
 
 <script>
+  import type { DirectoryResult } from '@/lib/medusa-admin';
   import { post } from '@/lib/time-clock/admin-client';
   import { refreshParts, toast } from '@/lib/admin/shell';
 
+  const getLive = () => document.querySelector<HTMLElement>('#staff-live');
+  const hasMedusa = Boolean(getLive()?.dataset.medusa);
+  const isOwner = Boolean(getLive()?.dataset.owner);
+
   const dialog = document.querySelector<HTMLDialogElement>('#staff-dialog')!;
   const form = document.querySelector<HTMLFormElement>('#staff-form')!;
+  const submitBtn = document.querySelector<HTMLButtonElement>('#staff-submit')!;
   const title = document.querySelector<HTMLElement>('#staff-title')!;
   const error = document.querySelector<HTMLElement>('#staff-error')!;
   const name = document.querySelector<HTMLInputElement>('#staff-name')!;
   const email = document.querySelector<HTMLInputElement>('#staff-email')!;
   const pin = document.querySelector<HTMLInputElement>('#staff-pin')!;
   const pinLabel = document.querySelector<HTMLElement>('#staff-pin-label')!;
+  const pinNote = document.querySelector<HTMLElement>('#staff-pin-note')!;
+  const posEnabled = document.querySelector<HTMLInputElement>('#staff-pos');
+  const posRoleField = document.querySelector<HTMLElement>('#staff-pos-role-field');
+  const posRole = document.querySelector('#staff-pos-role') as HTMLSelectElement | null;
+  const ownerNote = document.querySelector<HTMLElement>('#staff-owner-note');
   const overtime = document.querySelector<HTMLInputElement>('#staff-overtime')!;
   const active = document.querySelector<HTMLInputElement>('#staff-active')!;
   const activeField = document.querySelector<HTMLElement>('#staff-active-field')!;
@@ -258,70 +630,427 @@ const counts = {
   const storeField = document.querySelector<HTMLElement>('#staff-store-field')!;
   const storeNote = document.querySelector<HTMLElement>('#staff-store-note')!;
 
+  const regPinDialog = document.querySelector<HTMLDialogElement>('#reg-pin-dialog')!;
+  const regPinForm = document.querySelector<HTMLFormElement>('#reg-pin-form')!;
+  const regPinSubmit = document.querySelector<HTMLButtonElement>('#reg-pin-submit')!;
+  const regPinTitle = document.querySelector<HTMLElement>('#reg-pin-title')!;
+  const regPinError = document.querySelector<HTMLElement>('#reg-pin-error')!;
+  const regPinInput = document.querySelector<HTMLInputElement>('#reg-pin-input')!;
+
+  const sourceWrap = document.querySelector<HTMLElement>('#staff-source-wrap')!;
+  const directoryBox = document.querySelector<HTMLElement>('#directory-box')!;
+  const directorySearch = document.querySelector<HTMLInputElement>('#directory-search')!;
+  const directoryStatus = document.querySelector<HTMLElement>('#directory-status')!;
+  const directoryList = document.querySelector<HTMLUListElement>('#directory-list')!;
+  const directoryCap = document.querySelector<HTMLElement>('#directory-cap')!;
+  const sourceRadios = [...document.querySelectorAll<HTMLInputElement>('input[name="staff-source"]')];
+
+  const DIRECTORY_DISPLAY_LIMIT = 25;
+
   let editingId: string | null = null;
+  let editingHasPosPin = false;
+  let initialPos = { enabled: false, role: 'associate', name: '', active: true };
+  let editingRegId: string | null = null;
+  let editingRegName = '';
+  let directoryCache: DirectoryResult | null = null;
+  let directoryLoading = false;
+  let selectedDirectoryEmail: string | null = null;
+
+  function existingStaffEmails(): Set<string> {
+    const raw = getLive()?.dataset.allEmails ?? '[]';
+    try {
+      const list = JSON.parse(raw) as string[];
+      return new Set(list.map((e) => e.toLowerCase()));
+    } catch {
+      return new Set();
+    }
+  }
+
+  function setAddSource(mode: 'google' | 'manual') {
+    for (const radio of sourceRadios) {
+      radio.checked = radio.value === mode;
+    }
+    directoryBox.hidden = mode !== 'google';
+    if (mode === 'manual') {
+      selectedDirectoryEmail = null;
+      renderDirectory();
+    }
+  }
+
+  function renderDirectory() {
+    if (!directoryCache) return;
+    directoryCap.hidden = true;
+    if (!directoryCache.configured) {
+      directoryList.hidden = true;
+      directoryStatus.hidden = false;
+      directoryStatus.textContent = "The Google directory isn't set up yet. Use Outside Google to add someone by hand.";
+      return;
+    }
+
+    const q = directorySearch.value.trim().toLowerCase();
+    const matches = directoryCache.users.filter(
+      (u) =>
+        !q ||
+        u.name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        (u.title ?? '').toLowerCase().includes(q),
+    );
+
+    const taken = existingStaffEmails();
+    directoryList.innerHTML = '';
+
+    const errorLine = directoryCache.errors.join(' ');
+    if (matches.length === 0) {
+      directoryList.hidden = true;
+      directoryStatus.hidden = false;
+      const domainList = directoryCache.domains.join(', ') || 'your Google domain';
+      directoryStatus.textContent =
+        errorLine || `No matching people in ${domainList}. Use Outside Google to add someone not on your domain.`;
+      return;
+    }
+
+    directoryStatus.hidden = !errorLine;
+    directoryStatus.textContent = errorLine;
+    directoryList.hidden = false;
+
+    for (const user of matches.slice(0, DIRECTORY_DISPLAY_LIMIT)) {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      const already = taken.has(user.email.toLowerCase());
+      btn.type = 'button';
+      btn.className = 'directory-item' + (selectedDirectoryEmail === user.email ? ' is-selected' : '');
+      btn.disabled = already;
+
+      const left = document.createElement('span');
+      const nameEl = document.createElement('span');
+      nameEl.className = 'directory-item-name';
+      nameEl.textContent = user.name;
+      const metaEl = document.createElement('span');
+      metaEl.className = 'directory-item-meta';
+      metaEl.textContent = user.title ? `${user.email} · ${user.title}` : user.email;
+      left.appendChild(nameEl);
+      left.appendChild(metaEl);
+      btn.appendChild(left);
+
+      if (selectedDirectoryEmail === user.email) {
+        const badge = document.createElement('span');
+        badge.className = 'badge badge-approved';
+        badge.textContent = 'Selected';
+        btn.appendChild(badge);
+      } else if (already) {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = 'On staff';
+        btn.appendChild(badge);
+      }
+
+      if (!already) {
+        btn.addEventListener('click', () => {
+          selectedDirectoryEmail = user.email;
+          name.value = user.name;
+          email.value = user.email;
+          renderDirectory();
+        });
+      }
+      li.appendChild(btn);
+      directoryList.appendChild(li);
+    }
+
+    if (matches.length > DIRECTORY_DISPLAY_LIMIT) {
+      directoryCap.hidden = false;
+      directoryCap.textContent = `Showing ${DIRECTORY_DISPLAY_LIMIT} of ${matches.length}. Keep typing to narrow it.`;
+    }
+  }
+
+  async function ensureDirectoryLoaded() {
+    if (directoryCache) {
+      renderDirectory();
+      return;
+    }
+    if (directoryLoading) return;
+    directoryLoading = true;
+    directoryList.hidden = true;
+    directoryCap.hidden = true;
+    directoryStatus.hidden = false;
+    directoryStatus.textContent = 'Loading Google Workspace directory...';
+    try {
+      const res = await fetch('/api/admin/staff-directory/', { headers: { Accept: 'application/json' } });
+      const data = (await res.json()) as Partial<DirectoryResult> & { error?: string };
+      if (!res.ok) {
+        directoryStatus.textContent = data.error ?? 'Could not load Google Workspace directory.';
+        return;
+      }
+      directoryCache = {
+        configured: Boolean(data.configured),
+        domains: data.domains ?? [],
+        users: data.users ?? [],
+        errors: data.errors ?? [],
+      };
+      renderDirectory();
+      if (!directoryCache.configured) setAddSource('manual');
+    } catch {
+      directoryStatus.textContent = 'Could not reach the Google directory. Use Outside Google to add someone by hand.';
+    } finally {
+      directoryLoading = false;
+    }
+  }
+
+  for (const radio of sourceRadios) {
+    radio.addEventListener('change', () => {
+      if (!radio.checked) return;
+      const mode = radio.value === 'manual' ? 'manual' : 'google';
+      setAddSource(mode);
+      if (mode === 'google') void ensureDirectoryLoaded();
+    });
+  }
+  directorySearch.addEventListener('input', () => renderDirectory());
+
+  function syncPinField() {
+    const posOn = Boolean(hasMedusa && posEnabled?.checked);
+    if (posRoleField) posRoleField.hidden = !posOn;
+    if (posOn) {
+      pin.pattern = '[0-9]{4}';
+      pin.maxLength = 4;
+      if (editingId && editingHasPosPin) {
+        pinLabel.textContent = 'New 4-digit PIN (leave blank to keep current PINs)';
+        pinNote.textContent =
+          "Enter a new 4-digit PIN to set one PIN across the time clock, POS, and Warehouse. PINs are saved securely and can't be viewed after saving.";
+      } else {
+        pinLabel.textContent = '4-digit PIN (Time clock, POS & Warehouse)';
+        pinNote.textContent =
+          "Sets one 4-digit PIN for the time clock, POS registers, and Warehouse phones. PINs are saved securely and can't be viewed after saving.";
+      }
+    } else {
+      pin.pattern = '[0-9]{4,8}';
+      pin.maxLength = 8;
+      pinLabel.textContent = editingId ? 'New clock PIN (leave blank to keep it)' : 'Clock PIN (4 to 8 digits)';
+      pinNote.textContent = "Used only on the time clock. PINs are saved securely and can't be viewed after saving.";
+    }
+  }
+
+  posEnabled?.addEventListener('change', syncPinField);
 
   function open(
     heading: string,
     id: string | null,
-    values: { name: string; email: string; overtime: boolean; active: boolean; storeStaff: boolean; linked?: boolean },
+    values: {
+      name: string;
+      email: string;
+      overtime: boolean;
+      active: boolean;
+      storeStaff: boolean;
+      linked?: boolean;
+      posEnabled: boolean;
+      posHasPin: boolean;
+      posRole: string;
+    },
   ) {
     editingId = id;
+    editingHasPosPin = values.posHasPin;
+    initialPos = {
+      enabled: values.posEnabled,
+      role: values.posRole || 'associate',
+      name: values.name,
+      active: values.active,
+    };
     title.textContent = heading;
     name.value = values.name;
     email.value = values.email;
     overtime.checked = values.overtime;
     active.checked = values.active;
     storeStaff.checked = values.storeStaff;
+
+    const lockedOwner = values.posEnabled && values.posRole === 'owner' && !isOwner;
+    if (posEnabled) {
+      posEnabled.checked = values.posEnabled;
+      posEnabled.disabled = lockedOwner;
+    }
+    if (posRole) {
+      posRole.value = values.posRole || 'associate';
+      posRole.disabled = lockedOwner;
+    }
+    if (ownerNote) ownerNote.hidden = !lockedOwner;
+
     activeField.hidden = id === null;
     storeField.hidden = id === null;
     storeStaff.disabled = Boolean(values.linked);
     storeNote.hidden = !values.linked;
-    pinLabel.textContent = id ? 'New clock PIN (leave blank to keep it)' : 'Clock PIN (4 to 8 digits)';
     pin.value = '';
     error.textContent = '';
+    selectedDirectoryEmail = null;
+    directorySearch.value = '';
+    const isAdding = id === null;
+    sourceWrap.hidden = !isAdding || !hasMedusa;
+    if (isAdding && hasMedusa) {
+      setAddSource(directoryCache && !directoryCache.configured ? 'manual' : 'google');
+      void ensureDirectoryLoaded();
+    }
+    syncPinField();
     dialog.showModal();
   }
 
   document.querySelector('#staff-cancel')!.addEventListener('click', () => dialog.close());
+  document.querySelector('#reg-pin-cancel')!.addEventListener('click', () => regPinDialog.close());
 
   // Delegated, so rows re-rendered after a save or a Gusto update still work.
-  document.addEventListener('click', (event) => {
+  document.addEventListener('click', async (event) => {
     const target = event.target as HTMLElement;
     if (target.closest('[data-add-staff]')) {
-      open('Add employee', null, { name: '', email: '', overtime: true, active: true, storeStaff: false });
+      open('Add employee', null, {
+        name: '',
+        email: '',
+        overtime: true,
+        active: true,
+        storeStaff: false,
+        posEnabled: hasMedusa,
+        posHasPin: false,
+        posRole: 'associate',
+      });
       return;
     }
-    const button = target.closest<HTMLButtonElement>('[data-edit]');
-    if (!button) return;
-    const data = button.dataset;
-    open(`Edit ${data.name}`, data.id!, {
-      name: data.name ?? '',
-      email: data.email ?? '',
-      overtime: Boolean(data.overtime),
-      active: Boolean(data.active),
-      storeStaff: Boolean(data.store),
-      linked: Boolean(data.linked),
-    });
+
+    const editBtn = target.closest<HTMLButtonElement>('[data-edit]');
+    if (editBtn) {
+      const data = editBtn.dataset;
+      open(`Edit ${data.name}`, data.id!, {
+        name: data.name ?? '',
+        email: data.email ?? '',
+        overtime: Boolean(data.overtime),
+        active: Boolean(data.active),
+        storeStaff: Boolean(data.store),
+        linked: Boolean(data.linked),
+        posEnabled: Boolean(data.posEnabled),
+        posHasPin: Boolean(data.posPin),
+        posRole: data.posRole ?? 'associate',
+      });
+      return;
+    }
+
+    const regPinBtn = target.closest<HTMLButtonElement>('[data-reg-pin]');
+    if (regPinBtn) {
+      editingRegId = regPinBtn.dataset.regPin!;
+      editingRegName = regPinBtn.dataset.regName ?? 'Staff member';
+      regPinTitle.textContent = `${regPinBtn.dataset.regHasPin ? 'Change PIN' : 'Set PIN'} for ${editingRegName}`;
+      regPinInput.value = '';
+      regPinError.textContent = '';
+      regPinDialog.showModal();
+      return;
+    }
+
+    const regRemoveBtn = target.closest<HTMLButtonElement>('[data-reg-remove]');
+    if (regRemoveBtn) {
+      if (regRemoveBtn.disabled) return;
+      const regId = regRemoveBtn.dataset.regRemove!;
+      const regName = regRemoveBtn.dataset.regName ?? 'this person';
+      if (!confirm(`Remove ${regName} from POS and Warehouse? Warehouse phones sign them out right away.`)) return;
+      regRemoveBtn.disabled = true;
+      try {
+        const { error: message } = await post('/api/admin/register-staff/', { action: 'deactivate', id: regId });
+        if (message) {
+          toast(message);
+          return;
+        }
+        toast(`Removed ${regName}`);
+        await refreshParts('#staff-live');
+      } finally {
+        regRemoveBtn.disabled = false;
+      }
+    }
+  });
+
+  document.addEventListener('change', async (event) => {
+    const select = (event.target as HTMLElement).closest('[data-reg-role]') as HTMLSelectElement | null;
+    if (!select) return;
+    const regId = select.dataset.regRole!;
+    const regName = select.dataset.regName ?? 'Staff member';
+    const previous = select.dataset.regCurrent ?? 'associate';
+    const nextRole = select.value;
+    if (nextRole === previous) return;
+    select.disabled = true;
+    try {
+      const { error: message } = await post('/api/admin/register-staff/', {
+        action: 'role',
+        id: regId,
+        role: nextRole,
+      });
+      if (message) {
+        select.value = previous;
+        toast(message);
+        return;
+      }
+      select.dataset.regCurrent = nextRole;
+      toast(`Updated ${regName}'s role`);
+    } finally {
+      select.disabled = false;
+    }
   });
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const { error: message } = await post('/api/admin/staff/', {
-      ...(editingId ? { id: editingId } : {}),
-      name: name.value,
-      email: email.value,
-      pin: pin.value,
-      overtimeEligible: overtime.checked,
-      active: active.checked,
-      storeStaff: storeStaff.checked,
-    });
-    if (message) {
-      error.textContent = message;
-      return;
+    if (submitBtn.disabled) return;
+
+    const currentPosEnabled = Boolean(posEnabled?.checked);
+    const currentPosRole = posRole?.value ?? 'associate';
+    const trimmedName = name.value.trim();
+    const hasNewPin = pin.value.trim().length > 0;
+    const posChanged =
+      editingId === null
+        ? currentPosEnabled
+        : currentPosEnabled !== initialPos.enabled ||
+          (currentPosEnabled &&
+            (currentPosRole !== initialPos.role ||
+              trimmedName !== initialPos.name ||
+              hasNewPin ||
+              active.checked !== initialPos.active));
+
+    submitBtn.disabled = true;
+    error.textContent = '';
+    try {
+      const { error: message } = await post('/api/admin/staff/', {
+        ...(editingId ? { id: editingId } : {}),
+        name: name.value,
+        email: email.value,
+        pin: pin.value,
+        overtimeEligible: overtime.checked,
+        active: active.checked,
+        storeStaff: storeStaff.checked,
+        ...(hasMedusa && posEnabled
+          ? { posEnabled: currentPosEnabled, posRole: currentPosRole, posChanged }
+          : {}),
+      });
+      if (message) {
+        error.textContent = message;
+        return;
+      }
+      dialog.close();
+      toast(editingId ? `Saved ${name.value}` : `Added ${name.value}`);
+      await refreshParts('#staff-live');
+    } finally {
+      submitBtn.disabled = false;
     }
-    dialog.close();
-    toast(editingId ? `Saved ${name.value}` : `Added ${name.value}`);
-    await refreshParts('#staff-live');
+  });
+
+  regPinForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!editingRegId || regPinSubmit.disabled) return;
+    regPinSubmit.disabled = true;
+    regPinError.textContent = '';
+    try {
+      const { error: message } = await post('/api/admin/register-staff/', {
+        action: 'pin',
+        id: editingRegId,
+        pin: regPinInput.value,
+      });
+      if (message) {
+        regPinError.textContent = message;
+        return;
+      }
+      regPinDialog.close();
+      toast(`Updated PIN for ${editingRegName}`);
+      await refreshParts('#staff-live');
+    } finally {
+      regPinSubmit.disabled = false;
+    }
   });
 
   // A person's page links here to edit them.
@@ -329,12 +1058,11 @@ const counts = {
   if (editId) document.querySelector<HTMLButtonElement>(`[data-edit][data-id="${CSS.escape(editId)}"]`)?.click();
 
   // Bring in changes from Gusto after the page is up.
-  const live = document.querySelector<HTMLElement>('#staff-live');
-  if (live?.dataset.connected) {
+  if (getLive()?.dataset.connected) {
     post<{ changed: boolean; error?: string }>('/api/admin/gusto/refresh/', { what: 'staff' }).then(({ data, error: message }) => {
       const problem = message ?? data?.error;
       if (problem) {
-        const notice = document.querySelector<HTMLElement>('#staff-problem')!;
+        const notice = document.querySelector<HTMLElement>('#gusto-problem')!;
         notice.textContent = `Could not update the list from Gusto. ${problem}`;
         notice.hidden = false;
       } else if (data?.changed) void refreshParts('#staff-live');

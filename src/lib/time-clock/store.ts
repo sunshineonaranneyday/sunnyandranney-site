@@ -107,15 +107,16 @@ export function getStaff(db: D1Database, id: string): Promise<StaffRow | null> {
 export async function createStaff(
   db: D1Database,
   input: { name: string; email: string | null; overtimeEligible: boolean; pin: { hash: string; salt: string } | null },
-): Promise<void> {
+): Promise<string> {
   const now = nowIso();
+  const id = crypto.randomUUID();
   await db
     .prepare(
       `INSERT INTO staff (id, display_name, email, overtime_eligible, pin_hash, pin_salt, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
-      crypto.randomUUID(),
+      id,
       input.name,
       input.email,
       input.overtimeEligible ? 1 : 0,
@@ -123,6 +124,32 @@ export async function createStaff(
       input.pin?.salt ?? null,
       now,
       now,
+    )
+    .run();
+  return id;
+}
+
+export async function deleteStaff(db: D1Database, id: string): Promise<void> {
+  await db.prepare('DELETE FROM staff WHERE id = ?').bind(id).run();
+}
+
+export async function restoreStaff(db: D1Database, previous: StaffRow): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE staff SET display_name = ?, email = ?, overtime_eligible = ?, active = ?, store_staff = ?,
+         pin_hash = ?, pin_salt = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+    .bind(
+      previous.display_name,
+      previous.email,
+      previous.overtime_eligible,
+      previous.active,
+      previous.store_staff,
+      previous.pin_hash,
+      previous.pin_salt,
+      nowIso(),
+      previous.id,
     )
     .run();
 }
