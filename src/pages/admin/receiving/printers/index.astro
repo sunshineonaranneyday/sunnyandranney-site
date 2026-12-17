@@ -2,6 +2,7 @@
 export const prerender = false;
 
 import PrinterState from '@/components/admin/PrinterState.astro';
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
@@ -50,7 +51,6 @@ function printsText(kinds: PrintKind[]) {
 <AdminBase title="Label printers">
   <div class="page-header">
     <div>
-      <a class="back" href="/admin/receiving/"><Fragment set:html={svg('left', 16)} />Receiving</a>
       <h1>Label printers</h1>
       {/* Without Medusa's answer it isn't known whether printing is switched on, so the page says nothing about it. */}
       {!problem && (
@@ -62,6 +62,7 @@ function printsText(kinds: PrintKind[]) {
       )}
     </div>
   </div>
+  <SectionSubnav section="receiving" current="/admin/receiving/printers/" />
   {problem && <div class="notice" data-retry={retry ? '' : undefined}><span>{problem}</span></div>}
   {!problem && !answer.set_up && (
     <div class="notice notice-info"><span>Printing straight to the warehouse printer isn’t switched on yet. Until it is, its labels download as a file.</span></div>

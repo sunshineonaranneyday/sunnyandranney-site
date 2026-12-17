@@ -1,8 +1,8 @@
 ---
 export const prerender = false;
 
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
-import { svg } from '@/lib/admin-ui';
 import { money, type PurchaseOrderSummary, type Vendor } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
 import '@/lib/ops-ui.css';
@@ -34,7 +34,6 @@ if (!medusaConfigured(env)) {
 <AdminBase title="Import vendor invoice">
   <div class="page-header">
     <div>
-      <a class="back" href="/admin/buying/"><Fragment set:html={svg('left', 16)} />Purchase orders</a>
       <h1>Import vendor invoice</h1>
       <p class="muted">
         Upload a vendor PDF or paste a Faire invoice. Every line is matched against your open purchase orders before anything posts to the books.
@@ -44,6 +43,8 @@ if (!medusaConfigured(env)) {
       <a class="btn" href="/admin/buying/order-emails/">Order emails</a>
     </div>
   </div>
+
+  <SectionSubnav section="buying" current="/admin/buying/invoices/import/" />
 
   {
     problem === 'not-connected' && (

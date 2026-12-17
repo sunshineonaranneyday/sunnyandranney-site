@@ -128,7 +128,9 @@ test('sold furniture and order emails pages guard manager role, avoid inline han
   }
 
   const receivingSrc = readFileSync(new URL('receiving/index.astro', ADMIN_PAGES), 'utf8');
-  assert.match(receivingSrc, /href="\/admin\/receiving\/sold-furniture\/"/);
+  const subnavSrc = readFileSync(new URL('../components/admin/SectionSubnav.astro', import.meta.url), 'utf8');
+  assert.match(receivingSrc, /SectionSubnav\s+section="receiving"/);
+  assert.match(subnavSrc, /href:\s*'\/admin\/receiving\/sold-furniture\/'/);
 
   const soldSrc = readFileSync(new URL('receiving/sold-furniture/index.astro', ADMIN_PAGES), 'utf8');
   assert.match(soldSrc, /BarcodeDetector/);
