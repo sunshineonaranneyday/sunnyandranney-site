@@ -2,21 +2,29 @@
 export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
+import StaffAvatar from '@/components/admin/StaffAvatar.astro';
+import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
 import { svg } from '@/lib/admin-ui';
 import { STORE_TIME_ZONE, addDays, isIsoDate, localDate } from '@/lib/time-clock/hours.mjs';
 import { gustoHistory, listStaff } from '@/lib/time-clock/store';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
-const db = Astro.locals.runtime.env.DB;
+const env = Astro.locals.runtime.env;
+const db = env.DB;
 const today = localDate(new Date().toISOString());
 const fromParam = Astro.url.searchParams.get('from');
 const toParam = Astro.url.searchParams.get('to');
 const to = isIsoDate(toParam) ? (toParam as string) : today;
 const from = isIsoDate(fromParam) ? (fromParam as string) : addDays(to, -30);
 
-const [{ records, truncated }, staff] = await Promise.all([gustoHistory(db, from, to), listStaff(db)]);
-const nameByUuid = new Map(staff.map((person) => [person.gusto_employee_uuid, person.display_name]));
+const [{ records, truncated }, staff, avatars] = await Promise.all([
+  gustoHistory(db, from, to),
+  listStaff(db),
+  loadStaffAvatars(env),
+]);
+const staffByUuid = new Map(staff.map((person) => [person.gusto_employee_uuid, person]));
+const activeNames = staff.map((person) => person.display_name);
 
 const dateLabel = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 const timeLabel = new Intl.DateTimeFormat('en-US', { timeZone: STORE_TIME_ZONE, hour: 'numeric', minute: '2-digit' });
@@ -71,16 +79,29 @@ const totalHours = records.reduce((sum, record) => sum + (record.hours ?? 0), 0)
               </tr>
             </thead>
             <tbody>
-              {records.map((record) => (
+              {records.map((record) => {
+                const matched = record.gusto_employee_uuid ? staffByUuid.get(record.gusto_employee_uuid) : undefined;
+                const empName = record.employee_name ?? matched?.display_name ?? 'Unknown';
+                const av = avatars.forPerson(
+                  { id: matched?.id, name: empName, email: matched?.email ?? null },
+                  { activeNames, px: 28 },
+                );
+                return (
                 <tr>
                   <td>{day(record.started_on)}</td>
-                  <td>{record.employee_name ?? nameByUuid.get(record.gusto_employee_uuid) ?? 'Unknown'}</td>
+                  <td>
+                    <span class="person">
+                      <StaffAvatar name={empName} photo={av.url} photo2x={av.url2x} px={28} class="avatar-md" />
+                      {empName}
+                    </span>
+                  </td>
                   <td>{time(record.started_at)}</td>
                   <td>{time(record.ended_at)}</td>
                   <td class="num">{record.hours === null ? '—' : record.hours.toFixed(2)}</td>
                   <td>{record.status ?? '—'}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

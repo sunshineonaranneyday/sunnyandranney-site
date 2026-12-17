@@ -5,6 +5,7 @@ import EmailApp from '@/components/email/EmailApp';
 import type { AppProps } from '@/components/email/model';
 import '@/components/email/email.css';
 import AdminBase from '@/layouts/AdminBase.astro';
+import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
 import { EXTRA_WITHIN_DAYS, STORE_TIERS, USUAL_PERCENT, sendLabel, usualEnds } from '@/lib/sunny-side/special.mjs';
 import { eventsFrom } from '@/lib/sunny-side/event-store.mjs';
 import { extrasAhead, pastWeeks, setKit, weekToWorkOn } from '@/lib/sunny-side/week-store.mjs';
@@ -85,7 +86,7 @@ async function revealsNow() {
   }
 }
 
-const [past, events, testList, library, impact, kids, reveals, usual, subscribers, hours] = await Promise.all([
+const [past, events, testList, library, impact, kids, reveals, usual, subscribers, hours, avatars] = await Promise.all([
   pastWeeks(db, send, 12),
   eventsFrom(db, today),
   listPeople(db),
@@ -97,6 +98,7 @@ const [past, events, testList, library, impact, kids, reveals, usual, subscriber
   fromKit('subscriber count', () => subscriberCount(kit!)),
   // The store's hours as Google has them (the hours-sync worker keeps them in D1), as the email sent reads them
   readStoreHours(db),
+  loadStaffAvatars(env),
 ]);
 const parts = record?.parts ?? blankParts();
 // The library, plus any older photo this email still uses
@@ -135,7 +137,14 @@ const props = {
   presets,
   events,
   // Who checks each email: the store's list, kept in D1, with whoever is signed in first
-  test: { people: testPeople(testList, admin.email), me: admin.email.toLowerCase(), managesList: view.role === 'manager' },
+  test: {
+    people: testPeople(testList, admin.email).map((p: { name: string; email: string; you?: boolean }) => {
+      const av = avatars.forPerson({ name: p.name, email: p.email }, { px: 40 });
+      return { ...p, avatarUrl: av.url, avatarUrl2x: av.url2x };
+    }),
+    me: admin.email.toLowerCase(),
+    managesList: view.role === 'manager',
+  },
   parts,
   photos,
   kitSend,

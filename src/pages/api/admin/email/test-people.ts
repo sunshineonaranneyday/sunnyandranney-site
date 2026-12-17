@@ -1,9 +1,18 @@
 import type { APIRoute } from 'astro';
 import { dbOf, json, readJson, requireRole } from '@/lib/admin-http';
+import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
 import { checkPerson, cleanPerson, testPeople } from '@/lib/sunny-side/testers.mjs';
 import { addPerson, listPeople, removePerson } from '@/lib/sunny-side/test-store.mjs';
 
 export const prerender = false;
+
+async function withAvatars(env: App.Locals['runtime']['env'], people: Array<{ name: string; email: string; you?: boolean }>) {
+  const avatars = await loadStaffAvatars(env);
+  return people.map((p) => {
+    const av = avatars.forPerson({ name: p.name, email: p.email }, { px: 40 });
+    return { ...p, avatarUrl: av.url, avatarUrl2x: av.url2x };
+  });
+}
 
 /**
  * Puts someone on the list a weekly email's test can go to. Managers only: a test makes each person
@@ -18,7 +27,8 @@ export const PUT: APIRoute = async (context) => {
   const errors = checkPerson(person, testPeople(await listPeople(db), admin.email));
   if (Object.keys(errors).length) return json({ error: Object.values(errors)[0], errors }, 422);
   await addPerson(db, { ...person, by: admin.email, now: new Date().toISOString() });
-  return json({ ok: true, person, people: testPeople(await listPeople(db), admin.email) });
+  const people = await withAvatars(context.locals.runtime.env, testPeople(await listPeople(db), admin.email));
+  return json({ ok: true, person, people });
 };
 
 /** Takes someone off the list. Managers only. */
@@ -30,5 +40,6 @@ export const DELETE: APIRoute = async (context) => {
   if (!email) return json({ error: 'Invalid request' }, 400);
   const db = dbOf(context);
   await removePerson(db, email);
-  return json({ ok: true, people: testPeople(await listPeople(db), admin.email) });
+  const people = await withAvatars(context.locals.runtime.env, testPeople(await listPeople(db), admin.email));
+  return json({ ok: true, people });
 };

@@ -2,6 +2,8 @@
 export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
+import StaffAvatar from '@/components/admin/StaffAvatar.astro';
+import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
 import { liveGusto } from '@/lib/gusto/client.mjs';
 import {
   listRegisterStaff,
@@ -11,7 +13,7 @@ import {
   type RegisterStaffMember,
 } from '@/lib/medusa-admin';
 import { listStaff } from '@/lib/time-clock/store';
-import { initials, svg, tone } from '@/lib/admin-ui';
+import { svg } from '@/lib/admin-ui';
 import { needsAnyPin, staffSearchText } from '@/lib/admin/staff-filter.mjs';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
@@ -35,6 +37,8 @@ const [gusto, everyone, registerResult] = await Promise.all([
 const registerStaff = registerResult.list;
 const registerError = registerResult.error;
 const registerLoaded = hasMedusa && !registerError;
+const avatars = await loadStaffAvatars(env, { registerStaff });
+const activeStaffNames = everyone.filter((p) => p.active).map((p) => p.display_name);
 const registerByStaffId = new Map(registerStaff.map((person) => [person.staff_id, person]));
 const everyoneIds = new Set(everyone.map((person) => person.id));
 const allStaffEmails = everyone
@@ -54,9 +58,14 @@ const staff = showAll ? everyone : everyone.filter(isStorePerson);
 const staffRows = staff.map((person) => {
   const reg = registerByStaffId.get(person.id) ?? null;
   const needPin = needsAnyPin(person, reg, registerLoaded);
+  const avatar = avatars.forPerson(
+    { id: person.id, name: person.display_name, email: person.email },
+    { activeNames: activeStaffNames, px: 36 },
+  );
   return {
     person,
     reg,
+    avatar,
     needPin,
     search: staffSearchText(person, reg ? ROLE_LABELS[reg.role] : null),
   };
@@ -237,7 +246,7 @@ const counts = {
               </tr>
             </thead>
             <tbody>
-              {staffRows.map(({ person, reg, needPin, search }) => (
+              {staffRows.map(({ person, reg, avatar, needPin, search }) => (
                 <tr
                   data-staff-row
                   data-search={search}
@@ -246,7 +255,7 @@ const counts = {
                 >
                     <td class="c-name">
                       <a class="person person-link" href={`/admin/staff/${encodeURIComponent(person.id)}/`}>
-                        <span class="avatar" data-tone={tone(person.display_name)}>{initials(person.display_name)}</span>
+                        <StaffAvatar name={person.display_name} photo={avatar.url} photo2x={avatar.url2x} px={36} />
                         {person.display_name}
                       </a>
                     </td>
@@ -302,6 +311,10 @@ const counts = {
                         data-pos-enabled={reg ? '1' : ''}
                         data-pos-pin={reg?.has_pin ? '1' : ''}
                         data-pos-role={reg?.role ?? 'associate'}
+                        data-reg-id={reg?.id ?? ''}
+                        data-avatar-url={avatar.url ?? ''}
+                        data-avatar-custom={avatar.hasCustom ? '1' : ''}
+                        data-avatar-website={avatar.hasWebsite ? '1' : ''}
                       >
                         Edit
                       </button>
@@ -339,9 +352,18 @@ const counts = {
             <tbody>
               {unlinkedRegister.map((reg) => {
                 const lockedOwner = reg.role === 'owner' && !isOwner;
+                const regAvatar = avatars.forPerson(
+                  { id: reg.staff_id, name: reg.display_name },
+                  { activeNames: activeStaffNames, px: 36 },
+                );
                 return (
                   <tr>
-                    <td class="ep-name"><strong>{reg.display_name}</strong></td>
+                    <td class="ep-name">
+                      <span class="person">
+                        <StaffAvatar name={reg.display_name} photo={regAvatar.url} photo2x={regAvatar.url2x} px={36} />
+                        <strong>{reg.display_name}</strong>
+                      </span>
+                    </td>
                     <td class="ep-id"><span class="quiet">{reg.staff_id}</span></td>
                     <td class="ep-role">
                       <select
@@ -426,6 +448,22 @@ const counts = {
           <p class="directory-note" id="directory-cap" hidden></p>
         </div>
       </div>
+      <div class="field" id="staff-avatar-field" hidden>
+        <label>Photo</label>
+        <div class="staff-avatar-row">
+          <span class="avatar staff-modal-avatar" id="staff-modal-avatar" aria-hidden="true">
+            <span class="avatar-initials" id="staff-modal-avatar-initials"></span>
+          </span>
+          <div class="staff-avatar-controls">
+            <div class="staff-avatar-btns">
+              <input type="file" id="staff-avatar-file" accept="image/jpeg,image/png,image/webp" class="sr-only" />
+              <button type="button" class="btn btn-small" id="staff-avatar-upload">Upload photo</button>
+              <button type="button" class="btn btn-small" id="staff-avatar-clear" hidden>Remove photo</button>
+            </div>
+            <p class="field-note" id="staff-avatar-note">Shown in Admin, Time clock, POS, and Warehouse.</p>
+          </div>
+        </div>
+      </div>
       <div class="field">
         <label for="staff-name">Name</label>
         <input id="staff-name" type="text" maxlength="100" required />
@@ -503,6 +541,10 @@ const counts = {
 
 <style>
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .staff-avatar-row { display: flex; align-items: center; gap: 0.875rem; }
+  .staff-modal-avatar { width: 48px; height: 48px; font-size: 1rem; }
+  .staff-avatar-controls { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+  .staff-avatar-btns { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
   .quiet { color: var(--ink-2); font-weight: 500; }
   .view-toggle { margin: -0.5rem 0 1.25rem; color: var(--ink-3); font-size: 0.9375rem; }
@@ -834,6 +876,8 @@ const counts = {
 
 <script>
   import type { DirectoryResult } from '@/lib/medusa-admin';
+  import { clearStaffAvatar, uploadStaffAvatar } from '@/lib/admin/avatar-upload';
+  import { initials, tone } from '@/lib/admin-ui';
   import { post } from '@/lib/time-clock/admin-client';
   import { refreshParts, toast } from '@/lib/admin/shell';
   import { matchesStaffFilter } from '@/lib/admin/staff-filter.mjs';
@@ -862,6 +906,13 @@ const counts = {
   const storeStaff = document.querySelector<HTMLInputElement>('#staff-store')!;
   const storeField = document.querySelector<HTMLElement>('#staff-store-field')!;
   const storeNote = document.querySelector<HTMLElement>('#staff-store-note')!;
+  const avatarField = document.querySelector<HTMLElement>('#staff-avatar-field')!;
+  const modalAvatar = document.querySelector<HTMLElement>('#staff-modal-avatar')!;
+  const modalAvatarInitials = document.querySelector<HTMLElement>('#staff-modal-avatar-initials')!;
+  const avatarFile = document.querySelector<HTMLInputElement>('#staff-avatar-file')!;
+  const avatarUploadBtn = document.querySelector<HTMLButtonElement>('#staff-avatar-upload')!;
+  const avatarClearBtn = document.querySelector<HTMLButtonElement>('#staff-avatar-clear')!;
+  const avatarNote = document.querySelector<HTMLElement>('#staff-avatar-note')!;
 
   const regPinDialog = document.querySelector<HTMLDialogElement>('#reg-pin-dialog')!;
   const regPinForm = document.querySelector<HTMLFormElement>('#reg-pin-form')!;
@@ -882,6 +933,8 @@ const counts = {
 
   let editingId: string | null = null;
   let editingHasPosPin = false;
+  let editingModalRegId: string | null = null;
+  let editingModalHasWebsite = false;
   let initialPos = { enabled: false, role: 'associate', name: '', active: true };
   let editingRegId: string | null = null;
   let editingRegName = '';
@@ -1063,6 +1116,76 @@ const counts = {
 
   posEnabled?.addEventListener('change', syncPinField);
 
+  function renderModalAvatar(displayName: string, url: string | null, hasCustom: boolean, hasWebsite: boolean, canEdit: boolean) {
+    modalAvatar.dataset.tone = String(tone(displayName));
+    modalAvatarInitials.textContent = initials(displayName);
+    modalAvatar.querySelectorAll('.avatar-img').forEach((el) => el.remove());
+    if (url) {
+      const img = document.createElement('img');
+      img.className = 'avatar-img';
+      img.src = url;
+      img.alt = '';
+      img.width = 48;
+      img.height = 48;
+      img.decoding = 'async';
+      img.addEventListener('error', () => { img.hidden = true; }, { once: true });
+      modalAvatar.appendChild(img);
+    }
+    avatarUploadBtn.hidden = !canEdit;
+    avatarUploadBtn.textContent = url ? 'Change photo' : 'Upload photo';
+    avatarClearBtn.hidden = !canEdit || !hasCustom;
+    avatarClearBtn.textContent = hasWebsite ? 'Use website photo' : 'Remove photo';
+    avatarNote.textContent = canEdit
+      ? 'Shown across Admin, Time clock, POS, and Warehouse.'
+      : url
+        ? 'Matched from the team website photo. Turn on POS & Warehouse to upload a custom photo.'
+        : 'Turn on POS & Warehouse and save to upload a custom photo.';
+  }
+
+  avatarUploadBtn.addEventListener('click', () => avatarFile.click());
+  avatarFile.addEventListener('change', async () => {
+    const file = avatarFile.files?.[0];
+    avatarFile.value = '';
+    if (!file || !editingModalRegId) return;
+    avatarUploadBtn.disabled = true;
+    avatarClearBtn.disabled = true;
+    const prevLabel = avatarUploadBtn.textContent;
+    avatarUploadBtn.textContent = 'Uploading…';
+    const res = await uploadStaffAvatar(editingModalRegId, file);
+    avatarUploadBtn.disabled = false;
+    avatarClearBtn.disabled = false;
+    if (!res.ok) {
+      avatarUploadBtn.textContent = prevLabel;
+      error.textContent = res.error || 'Could not upload photo.';
+      return;
+    }
+    error.textContent = '';
+    editingModalHasWebsite = Boolean(res.hasWebsite || editingModalHasWebsite);
+    renderModalAvatar(name.value, res.avatarUrl ?? null, Boolean(res.hasCustom), editingModalHasWebsite, true);
+    toast('Updated staff photo');
+    await refreshParts('#staff-live');
+    applyStaffFilters();
+  });
+
+  avatarClearBtn.addEventListener('click', async () => {
+    if (!editingModalRegId) return;
+    avatarUploadBtn.disabled = true;
+    avatarClearBtn.disabled = true;
+    const res = await clearStaffAvatar(editingModalRegId);
+    avatarUploadBtn.disabled = false;
+    avatarClearBtn.disabled = false;
+    if (!res.ok) {
+      error.textContent = res.error || 'Could not remove photo.';
+      return;
+    }
+    error.textContent = '';
+    editingModalHasWebsite = Boolean(res.hasWebsite || editingModalHasWebsite);
+    renderModalAvatar(name.value, res.avatarUrl ?? null, Boolean(res.hasCustom), editingModalHasWebsite, true);
+    toast(res.avatarUrl ? 'Reverted to website photo' : 'Removed custom photo');
+    await refreshParts('#staff-live');
+    applyStaffFilters();
+  });
+
   function open(
     heading: string,
     id: string | null,
@@ -1076,10 +1199,16 @@ const counts = {
       posEnabled: boolean;
       posHasPin: boolean;
       posRole: string;
+      regId?: string;
+      avatarUrl?: string;
+      avatarCustom?: boolean;
+      avatarWebsite?: boolean;
     },
   ) {
     editingId = id;
     editingHasPosPin = values.posHasPin;
+    editingModalRegId = values.regId || null;
+    editingModalHasWebsite = Boolean(values.avatarWebsite);
     initialPos = {
       enabled: values.posEnabled,
       role: values.posRole || 'associate',
@@ -1103,6 +1232,18 @@ const counts = {
       posRole.disabled = lockedOwner;
     }
     if (ownerNote) ownerNote.hidden = !lockedOwner;
+
+    const canUploadAvatar = Boolean(id && hasMedusa && editingModalRegId && !lockedOwner);
+    avatarField.hidden = id === null;
+    if (id !== null) {
+      renderModalAvatar(
+        values.name,
+        values.avatarUrl || null,
+        Boolean(values.avatarCustom),
+        Boolean(values.avatarWebsite),
+        canUploadAvatar,
+      );
+    }
 
     activeField.hidden = id === null;
     storeField.hidden = id === null;
@@ -1200,6 +1341,10 @@ const counts = {
         posEnabled: Boolean(data.posEnabled),
         posHasPin: Boolean(data.posPin),
         posRole: data.posRole ?? 'associate',
+        regId: data.regId ?? '',
+        avatarUrl: data.avatarUrl ?? '',
+        avatarCustom: Boolean(data.avatarCustom),
+        avatarWebsite: Boolean(data.avatarWebsite),
       });
       return;
     }

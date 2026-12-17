@@ -1,0 +1,51 @@
+---
+import { initials, tone } from '@/lib/admin-ui';
+
+interface Props {
+  name: string;
+  photo?: string | null;
+  photo2x?: string | null;
+  px?: number;
+  class?: string;
+  id?: string;
+}
+
+const { name, photo, photo2x, px = 36, class: className = '', id } = Astro.props;
+---
+
+<span class:list={['avatar', className]} id={id} data-tone={tone(name)} aria-hidden="true">
+  <span class="avatar-initials">{initials(name)}</span>
+  {photo && (
+    <img
+      class="avatar-img"
+      src={photo}
+      srcset={photo2x ? `${photo} 1x, ${photo2x} 2x` : undefined}
+      alt=""
+      width={px}
+      height={px}
+      loading="lazy"
+      decoding="async"
+    />
+  )}
+</span>
+
+<script>
+  // Hide any broken avatar image so the initials underneath remain visible (CSP blocks inline onerror).
+  function watchAvatarImages(root: Document | Element = document) {
+    for (const img of root.querySelectorAll<HTMLImageElement>('.avatar-img')) {
+      if (img.dataset.bound) continue;
+      img.dataset.bound = '1';
+      if (img.complete && img.naturalWidth === 0) img.hidden = true;
+      else img.addEventListener('error', () => { img.hidden = true; }, { once: true });
+    }
+  }
+  watchAvatarImages();
+  const observer = new MutationObserver((records) => {
+    for (const rec of records) {
+      for (const node of rec.addedNodes) {
+        if (node instanceof Element) watchAvatarImages(node);
+      }
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+</script>

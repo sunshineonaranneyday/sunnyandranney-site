@@ -3,6 +3,8 @@
  * What a pay period will send to Gusto. Its own component so the page around
  * it streams to the browser first, and Gusto's response time only holds up this part.
  */
+import StaffAvatar from '@/components/admin/StaffAvatar.astro';
+import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
 import { svg } from '@/lib/admin-ui';
 import { GustoError } from '@/lib/gusto/oauth.mjs';
 import { draftPayrolls, loadPlan, payrollToWorkOn } from '@/lib/gusto/send.mjs';
@@ -29,6 +31,7 @@ let selected: DraftPayroll | undefined;
 let plan: Awaited<ReturnType<typeof loadPlan>> | undefined;
 let gustoProblem = '';
 
+const avatarsPromise = loadStaffAvatars(env);
 try {
   const today = localDate(new Date().toISOString());
   payrolls = await draftPayrolls(client, today);
@@ -40,6 +43,8 @@ try {
   if (!(err instanceof GustoError)) throw err;
   gustoProblem = err.message;
 }
+const avatars = await avatarsPromise;
+const planNames: string[] = [...new Set<string>((plan?.toSend ?? []).map((e: { display_name: string }) => e.display_name))];
 
 const dateLabel = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
 const day = (date: string) => dateLabel.format(new Date(`${date}T00:00:00Z`));
@@ -124,14 +129,22 @@ const totalMinutes = (plan?.toSend ?? []).reduce(
               </tr>
             </thead>
             <tbody>
-              {plan.toSend.map((entry: { id: string; display_name: string; clock_in_at: string; regularMinutes: number; overtimeMinutes: number }) => (
+              {plan.toSend.map((entry: { id: string; staff_id?: string; display_name: string; clock_in_at: string; regularMinutes: number; overtimeMinutes: number }) => {
+                const av = avatars.forPerson({ id: entry.staff_id, name: entry.display_name }, { activeNames: planNames, px: 28 });
+                return (
                 <tr>
-                  <td>{entry.display_name}</td>
+                  <td>
+                    <span class="person">
+                      <StaffAvatar name={entry.display_name} photo={av.url} photo2x={av.url2x} px={28} class="avatar-md" />
+                      {entry.display_name}
+                    </span>
+                  </td>
                   <td>{shiftLabel.format(new Date(entry.clock_in_at))}</td>
                   <td class="num">{hours(entry.regularMinutes)}</td>
                   <td class="num">{hours(entry.overtimeMinutes)}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

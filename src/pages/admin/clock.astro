@@ -2,16 +2,20 @@
 export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
+import StaffAvatar from '@/components/admin/StaffAvatar.astro';
+import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
 import { STORE_TIME_ZONE } from '@/lib/time-clock/hours.mjs';
 import { listStaff, openShiftsByStaff } from '@/lib/time-clock/store';
-import { initials, svg, tone } from '@/lib/admin-ui';
+import { svg } from '@/lib/admin-ui';
 
 // Managers and the store tablet: it lists every person on staff and who's clocked in.
 const role = Astro.locals.admin?.role;
 if (role !== 'manager' && role !== 'kiosk') return new Response('Not authorized', { status: 403 });
 
-const db = Astro.locals.runtime.env.DB;
-const [staff, openShifts] = await Promise.all([listStaff(db, true), openShiftsByStaff(db)]);
+const env = Astro.locals.runtime.env;
+const db = env.DB;
+const [staff, openShifts, avatars] = await Promise.all([listStaff(db, true), openShiftsByStaff(db), loadStaffAvatars(env)]);
+const activeNames = staff.map((s) => s.display_name);
 
 const formatTime = new Intl.DateTimeFormat('en-US', {
   timeZone: STORE_TIME_ZONE,
@@ -22,11 +26,17 @@ const formatTime = new Intl.DateTimeFormat('en-US', {
 
 const people = staff.map((person) => {
   const openSince = openShifts.get(person.id);
+  const avatar = avatars.forPerson(
+    { id: person.id, name: person.display_name, email: person.email },
+    { activeNames, px: 48 },
+  );
   return {
     id: person.id,
     name: person.display_name,
     canClock: Boolean(person.pin_hash),
     openSince: openSince ? formatTime.format(new Date(openSince)) : null,
+    photo: avatar.url,
+    photo2x: avatar.url2x,
   };
 });
 ---
@@ -65,7 +75,7 @@ const people = staff.map((person) => {
             data-action={person.openSince ? 'out' : 'in'}
             disabled={!person.canClock}
           >
-            <span class="avatar clock-avatar" data-tone={tone(person.name)}>{initials(person.name)}</span>
+            <StaffAvatar name={person.name} photo={person.photo} photo2x={person.photo2x} px={48} class="clock-avatar" />
             <span class="clock-name">{person.name}</span>
             {person.openSince ? (
               <span class="badge badge-open">In since {person.openSince}</span>
@@ -302,7 +312,24 @@ const people = staff.map((person) => {
       selected = { id, action };
       const verb = action === 'in' ? 'Clock in' : 'Clock out';
       const cardAvatar = button.querySelector<HTMLElement>('.clock-avatar');
-      pinAvatar.textContent = cardAvatar?.textContent ?? '';
+      pinAvatar.replaceChildren();
+      const initialsSpan = document.createElement('span');
+      initialsSpan.className = 'avatar-initials';
+      initialsSpan.textContent = cardAvatar?.querySelector('.avatar-initials')?.textContent ?? cardAvatar?.textContent?.trim() ?? '';
+      pinAvatar.appendChild(initialsSpan);
+      const cardImg = cardAvatar?.querySelector<HTMLImageElement>('.avatar-img');
+      if (cardImg && !cardImg.hidden) {
+        const clone = document.createElement('img');
+        clone.className = 'avatar-img';
+        clone.src = cardImg.src;
+        if (cardImg.srcset) clone.srcset = cardImg.srcset;
+        clone.alt = '';
+        clone.width = 44;
+        clone.height = 44;
+        clone.decoding = 'async';
+        clone.addEventListener('error', () => { clone.hidden = true; }, { once: true });
+        pinAvatar.appendChild(clone);
+      }
       if (cardAvatar?.dataset.tone) pinAvatar.dataset.tone = cardAvatar.dataset.tone;
       actionLabel.textContent = verb;
       title.textContent = name ?? '';

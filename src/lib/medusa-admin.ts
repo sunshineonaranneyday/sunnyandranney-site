@@ -33,6 +33,9 @@ export interface RegisterStaffMember {
   active: boolean;
   has_pin: boolean;
   has_approval_code: boolean;
+  avatar_url?: string | null;
+  has_custom_avatar?: boolean;
+  has_website_avatar?: boolean;
 }
 
 export interface DirectoryUser {

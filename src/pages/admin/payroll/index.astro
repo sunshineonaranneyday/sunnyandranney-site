@@ -2,11 +2,13 @@
 export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
+import StaffAvatar from '@/components/admin/StaffAvatar.astro';
+import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
 import { liveGusto } from '@/lib/gusto/client.mjs';
 import { groupPayRuns } from '@/lib/time-clock/gusto-pay.mjs';
 import { STORE_TIME_ZONE, addDays, isIsoDate, localDate } from '@/lib/time-clock/hours.mjs';
-import { storePayroll, type PayRow } from '@/lib/time-clock/store';
-import { initials, svg, tone } from '@/lib/admin-ui';
+import { listStaff, storePayroll, type PayRow } from '@/lib/time-clock/store';
+import { svg } from '@/lib/admin-ui';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -21,10 +23,15 @@ const db = env.DB;
 
 // Shown at once from what's already been read from Gusto. The page script then
 // asks Gusto for anything newer, and re-renders the list only if there was some.
-const gusto = await liveGusto(env);
-
-const { rows, truncated } = await storePayroll(db, from, to);
+const [gusto, { rows, truncated }, allStaff, avatars] = await Promise.all([
+  liveGusto(env),
+  storePayroll(db, from, to),
+  listStaff(db),
+  loadStaffAvatars(env),
+]);
 const { runs, uncounted, grossCents, workedHours } = groupPayRuns(rows);
+const staffByName = new Map(allStaff.map((s) => [s.display_name.trim().toLowerCase(), s]));
+const activeNames = [...new Set([...allStaff.map((s) => s.display_name), ...rows.map((r) => r.display_name)])];
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const dollars = (cents: number) => money.format(cents / 100);
@@ -134,11 +141,17 @@ const lastImport = rows.reduce((latest, row) => (row.imported_at > latest ? row.
                   </tr>
                 </thead>
                 <tbody>
-                  {run.people.map((person: PayRow) => (
+                  {run.people.map((person: PayRow) => {
+                    const matchedStaff = staffByName.get(person.display_name.trim().toLowerCase());
+                    const av = avatars.forPerson(
+                      { id: matchedStaff?.id, name: person.display_name, email: matchedStaff?.email ?? null },
+                      { activeNames, px: 36 },
+                    );
+                    return (
                     <tr>
                       <td>
                         <span class="person">
-                          <span class="avatar" data-tone={tone(person.display_name)}>{initials(person.display_name)}</span>
+                          <StaffAvatar name={person.display_name} photo={av.url} photo2x={av.url2x} px={36} />
                           {person.display_name}
                         </span>
                       </td>
@@ -147,7 +160,8 @@ const lastImport = rows.reduce((latest, row) => (row.imported_at > latest ? row.
                       <td class="num">{hours(person.time_off_hours)}</td>
                       <td class="num">{dollars(person.gross_cents)}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
                 <tfoot>
                   <tr>

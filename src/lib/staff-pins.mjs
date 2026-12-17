@@ -5,7 +5,7 @@
  */
 
 export const STAFF_MEDUSA_PATH =
-  /^register-staff(\/(directory|[A-Za-z0-9_\-]+(\/(pin|role|deactivate))?))?\/?$/;
+  /^register-staff(\/(directory|[A-Za-z0-9_\-]+(\/(pin|role|deactivate|avatar))?))?\/?$/;
 
 export const REGISTER_PIN_RE = /^\d{4}$/;
 export const REGISTER_STAFF_ID_RE = /^[A-Za-z0-9_\-]+$/;

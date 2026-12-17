@@ -2,6 +2,8 @@
 export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
+import StaffAvatar from '@/components/admin/StaffAvatar.astro';
+import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
 import { svg } from '@/lib/admin-ui';
 import { liveGusto } from '@/lib/gusto/client.mjs';
 import { GustoError } from '@/lib/gusto/oauth.mjs';
@@ -11,7 +13,7 @@ import { localDate } from '@/lib/time-clock/hours.mjs';
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
 const env = Astro.locals.runtime.env;
-const gusto = await liveGusto(env);
+const [gusto, avatars] = await Promise.all([liveGusto(env), loadStaffAvatars(env)]);
 
 interface DraftPayroll {
   uuid: string;
@@ -108,14 +110,25 @@ const hours = (minutes: number) => (minutes / 60).toFixed(2);
               </tr>
             </thead>
             <tbody>
-              {summary.people.map((person) => (
+              {summary.people.map((person) => {
+                const av = avatars.forPerson(
+                  { name: person.name },
+                  { activeNames: summary.people.map((p) => p.name), px: 28 },
+                );
+                return (
                 <tr>
-                  <td>{person.name}</td>
+                  <td>
+                    <span class="person">
+                      <StaffAvatar name={person.name} photo={av.url} photo2x={av.url2x} px={28} class="avatar-md" />
+                      {person.name}
+                    </span>
+                  </td>
                   <td class="num">{person.shifts}</td>
                   <td class="num">{hours(person.regularMinutes)}</td>
                   <td class="num">{hours(person.overtimeMinutes)}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

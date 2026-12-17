@@ -3,14 +3,38 @@ export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
 import BooksTabs from '@/components/admin/BooksTabs.astro';
+import { loadStaffAvatars } from '@/lib/admin/staff-avatars.mjs';
 import { storeToday } from '@/lib/books';
-import { medusaConfigured } from '@/lib/medusa-admin';
+import { listRegisterStaff, medusaConfigured, type RegisterStaffMember } from '@/lib/medusa-admin';
+import { listStaff } from '@/lib/time-clock/store';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
 const env = Astro.locals.runtime.env;
 const today = storeToday();
 const connected = medusaConfigured(env);
+
+let avatarMapJson = '{"byId":{},"byName":{}}';
+if (connected) {
+  const [dbStaff, regStaff] = await Promise.all([
+    listStaff(env.DB).catch(() => []),
+    listRegisterStaff(env).catch(() => [] as RegisterStaffMember[]),
+  ]);
+  const avatars = await loadStaffAvatars(env, { registerStaff: regStaff });
+  const activeNames = [...new Set([...dbStaff.map((s) => s.display_name), ...regStaff.map((s) => s.display_name)])];
+  const byId: Record<string, string> = {};
+  const byName: Record<string, string> = {};
+  const addEntry = (id: string | undefined, name: string, email?: string | null) => {
+    const av = avatars.forPerson({ id, name, email }, { activeNames, px: 48 });
+    if (!av.url) return;
+    if (id) byId[id] = av.url;
+    const key = name.trim().toLowerCase();
+    if (key) byName[key] = av.url;
+  };
+  for (const s of dbStaff) addEntry(s.id, s.display_name, s.email);
+  for (const r of regStaff) addEntry(r.staff_id, r.display_name);
+  avatarMapJson = JSON.stringify({ byId, byName });
+}
 ---
 
 <AdminBase title="Store reports">
@@ -28,7 +52,7 @@ const connected = medusaConfigured(env);
       <span>Store reports need the Medusa connection (<code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>).</span>
     </div>
   ) : (
-    <div class="reports-root" id="reports-root" data-today={today}>
+    <div class="reports-root" id="reports-root" data-today={today} data-avatars={avatarMapJson}>
       <div class="notice" id="reports-error" hidden><span></span></div>
 
       <section class="card range-bar">
@@ -315,8 +339,8 @@ const connected = medusaConfigured(env);
 
   .bar-list { list-style: none; display: grid; gap: 0.75rem; }
   .bar-list :global(li) { display: grid; gap: 0.3rem; }
-  .bar-list :global(.bar-row) { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; font-size: 0.9063rem; }
-  .bar-list :global(.bar-name) { font-weight: 600; color: var(--ink); }
+  .bar-list :global(.bar-row) { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; font-size: 0.9063rem; }
+  .bar-list :global(.bar-name) { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 600; color: var(--ink); min-width: 0; }
   .bar-list :global(.bar-sub) { color: var(--ink-3); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
   .bar-list :global(.bar-track) { height: 7px; border-radius: 999px; background: var(--sunk); overflow: hidden; }
   .bar-list :global(.bar-fill) { height: 100%; border-radius: 999px; background: var(--teal); transition: width 0.45s var(--ease); }
@@ -334,6 +358,7 @@ const connected = medusaConfigured(env);
 </style>
 
 <script>
+  import { initials, tone } from '@/lib/admin-ui';
   import {
     computeSalesDelta,
     formatNiceRange,
@@ -347,6 +372,42 @@ const connected = medusaConfigured(env);
   const root = document.querySelector<HTMLElement>('#reports-root');
   if (root) {
     const today = root.dataset.today!;
+    const avatarLookup: { byId: Record<string, string>; byName: Record<string, string> } = (() => {
+      try {
+        return JSON.parse(root.dataset.avatars || '{"byId":{},"byName":{}}');
+      } catch {
+        return { byId: {}, byName: {} };
+      }
+    })();
+
+    function appendStaffLabel(container: HTMLElement, name: string, staffId?: string) {
+      container.replaceChildren();
+      const av = document.createElement('span');
+      av.className = 'avatar avatar-sm';
+      av.dataset.tone = String(tone(name));
+      av.setAttribute('aria-hidden', 'true');
+      const initSpan = document.createElement('span');
+      initSpan.className = 'avatar-initials';
+      initSpan.textContent = initials(name);
+      av.appendChild(initSpan);
+      const photoUrl = (staffId ? avatarLookup.byId[staffId] : undefined) ?? avatarLookup.byName[name.trim().toLowerCase()];
+      if (photoUrl) {
+        const img = document.createElement('img');
+        img.className = 'avatar-img';
+        img.src = photoUrl;
+        img.alt = '';
+        img.width = 24;
+        img.height = 24;
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.addEventListener('error', () => { img.hidden = true; }, { once: true });
+        av.appendChild(img);
+      }
+      const text = document.createElement('span');
+      text.textContent = name;
+      container.appendChild(av);
+      container.appendChild(text);
+    }
     const fromInput = document.querySelector<HTMLInputElement>('#rep-from')!;
     const toInput = document.querySelector<HTMLInputElement>('#rep-to')!;
     const errBox = document.querySelector<HTMLElement>('#reports-error')!;
@@ -474,7 +535,12 @@ const connected = medusaConfigured(env);
           <div class="bar-row"><span class="bar-name"></span><span class="bar-sub"></span></div>
           <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
         `;
-        li.querySelector('.bar-name')!.textContent = r.display_name;
+        const nameEl = li.querySelector<HTMLElement>('.bar-name')!;
+        if (discMode === 'by_staff' || discMode === 'by_approver') {
+          appendStaffLabel(nameEl, r.display_name);
+        } else {
+          nameEl.textContent = r.display_name;
+        }
         li.querySelector('.bar-sub')!.textContent = `${r.count} ${r.count === 1 ? 'time' : 'times'} · ${money(r.cents)}`;
         ul.appendChild(li);
       }
@@ -625,7 +691,7 @@ const connected = medusaConfigured(env);
           const li = document.createElement('li');
           const pct = Math.max(6, Math.round((row.net_sales_cents / staffPeak) * 100));
           li.innerHTML = `<div class="bar-row"><span class="bar-name"></span><span class="bar-sub"></span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>`;
-          li.querySelector('.bar-name')!.textContent = row.name;
+          appendStaffLabel(li.querySelector<HTMLElement>('.bar-name')!, row.name, row.staff);
           li.querySelector('.bar-sub')!.textContent = `${row.orders} orders · ${money(row.net_sales_cents)}`;
           staffUl.appendChild(li);
         }
@@ -653,7 +719,7 @@ const connected = medusaConfigured(env);
           const li = document.createElement('li');
           const pct = Math.max(6, Math.round((row.total_cents / gPeak) * 100));
           li.innerHTML = `<div class="bar-row"><span class="bar-name"></span><span class="bar-sub"></span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:var(--gold)"></div></div>`;
-          li.querySelector('.bar-name')!.textContent = row.name;
+          appendStaffLabel(li.querySelector<HTMLElement>('.bar-name')!, row.name);
           li.querySelector('.bar-sub')!.textContent = `${row.round_ups + row.gifts} gifts · ${money(row.total_cents)}`;
           givingUl.appendChild(li);
         }

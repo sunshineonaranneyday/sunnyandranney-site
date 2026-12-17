@@ -4,14 +4,10 @@ import { formatUsPhone, normalizeUsPhone } from '@/lib/schedule/texts.mjs';
 import type { PersonTexts, TextRecord } from '@/lib/schedule/texting';
 import { firstName, initials, type Person, type WeekState } from './model';
 import { Sheet } from './Panels';
-import { Icon } from './parts';
+import { Icon, PersonAvatar } from './parts';
 
-function Avatar({ person }: { person: Pick<Person, 'name' | 'color'> }) {
-  return (
-    <span class={`s-avatar c${person.color}`} aria-hidden="true">
-      {initials(person.name)}
-    </span>
-  );
+function Avatar({ person }: { person: Pick<Person, 'name' | 'color' | 'avatarUrl' | 'avatarUrl2x'> }) {
+  return <PersonAvatar person={person} size={24} />;
 }
 
 /** "Nov 9" from "2026-11-09". */

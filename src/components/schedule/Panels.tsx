@@ -10,7 +10,7 @@ import {
   weekRangeLabel,
 } from '@/lib/schedule/core.mjs';
 import { durationLabel, formatPublished, initials, type Alert, type Hours, type Person, type WeekState } from './model';
-import { Icon } from './parts';
+import { Icon, PersonAvatar } from './parts';
 
 // ─── Side sheet ──────────────────────────────────────────────
 
@@ -64,12 +64,8 @@ export function Sheet({
   );
 }
 
-function Avatar({ person }: { person: Pick<Person, 'name' | 'color'> }) {
-  return (
-    <span class={`s-avatar c${person.color}`} aria-hidden="true">
-      {initials(person.name)}
-    </span>
-  );
+function Avatar({ person }: { person: Pick<Person, 'name' | 'color' | 'avatarUrl' | 'avatarUrl2x'> }) {
+  return <PersonAvatar person={person} />;
 }
 
 // ─── Time off ────────────────────────────────────────────────
