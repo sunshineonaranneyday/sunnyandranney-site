@@ -24,7 +24,7 @@ const { name, photo, photo2x, px = 36, priority = false, class: className = '', 
       alt=""
       width={px}
       height={px}
-      loading={priority ? 'eager' : 'lazy'}
+      fetchpriority={priority ? 'high' : undefined}
       decoding="async"
     />
   )}

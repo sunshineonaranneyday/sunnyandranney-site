@@ -727,9 +727,9 @@ dialog.em-focus { width: min(58rem, calc(100vw - 2rem)); max-height: calc(100dvh
 }
 .em-avatar-face img {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%;
-  opacity: 0; transition: opacity 0.15s var(--ease);
+  transition: opacity 0.15s var(--ease);
 }
-.em-avatar-face img.loaded { opacity: 1; }
+.em-avatar-face img.pending { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .em-avatar-face img { transition: none; } }
 .em-avatar-back { background: var(--ink); color: #fff; transform: scaleX(0); transition: transform 120ms cubic-bezier(0.4, 0, 1, 1); }
 .em-person-card:has(input:checked) .em-avatar-face { transform: scaleX(0); transition: transform 120ms cubic-bezier(0.4, 0, 1, 1); }

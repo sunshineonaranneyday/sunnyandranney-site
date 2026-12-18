@@ -1,5 +1,6 @@
 /** @jsxImportSource preact */
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { avatarLoadFailed, shouldPendAvatar } from '@/lib/admin/avatar-state.mjs';
 import { againDays, againLine, againTimes, usualAgainDay, usualAgainSubject, usualAgainTime } from '@/lib/sunny-side/again.mjs';
 import { PART_LIMITS } from '@/lib/sunny-side/parts.mjs';
 import { sendLabel } from '@/lib/sunny-side/special.mjs';
@@ -110,23 +111,43 @@ const initials = (p: TestPerson) => {
 };
 
 function TestPersonAvatar({ person }: { person: TestPerson }) {
-  const [broken, setBroken] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const broken = Boolean(person.avatarUrl && brokenUrl === person.avatarUrl);
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img || !person.avatarUrl) {
+      setPending(false);
+      return;
+    }
+    if (avatarLoadFailed(img)) {
+      setBrokenUrl(person.avatarUrl);
+      setPending(false);
+    } else {
+      setPending(shouldPendAvatar(img));
+    }
+  }, [person.avatarUrl, broken]);
+
   return (
     <span class="em-avatar-face">
       {initials(person)}
       {person.avatarUrl && !broken && (
         <img
-          class={loaded ? 'loaded' : undefined}
+          ref={imgRef}
+          class={pending ? 'pending' : undefined}
           src={person.avatarUrl}
           srcSet={person.avatarUrl2x ? `${person.avatarUrl} 1x, ${person.avatarUrl2x} 2x` : undefined}
           alt=""
           width={40}
           height={40}
-          loading="lazy"
           decoding="async"
-          onLoad={() => setLoaded(true)}
-          onError={() => setBroken(true)}
+          onLoad={() => setPending(false)}
+          onError={() => {
+            setPending(false);
+            setBrokenUrl(person.avatarUrl ?? null);
+          }}
         />
       )}
     </span>
