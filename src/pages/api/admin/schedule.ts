@@ -53,8 +53,9 @@ export const GET: APIRoute = async (context) => {
   if (admin instanceof Response) return admin;
   const week = weekOf(context.url.searchParams.get('week'));
   if (!week) return json({ error: 'Invalid week' }, 400);
-  const textsReady = Boolean(context.locals.runtime.env.SENT_DM_API_KEY);
-  return json(await loadWeek(dbOf(context), week, { readOnly: admin.role !== 'manager', textsReady }));
+  const env = context.locals.runtime.env;
+  const textsReady = Boolean(env.SENT_DM_API_KEY);
+  return json(await loadWeek(dbOf(context), week, { readOnly: admin.role !== 'manager', textsReady, env }));
 };
 
 export const POST: APIRoute = async (context) => {
@@ -69,7 +70,7 @@ export const POST: APIRoute = async (context) => {
   const env = context.locals.runtime.env;
   const actor = admin.email;
   const fresh = async (extra: Record<string, unknown> = {}, status = 200) =>
-    json({ ...extra, state: await loadWeek(db, week, { readOnly: false, textsReady: Boolean(env.SENT_DM_API_KEY) }) }, status);
+    json({ ...extra, state: await loadWeek(db, week, { readOnly: false, textsReady: Boolean(env.SENT_DM_API_KEY), env }) }, status);
 
   try {
     switch (body.action) {

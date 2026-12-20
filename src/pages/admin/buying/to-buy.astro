@@ -1,6 +1,7 @@
 ---
 export const prerender = false;
 
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import VendorPicker from '@/components/buying/VendorPicker.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
@@ -37,11 +38,12 @@ const note = data && stockNote(data);
 <AdminBase title="What to buy">
   <div class="page-header">
     <div>
-      <a class="back" href="/admin/buying/"><Fragment set:html={svg('left', 16)} />Purchase orders</a>
       <h1>What to buy</h1>
       <p class="muted">Special orders customers have paid for come first, then what's running low, vendor by vendor. Items that sold only once aren't suggested.</p>
     </div>
   </div>
+
+  <SectionSubnav section="buying" current="/admin/buying/to-buy/" />
 
   {problem && <div class="notice"><span>{problem}</span></div>}
 

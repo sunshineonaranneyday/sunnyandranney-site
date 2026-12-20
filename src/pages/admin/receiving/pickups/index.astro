@@ -1,6 +1,7 @@
 ---
 export const prerender = false;
 
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { day } from '@/lib/buying';
@@ -80,14 +81,12 @@ const telHref = (phone: string) => `tel:${phone.replace(/[^\d+]/g, '')}`;
 <AdminBase title="Customer pickups">
   <div class="page-header">
     <div>
-      <a class="back" href="/admin/receiving/"><Fragment set:html={svg('left', 16)} />Receiving</a>
       <h1>Customer pickups</h1>
       <p class="muted">Customer orders waiting to be collected at the store or warehouse, with text and email notice status.</p>
     </div>
-    <div class="page-actions">
-      <a class="btn" href="/admin/receiving/transfers/">Transfers</a>
-    </div>
   </div>
+
+  <SectionSubnav section="receiving" current="/admin/receiving/pickups/" badges={{ '/admin/receiving/pickups/': stats.ready }} />
 
   {
     problem === 'not-connected' && (

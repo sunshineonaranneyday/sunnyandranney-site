@@ -4,6 +4,7 @@ import sitemap from '@astrojs/sitemap';
 import { loadEnv } from 'vite';
 
 import preact from '@astrojs/preact';
+import { neverInlineScripts } from './src/lib/admin-csp.mjs';
 
 const env = loadEnv(process.env.NODE_ENV || 'production', process.cwd(), '');
 
@@ -129,6 +130,13 @@ export default defineConfig({
   // Inline all CSS into HTML — eliminates render-blocking stylesheet requests (~160ms savings)
   build: {
     inlineStylesheets: 'always',
+  },
+
+  // Never inline compiled JS bundles into HTML: admin CSP (`script-src 'self'`) blocks inline scripts.
+  vite: {
+    build: {
+      assetsInlineLimit: neverInlineScripts,
+    },
   },
 
   // Prefetch on hover — avoids bandwidth competition with LCP on slow connections

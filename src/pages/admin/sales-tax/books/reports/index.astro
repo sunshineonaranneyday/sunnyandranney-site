@@ -1,0 +1,744 @@
+---
+export const prerender = false;
+
+import AdminBase from '@/layouts/AdminBase.astro';
+import BooksTabs from '@/components/admin/BooksTabs.astro';
+import { storeToday } from '@/lib/books';
+import { medusaConfigured } from '@/lib/medusa-admin';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const today = storeToday();
+const connected = medusaConfigured(env);
+---
+
+<AdminBase title="Store reports">
+  <div class="page-header">
+    <div>
+      <h1>Books &amp; store reports</h1>
+      <p class="muted">Live ledger analytics across sales, true vendor margin, discounts, team performance, and Sunshine on a Ranney Day giving.</p>
+    </div>
+  </div>
+
+  <BooksTabs current="/admin/sales-tax/books/reports/" />
+
+  {!connected ? (
+    <div class="notice">
+      <span>Store reports need the Medusa connection (<code>MEDUSA_BACKEND_URL</code> and <code>MEDUSA_ADMIN_KEY</code>).</span>
+    </div>
+  ) : (
+    <div class="reports-root" id="reports-root" data-today={today}>
+      <div class="notice" id="reports-error" hidden><span></span></div>
+
+      <section class="card range-bar">
+        <div class="range-top">
+          <div class="range-summary">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <strong id="rep-period-label">Loading live ledger…</strong>
+            <span class="muted" id="rep-cost-coverage"></span>
+          </div>
+          <div class="report-presets" role="group" aria-label="Report period" id="report-presets">
+            <button type="button" class="preset-pill" aria-pressed="true" data-preset="today">Today</button>
+            <button type="button" class="preset-pill" aria-pressed="false" data-preset="yesterday">Yesterday</button>
+            <button type="button" class="preset-pill" aria-pressed="false" data-preset="7d">7D</button>
+            <button type="button" class="preset-pill" aria-pressed="false" data-preset="30d">30D</button>
+            <button type="button" class="preset-pill" aria-pressed="false" data-preset="month">Month</button>
+            <button type="button" class="preset-pill" aria-pressed="false" data-preset="last_month">Last Mo</button>
+          </div>
+        </div>
+        <form class="range-form" id="rep-range-form">
+          <label class="sr-only" for="rep-from">From</label>
+          <input id="rep-from" type="date" value={today} max={today} />
+          <span class="muted">to</span>
+          <label class="sr-only" for="rep-to">To</label>
+          <input id="rep-to" type="date" value={today} max={today} />
+          <button type="submit" class="btn btn-small">Apply</button>
+        </form>
+      </section>
+
+      <div class="stats reports-kpis">
+        <div class="stat">
+          <p class="stat-label">Net sales</p>
+          <p class="stat-value" id="rep-net"><span class="sk sk-val"></span></p>
+          <p class="stat-note" id="rep-orders">Orders &amp; average ticket</p>
+        </div>
+        <div class="stat">
+          <p class="stat-label">Gross profit</p>
+          <p class="stat-value" id="rep-profit"><span class="sk sk-val"></span></p>
+          <p class="stat-note" id="rep-margin">True ledger margin</p>
+        </div>
+        <div class="stat">
+          <p class="stat-label">Discounts</p>
+          <p class="stat-value" id="rep-discounts"><span class="sk sk-val"></span></p>
+          <p class="stat-note" id="rep-disc-share">Share of gross sales</p>
+        </div>
+        <div class="stat stat-accent">
+          <p class="stat-label">Donations</p>
+          <p class="stat-value" id="rep-giving"><span class="sk sk-val"></span></p>
+          <p class="stat-note" id="rep-giving-note">Round-ups &amp; direct gifts</p>
+        </div>
+      </div>
+
+      <div class="reports-two-col">
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>Sales trend</h2>
+              <p class="muted" id="rep-trend-sub">Hover or tap any bar for exact breakdown</p>
+            </div>
+            <span class="rep-delta" id="rep-delta" hidden></span>
+          </div>
+          <div class="rep-chart-wrap">
+            <div class="rep-tooltip" id="rep-tooltip" role="status" aria-live="polite" hidden></div>
+            <div class="rep-chart" id="rep-chart" role="img" aria-label="Store sales chart">
+              <div class="sk sk-chart"></div>
+            </div>
+          </div>
+          <dl class="waterfall" id="rep-waterfall">
+            <div><dt>Gross sales</dt><dd class="num" id="wf-gross">--</dd></div>
+            <div><dt>Discounts</dt><dd class="num neg" id="wf-discounts">--</dd></div>
+            <div><dt>Returns &amp; adjustments</dt><dd class="num neg" id="wf-returns">--</dd></div>
+            <div class="wf-total"><dt>Net sales</dt><dd class="num" id="wf-net">--</dd></div>
+            <div><dt>Cost of goods sold</dt><dd class="num" id="wf-cogs">--</dd></div>
+            <div><dt>Sales tax collected</dt><dd class="num" id="wf-tax">--</dd></div>
+          </dl>
+        </section>
+
+        <div class="reports-stack">
+          <section class="card">
+            <div class="card-head">
+              <h2>Payment mix</h2>
+              <span class="muted num" id="rep-tender-total"></span>
+            </div>
+            <div class="mix-track" id="rep-mix-bar" aria-label="Payment tender breakdown"></div>
+            <ul class="mix-list" id="rep-mix-list"></ul>
+          </section>
+
+          <section class="card" id="team">
+            <div class="card-head">
+              <h2>Sales by team</h2>
+              <span class="muted" id="rep-staff-count"></span>
+            </div>
+            <ul class="bar-list" id="rep-staff-list"></ul>
+          </section>
+        </div>
+      </div>
+
+      <section class="card" id="margin">
+        <div class="card-head">
+          <div>
+            <h2>Margin by vendor &amp; category</h2>
+            <p class="muted">True margin computed on costed sales lines only.</p>
+          </div>
+          <div class="seg" role="group" aria-label="Margin grouping" id="margin-seg">
+            <button type="button" class="seg-btn" aria-pressed="true" data-margin-tab="vendor">By vendor</button>
+            <button type="button" class="seg-btn" aria-pressed="false" data-margin-tab="category">By category</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th id="margin-col-name">Vendor</th>
+                <th class="num-col">Units</th>
+                <th class="num-col">Net sales</th>
+                <th class="num-col">Gross profit</th>
+                <th class="num-col">Margin</th>
+              </tr>
+            </thead>
+            <tbody id="rep-margin-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="reports-two-col">
+        <section class="card" id="discounts">
+          <div class="card-head">
+            <div>
+              <h2>Discounts audit</h2>
+              <p class="muted">Review every discount by reason, staff, or manager approver.</p>
+            </div>
+            <div class="seg" role="group" aria-label="Discount grouping" id="disc-seg">
+              <button type="button" class="seg-btn" aria-pressed="true" data-disc-tab="by_reason">Reason</button>
+              <button type="button" class="seg-btn" aria-pressed="false" data-disc-tab="by_staff">Staff</button>
+              <button type="button" class="seg-btn" aria-pressed="false" data-disc-tab="by_approver">Approver</button>
+            </div>
+          </div>
+          <ul class="bar-list" id="rep-disc-list"></ul>
+        </section>
+
+        <section class="card" id="giving">
+          <div class="card-head">
+            <div>
+              <h2>Giving (Sunshine on a Ranney Day)</h2>
+              <p class="muted" id="rep-giving-prompt">Checkout round-ups and direct customer gifts.</p>
+            </div>
+            <a class="btn btn-small" href="/admin/donations/">Donations page</a>
+          </div>
+          <div class="giving-pills" id="rep-giving-pills"></div>
+          <ul class="bar-list" id="rep-giving-list"></ul>
+        </section>
+      </div>
+    </div>
+  )}
+</AdminBase>
+
+<style>
+  .report-presets, .seg {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    gap: 0.1875rem;
+    padding: 4px;
+    border-radius: 999px;
+    background: var(--sunk);
+    border: 1px solid var(--line);
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .report-presets::-webkit-scrollbar, .seg::-webkit-scrollbar { display: none; }
+  .preset-pill, .seg-btn {
+    border: 0;
+    background: transparent;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    min-height: 44px;
+    padding: 0.25rem 0.75rem;
+    border-radius: 999px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
+  }
+  .preset-pill:focus-visible, .seg-btn:focus-visible { outline-offset: -2px; }
+  @media (min-width: 1024px) and (pointer: fine) {
+    .preset-pill, .seg-btn { min-height: 30px; padding: 0.2rem 0.6875rem; }
+  }
+  .preset-pill[aria-pressed='true'], .seg-btn[aria-pressed='true'] { background: var(--ink); color: var(--bg); }
+
+  .range-bar {
+    display: grid;
+    gap: 0.75rem;
+    padding: 0.875rem 1.125rem;
+  }
+  .range-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.625rem 1rem;
+  }
+  .range-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+  .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sage); box-shadow: 0 0 0 3px var(--sage-soft); }
+  .range-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding-top: 0.625rem; border-top: 1px solid var(--line); }
+  .range-form input[type='date'] { min-height: 36px; padding: 0.35rem 0.6rem; font-size: 0.85rem; width: auto; }
+
+  .reports-kpis { margin-bottom: 1.25rem; }
+  .sk-val { display: inline-block; width: 112px; height: 1.65rem; }
+  .sk-chart { width: 100%; height: 120px; border-radius: 10px; }
+
+  .reports-two-col { display: grid; gap: 1rem; margin-bottom: 1rem; }
+  @media (min-width: 1024px) { .reports-two-col { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); } }
+  .reports-stack { display: grid; gap: 1rem; align-content: start; }
+
+  .card-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.75rem 1rem; margin-bottom: 1rem; }
+  .rep-delta { padding: 0.25rem 0.625rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700; font-variant-numeric: tabular-nums; background: var(--sunk); color: var(--ink-2); }
+  .rep-delta.up { background: var(--sage-soft); color: var(--sage); }
+  .rep-delta.down { background: var(--red-soft); color: var(--red); }
+
+  .rep-chart-wrap { position: relative; padding-top: 1.75rem; margin-bottom: 1rem; }
+  .rep-tooltip {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 4;
+    padding: 0.25rem 0.625rem;
+    border-radius: 999px;
+    background: var(--ink);
+    color: var(--bg);
+    font-size: 0.75rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+    box-shadow: 0 4px 12px rgba(28, 27, 25, 0.18);
+  }
+  .rep-chart { min-height: 128px; display: flex; align-items: flex-end; gap: 8px; }
+  .rep-chart :global(.rep-col) {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 128px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    cursor: pointer;
+    outline: none;
+  }
+  .rep-chart :global(.rep-col-bar) {
+    width: 100%;
+    max-width: 40px;
+    min-height: 2px;
+    border-radius: 7px 7px 3px 3px;
+    background: linear-gradient(180deg, var(--teal) 0%, color-mix(in srgb, var(--teal) 76%, var(--ink)) 100%);
+    transition: height 0.35s var(--ease), opacity 0.14s var(--ease), transform 0.14s var(--ease);
+  }
+  .rep-chart :global(.rep-col-bar.is-zero) { background: var(--line-strong); border-radius: 2px; opacity: 0.7; }
+  .rep-chart :global(.rep-col-bar.is-negative) { background: var(--red); }
+  .rep-chart.has-active :global(.rep-col:not(.is-active) .rep-col-bar) { opacity: 0.38; }
+  .rep-chart :global(.rep-col.is-active .rep-col-bar),
+  .rep-chart :global(.rep-col:focus-visible .rep-col-bar) { background: var(--ink); opacity: 1; transform: translateY(-2px); }
+  @media (hover: hover) {
+    .rep-chart :global(.rep-col:hover .rep-col-bar) { background: var(--ink); opacity: 1; transform: translateY(-2px); }
+  }
+  .rep-chart :global(.rep-col-lbl) { font-size: 0.6875rem; min-height: 1em; color: var(--ink-3); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+  .waterfall { display: grid; gap: 0.45rem; border-top: 1px solid var(--line); padding-top: 0.875rem; }
+  .waterfall > div { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.9063rem; }
+  .waterfall dt { color: var(--ink-2); }
+  .waterfall dd { font-weight: 600; color: var(--ink); }
+  .waterfall dd.neg { color: var(--red); }
+  .waterfall .wf-total { padding: 0.45rem 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-weight: 700; }
+  .waterfall .wf-total dt { color: var(--ink); font-weight: 700; }
+
+  .mix-track { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--sunk); gap: 2px; margin-bottom: 0.875rem; }
+  .mix-track :global(.mix-seg) { height: 100%; transition: width 0.4s var(--ease); }
+  .mix-list { list-style: none; display: grid; gap: 0.5rem; }
+  .mix-list :global(li) { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; font-size: 0.9063rem; }
+  .mix-list :global(.mix-left) { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 600; }
+  .mix-list :global(.mix-dot) { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .mix-list :global(.mix-right) { display: inline-flex; gap: 0.75rem; font-variant-numeric: tabular-nums; }
+
+  .bar-list { list-style: none; display: grid; gap: 0.75rem; }
+  .bar-list :global(li) { display: grid; gap: 0.3rem; }
+  .bar-list :global(.bar-row) { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; font-size: 0.9063rem; }
+  .bar-list :global(.bar-name) { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 600; color: var(--ink); min-width: 0; }
+  .bar-list :global(.bar-sub) { color: var(--ink-3); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+  .bar-list :global(.bar-track) { height: 7px; border-radius: 999px; background: var(--sunk); overflow: hidden; }
+  .bar-list :global(.bar-fill) { height: 100%; border-radius: 999px; background: var(--teal); transition: width 0.45s var(--ease); }
+
+  .table-wrap { overflow-x: auto; }
+  .data-table { width: 100%; border-collapse: collapse; font-size: 0.9063rem; }
+  .data-table th { text-align: left; font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); padding: 0.5rem 0.625rem; border-bottom: 1px solid var(--line); }
+  .data-table td { padding: 0.625rem; border-bottom: 1px solid var(--line); }
+  .data-table :global(.num-col) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .data-table :global(.margin-pill) { display: inline-flex; padding: 0.125rem 0.5rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700; background: var(--sage-soft); color: var(--sage); }
+  .data-table :global(.margin-pill.low) { background: var(--clay-soft); color: var(--clay); }
+
+  .giving-pills { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.875rem; }
+  .giving-pills :global(.g-pill) { padding: 0.35rem 0.75rem; border-radius: 999px; background: var(--gold-soft); color: var(--on-gold); font-size: 0.8125rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+</style>
+
+<script>
+  import { initials, tone } from '@/lib/admin-ui';
+  import { watchAvatarImages } from '@/lib/admin/shell';
+  import {
+    computeSalesDelta,
+    formatNiceRange,
+    marginSummary,
+    money,
+    normalizeSeries,
+    rangeForPreset,
+    type PresetRange,
+  } from '@/lib/admin/pulse';
+
+  const root = document.querySelector<HTMLElement>('#reports-root');
+  if (root) {
+    const today = root.dataset.today!;
+    let avatarLookup: { byId: Record<string, string>; byName: Record<string, string> } = { byId: {}, byName: {} };
+    const avatarsReady = fetch('/api/admin/staff-avatars/', { headers: { Accept: 'application/json' } })
+      .then((res) => (res.ok ? (res.json() as Promise<{ byId?: Record<string, string>; byName?: Record<string, string> }>) : null))
+      .then((data) => {
+        if (data) avatarLookup = { byId: data.byId ?? {}, byName: data.byName ?? {} };
+      })
+      .catch(() => {});
+
+    function appendStaffLabel(container: HTMLElement, name: string, staffId?: string) {
+      container.replaceChildren();
+      const av = document.createElement('span');
+      av.className = 'avatar avatar-sm';
+      av.dataset.tone = String(tone(name));
+      av.setAttribute('aria-hidden', 'true');
+      const initSpan = document.createElement('span');
+      initSpan.className = 'avatar-initials';
+      initSpan.textContent = initials(name);
+      av.appendChild(initSpan);
+      const photoUrl = (staffId ? avatarLookup.byId[staffId] : undefined) ?? avatarLookup.byName[name.trim().toLowerCase()];
+      if (photoUrl) {
+        const img = document.createElement('img');
+        img.className = 'avatar-img';
+        img.src = photoUrl;
+        img.alt = '';
+        img.width = 24;
+        img.height = 24;
+        img.decoding = 'async';
+        av.appendChild(img);
+        watchAvatarImages(av);
+      }
+      const text = document.createElement('span');
+      text.textContent = name;
+      container.appendChild(av);
+      container.appendChild(text);
+    }
+    const fromInput = document.querySelector<HTMLInputElement>('#rep-from')!;
+    const toInput = document.querySelector<HTMLInputElement>('#rep-to')!;
+    const errBox = document.querySelector<HTMLElement>('#reports-error')!;
+
+    interface SalesData {
+      cost_coverage_target?: number;
+      sales: {
+        orders: number;
+        gross_cents: number;
+        discount_cents: number;
+        discount_share: number;
+        returns_cents: number;
+        net_sales_cents: number;
+        tax_cents: number;
+        cogs_cents: number;
+        gross_profit_cents: number;
+        cost_coverage: number;
+        donations: { gifts: number; gifts_cents: number; round_ups: number; round_ups_cents: number; total_cents: number };
+      };
+      tenders: Array<{ type: string; cents: number }>;
+      by_staff: Array<{ staff: string; name: string; orders: number; net_sales_cents: number }>;
+      discounts: {
+        by_reason: Array<{ display_name: string; count: number; cents: number }>;
+        by_staff: Array<{ display_name: string; count: number; cents: number }>;
+        by_approver: Array<{ display_name: string; count: number; cents: number }>;
+      };
+      margin_by_vendor: Array<{ name: string; units: number; net_sales_cents: number; gross_profit_cents: number; margin: number | null }>;
+      margin_by_category: Array<{ name: string; units: number; net_sales_cents: number; gross_profit_cents: number; margin: number | null }>;
+      giving: {
+        total_cents: number;
+        round_ups: number;
+        round_ups_cents: number;
+        gifts: number;
+        gifts_cents: number;
+        prompt_yes_rate?: number | null;
+        by_cashier: Array<{ name: string; total_cents: number; round_ups: number; gifts: number }>;
+      };
+    }
+
+    interface OverviewData {
+      previous_sales?: { net_sales_cents: number };
+      series?: Array<{ label: string; net_sales_cents: number; orders: number }>;
+    }
+
+    let lastSales: SalesData | null = null;
+    let marginMode: 'vendor' | 'category' = 'vendor';
+    let discMode: 'by_reason' | 'by_staff' | 'by_approver' = 'by_reason';
+    let reqGen = 0;
+    let reqController: AbortController | null = null;
+
+    const TENDER_COLORS: Record<string, string> = {
+      card: 'var(--teal)',
+      cash: 'var(--sage)',
+      check: 'var(--gold)',
+      gift_card: 'var(--clay)',
+      store_credit: 'var(--ink-2)',
+    };
+    const TENDER_LABEL: Record<string, string> = {
+      card: 'Card',
+      cash: 'Cash',
+      check: 'Check',
+      gift_card: 'Gift card',
+      store_credit: 'Store credit',
+    };
+
+    const setText = (sel: string, val: string) => {
+      const el = document.querySelector(sel);
+      if (el) el.textContent = val;
+    };
+
+    function renderMargin() {
+      const tbody = document.querySelector('#rep-margin-body');
+      if (!tbody || !lastSales) return;
+      const rows = marginMode === 'vendor' ? lastSales.margin_by_vendor : lastSales.margin_by_category;
+      setText('#margin-col-name', marginMode === 'vendor' ? 'Vendor' : 'Category');
+      tbody.textContent = '';
+      if (!rows.length) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 5;
+        td.className = 'muted';
+        td.textContent = 'No sales in this period.';
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+      for (const r of rows.slice(0, 20)) {
+        const tr = document.createElement('tr');
+        const mPct = r.margin !== null && Number.isFinite(r.margin) ? `${(r.margin * 100).toFixed(1)}%` : 'n/a';
+        const isLow = r.margin !== null && r.margin < 0.45;
+        tr.innerHTML = `
+          <td><strong></strong></td>
+          <td class="num-col"></td>
+          <td class="num-col"></td>
+          <td class="num-col"></td>
+          <td class="num-col"><span class="margin-pill ${isLow ? 'low' : ''}"></span></td>
+        `;
+        tr.querySelector('strong')!.textContent = r.name || 'Uncategorized';
+        const tds = tr.querySelectorAll('td');
+        tds[1].textContent = String(r.units);
+        tds[2].textContent = money(r.net_sales_cents);
+        tds[3].textContent = money(r.gross_profit_cents);
+        tr.querySelector('.margin-pill')!.textContent = mPct;
+        tbody.appendChild(tr);
+      }
+    }
+
+    function renderDiscounts() {
+      const ul = document.querySelector('#rep-disc-list');
+      if (!ul || !lastSales) return;
+      const rows = lastSales.discounts[discMode] ?? [];
+      ul.textContent = '';
+      if (!rows.length) {
+        const li = document.createElement('li');
+        li.className = 'muted';
+        li.textContent = 'No discounts recorded in this period.';
+        ul.appendChild(li);
+        return;
+      }
+      const peak = Math.max(1, ...rows.map((r) => Math.abs(r.cents)));
+      for (const r of rows.slice(0, 10)) {
+        const li = document.createElement('li');
+        const pct = Math.max(6, Math.round((Math.abs(r.cents) / peak) * 100));
+        li.innerHTML = `
+          <div class="bar-row"><span class="bar-name"></span><span class="bar-sub"></span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+        `;
+        const nameEl = li.querySelector<HTMLElement>('.bar-name')!;
+        if (discMode === 'by_staff' || discMode === 'by_approver') {
+          appendStaffLabel(nameEl, r.display_name);
+        } else {
+          nameEl.textContent = r.display_name;
+        }
+        li.querySelector('.bar-sub')!.textContent = `${r.count} ${r.count === 1 ? 'time' : 'times'} · ${money(r.cents)}`;
+        ul.appendChild(li);
+      }
+    }
+
+    async function loadRange(range: PresetRange) {
+      fromInput.value = range.from;
+      toInput.value = range.to;
+      errBox.hidden = true;
+      const gen = ++reqGen;
+      reqController?.abort();
+      reqController = new AbortController();
+      setText('#rep-period-label', `${range.label} · ${formatNiceRange(range.from, range.to)}`);
+      try {
+        const qs = `?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`;
+        const [ovRes, salesRes] = await Promise.all([
+          fetch(`/api/admin/medusa/reports/overview/${qs}`, { headers: { Accept: 'application/json' }, signal: reqController.signal }),
+          fetch(`/api/admin/medusa/reports/sales/${qs}`, { headers: { Accept: 'application/json' }, signal: reqController.signal }),
+          avatarsReady,
+        ]);
+        if (gen !== reqGen) return;
+        if (!salesRes.ok) throw new Error(`Reports returned ${salesRes.status}`);
+        const salesData = (await salesRes.json()) as SalesData;
+        const ovData = ovRes.ok ? ((await ovRes.json()) as OverviewData) : {};
+        if (gen !== reqGen) return;
+        lastSales = salesData;
+
+        const s = salesData.sales;
+        const avg = s.orders > 0 ? Math.round(s.net_sales_cents / s.orders) : 0;
+        const margin = marginSummary(s.net_sales_cents, s.gross_profit_cents, s.cost_coverage, salesData.cost_coverage_target ?? 0.95);
+
+        setText('#rep-cost-coverage', `Cost known ${Math.round((s.cost_coverage ?? 0) * 100)}%`);
+        setText('#rep-net', money(s.net_sales_cents));
+        setText('#rep-orders', `${s.orders} ${s.orders === 1 ? 'order' : 'orders'} · Avg ${money(avg)}`);
+        setText('#rep-profit', money(s.gross_profit_cents));
+        setText('#rep-margin', margin.text);
+        setText('#rep-discounts', money(s.discount_cents));
+        setText('#rep-disc-share', `${(s.discount_share * 100).toFixed(1)}% of gross`);
+        setText('#rep-giving', money(salesData.giving.total_cents));
+        setText('#rep-giving-note', `${salesData.giving.round_ups} round-ups · ${salesData.giving.gifts} gifts`);
+
+        setText('#wf-gross', money(s.gross_cents));
+        const discAbs = Math.abs(s.discount_cents);
+        const retAbs = Math.abs(s.returns_cents);
+        const wfDisc = document.querySelector<HTMLElement>('#wf-discounts');
+        const wfRet = document.querySelector<HTMLElement>('#wf-returns');
+        if (wfDisc) {
+          wfDisc.textContent = discAbs > 0 ? `−${money(discAbs)}` : money(0);
+          wfDisc.classList.toggle('neg', discAbs > 0);
+        }
+        if (wfRet) {
+          wfRet.textContent = retAbs > 0 ? `−${money(retAbs)}` : money(0);
+          wfRet.classList.toggle('neg', retAbs > 0);
+        }
+        setText('#wf-net', money(s.net_sales_cents));
+        setText('#wf-cogs', money(s.cogs_cents));
+        setText('#wf-tax', money(s.tax_cents));
+
+        const deltaEl = document.querySelector<HTMLElement>('#rep-delta');
+        const delta = computeSalesDelta(s.net_sales_cents, ovData.previous_sales?.net_sales_cents, range);
+        if (deltaEl && delta) {
+          deltaEl.textContent = delta.text;
+          deltaEl.className = `rep-delta ${delta.direction}`;
+          deltaEl.hidden = false;
+        } else if (deltaEl) {
+          deltaEl.hidden = true;
+        }
+
+        // Interactive trend chart (keeps every point Medusa sends)
+        const chart = document.querySelector<HTMLElement>('#rep-chart')!;
+        const tooltip = document.querySelector<HTMLElement>('#rep-tooltip')!;
+        const normalized = normalizeSeries(ovData.series ?? [], 96);
+        chart.textContent = '';
+        chart.classList.remove('has-active');
+        chart.setAttribute('aria-label', normalized.ariaSummary);
+        tooltip.hidden = true;
+        if (!normalized.bars.length) {
+          chart.textContent = 'No sales points in this range.';
+        } else {
+          const activate = (col: HTMLElement, pt: { label: string; netSalesCents: number; orders: number }) => {
+            chart.querySelectorAll('.rep-col').forEach((el) => el.classList.toggle('is-active', el === col));
+            chart.classList.add('has-active');
+            tooltip.textContent = `${pt.label} · ${money(pt.netSalesCents)} · ${pt.orders} ${pt.orders === 1 ? 'order' : 'orders'}`;
+            const cr = chart.getBoundingClientRect();
+            const br = col.getBoundingClientRect();
+            const pct = cr.width > 0 ? ((br.left + br.width / 2 - cr.left) / cr.width) * 100 : 50;
+            tooltip.style.left = `${Math.max(16, Math.min(84, pct))}%`;
+            tooltip.hidden = false;
+          };
+          const clear = () => {
+            chart.classList.remove('has-active');
+            chart.querySelectorAll('.rep-col').forEach((el) => el.classList.remove('is-active'));
+            tooltip.hidden = true;
+          };
+          chart.onmouseleave = clear;
+          for (const pt of normalized.bars) {
+            const col = document.createElement('div');
+            col.className = 'rep-col';
+            col.tabIndex = 0;
+            col.setAttribute('role', 'img');
+            col.setAttribute('aria-label', `${pt.label}: ${money(pt.netSalesCents)}, ${pt.orders} ${pt.orders === 1 ? 'order' : 'orders'}`);
+            col.addEventListener('mouseenter', () => activate(col, pt));
+            col.addEventListener('focus', () => activate(col, pt));
+            col.addEventListener('blur', clear);
+            col.addEventListener('click', () => activate(col, pt));
+            const bar = document.createElement('div');
+            bar.className = `rep-col-bar${pt.isZero ? ' is-zero' : ''}${pt.isNegative ? ' is-negative' : ''}`;
+            bar.style.height = `${pt.heightPx}px`;
+            const lbl = document.createElement('span');
+            lbl.className = 'rep-col-lbl';
+            lbl.textContent = pt.showLabel ? pt.label : '';
+            col.appendChild(bar);
+            col.appendChild(lbl);
+            chart.appendChild(col);
+          }
+        }
+
+        // Payment mix
+        const mixBar = document.querySelector<HTMLElement>('#rep-mix-bar')!;
+        const mixList = document.querySelector<HTMLElement>('#rep-mix-list')!;
+        const tenders = (salesData.tenders ?? []).filter((t) => t.cents > 0);
+        const tenderTotal = tenders.reduce((sum, t) => sum + t.cents, 0);
+        setText('#rep-tender-total', money(tenderTotal));
+        mixBar.textContent = '';
+        mixList.textContent = '';
+        for (const t of tenders) {
+          const share = tenderTotal > 0 ? (t.cents / tenderTotal) * 100 : 0;
+          const color = TENDER_COLORS[t.type] ?? 'var(--ink-3)';
+          const seg = document.createElement('div');
+          seg.className = 'mix-seg';
+          seg.style.width = `${share}%`;
+          seg.style.background = color;
+          mixBar.appendChild(seg);
+
+          const li = document.createElement('li');
+          li.innerHTML = `<span class="mix-left"><span class="mix-dot" style="background:${color}"></span><span class="t-name"></span></span><span class="mix-right"><span class="muted">${Math.round(share)}%</span><strong></strong></span>`;
+          li.querySelector('.t-name')!.textContent = TENDER_LABEL[t.type] ?? t.type;
+          li.querySelector('strong')!.textContent = money(t.cents);
+          mixList.appendChild(li);
+        }
+
+        // Sales by team
+        const staffUl = document.querySelector<HTMLElement>('#rep-staff-list')!;
+        const staffRows = salesData.by_staff ?? [];
+        setText('#rep-staff-count', `${staffRows.length} staff`);
+        staffUl.textContent = '';
+        const staffPeak = Math.max(1, ...staffRows.map((r) => r.net_sales_cents));
+        for (const row of staffRows.slice(0, 8)) {
+          const li = document.createElement('li');
+          const pct = Math.max(6, Math.round((row.net_sales_cents / staffPeak) * 100));
+          li.innerHTML = `<div class="bar-row"><span class="bar-name"></span><span class="bar-sub"></span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>`;
+          appendStaffLabel(li.querySelector<HTMLElement>('.bar-name')!, row.name, row.staff);
+          li.querySelector('.bar-sub')!.textContent = `${row.orders} orders · ${money(row.net_sales_cents)}`;
+          staffUl.appendChild(li);
+        }
+
+        // Giving
+        const pills = document.querySelector<HTMLElement>('#rep-giving-pills')!;
+        pills.textContent = '';
+        const promptText = salesData.giving.prompt_yes_rate != null ? `Prompt yes rate ${Math.round(salesData.giving.prompt_yes_rate * 100)}%` : null;
+        for (const text of [
+          `Total ${money(salesData.giving.total_cents)}`,
+          `${salesData.giving.round_ups} round-ups (${money(salesData.giving.round_ups_cents)})`,
+          `${salesData.giving.gifts} gifts (${money(salesData.giving.gifts_cents)})`,
+          promptText,
+        ].filter(Boolean)) {
+          const span = document.createElement('span');
+          span.className = 'g-pill';
+          span.textContent = text!;
+          pills.appendChild(span);
+        }
+        const givingUl = document.querySelector<HTMLElement>('#rep-giving-list')!;
+        givingUl.textContent = '';
+        const gRows = salesData.giving.by_cashier ?? [];
+        const gPeak = Math.max(1, ...gRows.map((r) => r.total_cents));
+        for (const row of gRows.slice(0, 6)) {
+          const li = document.createElement('li');
+          const pct = Math.max(6, Math.round((row.total_cents / gPeak) * 100));
+          li.innerHTML = `<div class="bar-row"><span class="bar-name"></span><span class="bar-sub"></span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:var(--gold)"></div></div>`;
+          appendStaffLabel(li.querySelector<HTMLElement>('.bar-name')!, row.name);
+          li.querySelector('.bar-sub')!.textContent = `${row.round_ups + row.gifts} gifts · ${money(row.total_cents)}`;
+          givingUl.appendChild(li);
+        }
+
+        renderMargin();
+        renderDiscounts();
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError' || gen !== reqGen) return;
+        errBox.querySelector('span')!.textContent = `Could not load store reports: ${err instanceof Error ? err.message : 'Network error'}`;
+        errBox.hidden = false;
+      }
+    }
+
+    document.querySelector('#report-presets')?.addEventListener('click', (event) => {
+      const btn = (event.target as Element | null)?.closest<HTMLButtonElement>('.preset-pill');
+      if (!btn?.dataset.preset) return;
+      document.querySelectorAll('#report-presets .preset-pill').forEach((p) => p.setAttribute('aria-pressed', String(p === btn)));
+      void loadRange(rangeForPreset(btn.dataset.preset, today));
+    });
+
+    document.querySelector('#rep-range-form')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      document.querySelectorAll('#report-presets .preset-pill').forEach((p) => p.setAttribute('aria-pressed', 'false'));
+      void loadRange({ from: fromInput.value, to: toInput.value, label: 'Custom range', isPartial: false, comparisonLabel: 'vs prior range' });
+    });
+
+    document.querySelector('#margin-seg')?.addEventListener('click', (event) => {
+      const btn = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-margin-tab]');
+      if (!btn?.dataset.marginTab) return;
+      marginMode = btn.dataset.marginTab as 'vendor' | 'category';
+      document.querySelectorAll('#margin-seg .seg-btn').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      renderMargin();
+    });
+
+    document.querySelector('#disc-seg')?.addEventListener('click', (event) => {
+      const btn = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-disc-tab]');
+      if (!btn?.dataset.discTab) return;
+      discMode = btn.dataset.discTab as 'by_reason' | 'by_staff' | 'by_approver';
+      document.querySelectorAll('#disc-seg .seg-btn').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      renderDiscounts();
+    });
+
+    void loadRange(rangeForPreset('today', today));
+  }
+</script>

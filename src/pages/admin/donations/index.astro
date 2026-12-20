@@ -2,9 +2,12 @@
 export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
+import StaffAvatar from '@/components/admin/StaffAvatar.astro';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { svg } from '@/lib/admin-ui';
 import { money } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { listStaff } from '@/lib/time-clock/store';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -106,6 +109,11 @@ const owner = Astro.locals.admin?.owner === true;
 let data: Giving | null = null;
 let choices: ZeffyChoices | null = null;
 let problem = medusaConfigured(env) ? '' : 'The admin isn’t connected to Medusa yet.';
+const [avatars, dbStaff] = await Promise.all([
+  loadStaffAvatars(env),
+  listStaff(env.DB).catch(() => []),
+]);
+const staffById = new Map(dbStaff.map((s) => [s.id, s]));
 if (!problem) {
   try {
     data = await medusaJson<Giving>(env, 'reports/giving', { search: `?month=${month}` });
@@ -294,11 +302,22 @@ const short = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', m
                     </tr>
                   </thead>
                   <tbody>
-                    {g.by_cashier.map((c) => (
+                    {g.by_cashier.map((c) => {
+                      const matched = staffById.get(c.staff_id);
+                      const av = avatars.forPerson(
+                        { id: c.staff_id, name: c.name, email: matched?.email ?? null },
+                        { px: 36 },
+                      );
+                      return (
                       <tr>
                         <td>
-                          <div class="name">{c.name}</div>
-                          <div class="sub">{plural(c.sales, 'sale')}</div>
+                          <span class="person">
+                            <StaffAvatar name={c.name} photo={av.url} photo2x={av.url2x} px={36} />
+                            <span>
+                              <div class="name">{c.name}</div>
+                              <div class="sub">{plural(c.sales, 'sale')}</div>
+                            </span>
+                          </span>
                         </td>
                         <td class="num">
                           <div class="name">{pct(c.reader_yes_rate)}</div>
@@ -315,7 +334,8 @@ const short = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', m
                           <div class="name">{money(c.gifts_cents + c.round_ups_cents)}</div>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

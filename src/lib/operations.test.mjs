@@ -4,12 +4,15 @@ import test from 'node:test';
 import { BOOKS_PAGES } from './books.ts';
 import { MEDUSA_PATH } from './medusa-admin.ts';
 import {
+  buildPaybackPayload,
   caseTypeLabel,
   eventKindLabel,
   formatPhone,
   isBouncedCheckCase,
+  isFailedRefundCase,
   oneOf,
   otbUsedPercent,
+  paybackMethodLabel,
 } from './operations.ts';
 
 const ADMIN_PAGES = new URL('../pages/admin/', import.meta.url);
@@ -65,12 +68,33 @@ test('BOOKS_PAGES includes Cases & stuck sales tab', () => {
   assert.ok(BOOKS_PAGES.some((p) => p.href === '/admin/sales-tax/books/cases/'));
 });
 
+test('failed-refund payback validation requires a customer for store credit and formats method labels', () => {
+  assert.equal(isFailedRefundCase({ type: 'card_refund' }), true);
+  assert.equal(isFailedRefundCase({ type: 'tie_out' }), false);
+  assert.equal(paybackMethodLabel('store_credit'), 'store credit');
+  assert.equal(paybackMethodLabel('check'), 'check');
+  assert.deepEqual(buildPaybackPayload({ method: 'store_credit', customerId: '   ' }), {
+    ok: false,
+    error: 'Search and pick a customer before issuing store credit.',
+  });
+  assert.deepEqual(buildPaybackPayload({ method: 'store_credit', customerId: 'cus_1', note: '  Returned  ' }), {
+    ok: true,
+    payload: { method: 'store_credit', customer_id: 'cus_1', note: 'Returned' },
+  });
+  assert.deepEqual(buildPaybackPayload({ method: 'cash', note: '' }), {
+    ok: true,
+    payload: { method: 'cash' },
+  });
+  assert.equal(buildPaybackPayload({ method: 'wire' }).ok, false);
+});
+
 test('operations pages enforce manager role and only call allowed Medusa proxy paths', () => {
   const files = [
     'sales-tax/books/cases.astro',
     'customers/index.astro',
     'customers/[id].astro',
     'buying/open-to-buy.astro',
+    'buying/invoices/import.astro',
   ];
   for (const file of files) {
     const src = readFileSync(new URL(file, ADMIN_PAGES), 'utf8');

@@ -1,5 +1,6 @@
 /** @jsxImportSource preact */
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { avatarLoadFailed, shouldPendAvatar } from '@/lib/admin/avatar-state.mjs';
 import { againDays, againLine, againTimes, usualAgainDay, usualAgainSubject, usualAgainTime } from '@/lib/sunny-side/again.mjs';
 import { PART_LIMITS } from '@/lib/sunny-side/parts.mjs';
 import { sendLabel } from '@/lib/sunny-side/special.mjs';
@@ -108,6 +109,50 @@ const initials = (p: TestPerson) => {
   const words = (p.you ? p.email.split('@')[0] : p.name).split(/[\s._-]+/).filter(Boolean);
   return words.slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 };
+
+function TestPersonAvatar({ person }: { person: TestPerson }) {
+  const imgRef = useRef<HTMLImageElement>(null);
+  const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const broken = Boolean(person.avatarUrl && brokenUrl === person.avatarUrl);
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img || !person.avatarUrl) {
+      setPending(false);
+      return;
+    }
+    if (avatarLoadFailed(img)) {
+      setBrokenUrl(person.avatarUrl);
+      setPending(false);
+    } else {
+      setPending(shouldPendAvatar(img));
+    }
+  }, [person.avatarUrl, broken]);
+
+  return (
+    <span class="em-avatar-face">
+      {initials(person)}
+      {person.avatarUrl && !broken && (
+        <img
+          ref={imgRef}
+          class={pending ? 'pending' : undefined}
+          src={person.avatarUrl}
+          srcSet={person.avatarUrl2x ? `${person.avatarUrl} 1x, ${person.avatarUrl2x} 2x` : undefined}
+          alt=""
+          width={40}
+          height={40}
+          decoding="async"
+          onLoad={() => setPending(false)}
+          onError={() => {
+            setPending(false);
+            setBrokenUrl(person.avatarUrl ?? null);
+          }}
+        />
+      )}
+    </span>
+  );
+}
 const Tick = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M5 12.5l4.5 4.5L19 7.5" />
@@ -397,7 +442,7 @@ export function Send(props: Props) {
                   <label class="em-person-card">
                     <input type="checkbox" class="visually-hidden" value={p.email} checked={chosen.has(p.email)} onChange={(e) => choose(p.email, (e.target as HTMLInputElement).checked)} />
                     <span class="em-avatar" aria-hidden="true">
-                      <span class="em-avatar-face">{initials(p)}</span>
+                      <TestPersonAvatar person={p} />
                       <span class="em-avatar-back">
                         <Tick />
                       </span>

@@ -4,6 +4,9 @@
  * Loaded once by AdminBase as a bundled module, so the admin's CSP holds.
  */
 
+import { avatarLoadFailed, shouldPendAvatar } from "./avatar-state.mjs";
+import { dedupeByHref } from "./pulse";
+
 // ─── Toasts ──────────────────────────────────────────────────
 
 let region: HTMLElement | null = null;
@@ -51,37 +54,127 @@ export async function refreshParts(...selectors: string[]): Promise<boolean> {
     }
     if (focusedId)
       document.getElementById(focusedId)?.focus({ preventScroll: true });
+    observeHorizontalScrollRows();
+    watchAvatarImages();
     return true;
   } catch {
     return false;
   }
 }
 
+// ─── Navigation progress bar ─────────────────────────────────
+
+let progressBar: HTMLElement | null = null;
+
+function startNavProgress(): void {
+  if (!progressBar) {
+    progressBar = document.createElement("div");
+    progressBar.className = "nav-progress";
+    progressBar.setAttribute("aria-hidden", "true");
+    document.body.appendChild(progressBar);
+  }
+  progressBar.classList.remove("active");
+  void progressBar.offsetWidth;
+  progressBar.classList.add("active");
+}
+
+document.addEventListener("click", (event) => {
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  const link = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href]");
+  if (!link || link.target || link.hasAttribute("download")) return;
+  try {
+    const url = new URL(link.href, location.href);
+    if (url.origin === location.origin && url.pathname !== location.pathname) startNavProgress();
+  } catch {
+    // Ignore malformed hrefs.
+  }
+});
+addEventListener("pageshow", () => progressBar?.classList.remove("active"));
+
 // ─── Command palette (⌘K) ────────────────────────────────────
 
 interface Command {
   label: string;
+  sub?: string;
   hint: string;
+  group: "Quick Actions" | "Pages" | "Purchase Orders" | "Vendors" | "Products" | "Customers" | "Team";
   href: string;
+  shortcut?: string;
 }
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
 let palette: HTMLDialogElement | null = null;
 let people: Command[] | null = null;
+let purchaseOrders: Command[] | null = null;
+let vendors: Command[] | null = null;
+let customerResults: Command[] = [];
+let productResults: Command[] = [];
+let remoteSearchState: "idle" | "loading" | "error" = "idle";
+let searchTimer = 0;
+let searchReqGen = 0;
+
+interface GoTarget {
+  href: string;
+  label: string;
+  managerOnly?: boolean;
+}
+
+const GO: Record<string, GoTarget> = {
+  t: { href: "/admin/", label: "Today" },
+  o: { href: "/admin/sales-tax/books/reports/", label: "Store reports", managerOnly: true },
+  c: { href: "/admin/schedule/", label: "Schedule" },
+  h: { href: "/admin/hours/", label: "Hours" },
+  s: { href: "/admin/staff/", label: "Staff" },
+  b: { href: "/admin/buying/", label: "Purchase orders" },
+  r: { href: "/admin/receiving/", label: "Receiving" },
+  v: { href: "/admin/vendors/", label: "Vendors" },
+  e: { href: "/admin/email/", label: "Weekly email" },
+  k: { href: "/admin/customers/", label: "Customers" },
+  p: { href: "/admin/payroll/", label: "Payroll" },
+  x: { href: "/admin/sales-tax/", label: "Sales tax" },
+};
+
+function reachable(go: GoTarget): boolean {
+  if (document.querySelector(`.side-link[href="${go.href}"]`)) return true;
+  return Boolean(go.managerOnly && document.querySelector("[data-open-palette]"));
+}
+
+const SHORTCUT_FOR_HREF: Record<string, string> = Object.fromEntries(
+  Object.entries(GO).map(([key, go]) => [go.href, `G ${key.toUpperCase()}`]),
+);
+
+const QUICK_ACTIONS: Command[] = [
+  { label: "Store reports", sub: "Sales, margin by vendor, discounts, team & donations", hint: "Report", group: "Quick Actions", href: "/admin/sales-tax/books/reports/", shortcut: SHORTCUT_FOR_HREF["/admin/sales-tax/books/reports/"] },
+  { label: "What to buy", sub: "Restock suggestions across vendors", hint: "Action", group: "Quick Actions", href: "/admin/buying/to-buy/" },
+  { label: "Customer pickups", sub: "Ready pickups & damaged special orders", hint: "Action", group: "Quick Actions", href: "/admin/receiving/pickups/" },
+  { label: "Start a transfer", sub: "Move stock between warehouse & store", hint: "Action", group: "Quick Actions", href: "/admin/receiving/transfers/new/" },
+  { label: "Add a product", sub: "Create item in Medusa catalog", hint: "Action", group: "Quick Actions", href: "/admin/buying/products/new/" },
+  { label: "Daily tie-out", sub: "Check that the day’s sales add up to the penny", hint: "Action", group: "Quick Actions", href: "/admin/sales-tax/books/tie-out/" },
+  { label: "Ledger cases & stuck sales", sub: "Resolve exceptions and retry syncs", hint: "Action", group: "Quick Actions", href: "/admin/sales-tax/books/cases/" },
+  { label: "Bought at a store", sub: "Record an off-PO store run receipt", hint: "Action", group: "Quick Actions", href: "/admin/receiving/store-buy/" },
+];
 
 function pageCommands(): Command[] {
   const seen = new Set<string>();
   const links = [...document.querySelectorAll<HTMLAnchorElement>(".side-link")]
     .filter((link) => !seen.has(link.href) && seen.add(link.href))
-    .map((link) => ({
-      // The label alone, not the work waiting beside it.
-      label: link.querySelector(".side-label")?.textContent?.trim() ?? "",
-      hint: "Page",
-      href: link.href,
-      found: JSON.parse(link.dataset.found ?? "[]") as { href: string; label: string }[],
-    }));
+    .map((link) => {
+      const pathname = new URL(link.href, location.origin).pathname;
+      return {
+        // The label alone, not the work waiting beside it.
+        label: link.querySelector(".side-label")?.textContent?.trim() ?? "",
+        hint: "Page",
+        group: "Pages" as const,
+        href: link.href,
+        shortcut: SHORTCUT_FOR_HREF[pathname],
+        found: JSON.parse(link.dataset.found ?? "[]") as { href: string; label: string }[],
+      };
+    });
   // Each page, then the ones opened from a button on it.
-  return links.flatMap(({ found, ...page }) => [page, ...found.map((each) => ({ ...each, hint: "Page" }))]);
+  return links.flatMap(({ found, ...page }) => [
+    page,
+    ...found.map((each) => ({ ...each, hint: "Page", group: "Pages" as const })),
+  ]);
 }
 
 async function loadPeople(): Promise<Command[]> {
@@ -95,7 +188,8 @@ async function loadPeople(): Promise<Command[]> {
       : { people: [] };
     people = data.people.map((p) => ({
       label: p.name,
-      hint: "Person",
+      hint: "Team",
+      group: "Team",
       href: `/admin/staff/${encodeURIComponent(p.id)}/`,
     }));
   } catch {
@@ -104,79 +198,196 @@ async function loadPeople(): Promise<Command[]> {
   return people;
 }
 
-/** Matches every typed word against the start of a word in the label. */
-function matches(label: string, query: string): boolean {
-  const words = label.toLowerCase().split(/[\s&-]+/);
+async function loadCatalogIndexes(): Promise<void> {
+  const tasks: Promise<void>[] = [];
+  if (!purchaseOrders) {
+    tasks.push(
+      fetch("/api/admin/medusa/purchasing/orders/", { headers: { Accept: "application/json" } })
+        .then((res) => (res.ok ? (res.json() as Promise<{ purchase_orders?: Array<{ id: string; display_number?: string; vendor_name?: string; status?: string; vendor_confirmation?: string | null }> }>) : { purchase_orders: [] }))
+        .then((data) => {
+          purchaseOrders = (data.purchase_orders ?? []).slice(0, 80).map((po) => ({
+            label: po.display_number || po.id,
+            sub: [po.vendor_name, po.vendor_confirmation ? `#${po.vendor_confirmation}` : null].filter(Boolean).join(" · "),
+            hint: (po.status ?? "PO").replace(/_/g, " "),
+            group: "Purchase Orders" as const,
+            href: `/admin/buying/${encodeURIComponent(po.id)}/`,
+          }));
+        })
+        .catch(() => {
+          purchaseOrders = [];
+        }),
+    );
+  }
+  if (!vendors) {
+    tasks.push(
+      fetch("/api/admin/medusa/purchasing/vendors/", { headers: { Accept: "application/json" } })
+        .then((res) => (res.ok ? (res.json() as Promise<{ vendors?: Array<{ id: string; name: string; code?: string | null; active?: boolean }> }>) : { vendors: [] }))
+        .then((data) => {
+          vendors = (data.vendors ?? [])
+            .filter((v) => v.active !== false)
+            .map((v) => ({
+              label: v.name,
+              sub: v.code ? `Code ${v.code}` : "Vendor",
+              hint: "Vendor",
+              group: "Vendors" as const,
+              href: `/admin/vendors/?q=${encodeURIComponent(v.name)}`,
+            }));
+        })
+        .catch(() => {
+          vendors = [];
+        }),
+    );
+  }
+  await Promise.all(tasks);
+}
+
+function scheduleRemoteSearch(dialog: HTMLDialogElement, rawQuery: string): void {
+  clearTimeout(searchTimer);
+  const gen = ++searchReqGen;
+  customerResults = [];
+  productResults = [];
+  const q = rawQuery.trim();
+  if (q.length < 2) {
+    remoteSearchState = "idle";
+    return;
+  }
+  remoteSearchState = "loading";
+  render(dialog, rawQuery);
+  searchTimer = window.setTimeout(async () => {
+    try {
+      const [custRes, prodRes] = await Promise.all([
+        fetch(`/api/admin/medusa/operations/customers/?q=${encodeURIComponent(q)}&limit=4`, { headers: { Accept: "application/json" } }).catch(() => null),
+        fetch(`/api/admin/medusa/catalog/products/?q=${encodeURIComponent(q)}&limit=4`, { headers: { Accept: "application/json" } }).catch(() => null),
+      ]);
+      if (gen !== searchReqGen || !dialog.open) return;
+
+      const bothFailed = !custRes?.ok && !prodRes?.ok;
+      remoteSearchState = bothFailed ? "error" : "idle";
+
+      if (custRes?.ok) {
+        const data = (await custRes.json()) as {
+          customers?: Array<{ id: string; name?: string; email?: string; phone?: string; company_name?: string; store_credit_cents?: number }>;
+        };
+        customerResults = (data.customers ?? []).map((c) => {
+          const credit = c.store_credit_cents && c.store_credit_cents > 0 ? `$${(c.store_credit_cents / 100).toFixed(2)} credit` : null;
+          return {
+            label: c.name || c.company_name || c.email || "Customer",
+            sub: [c.phone, c.email, credit].filter(Boolean).join(" · "),
+            hint: "Customer",
+            group: "Customers" as const,
+            href: `/admin/customers/${encodeURIComponent(c.id)}/`,
+          };
+        });
+      }
+
+      if (prodRes?.ok) {
+        const data = (await prodRes.json()) as {
+          products?: Array<{ id: string; title: string; vendor_name?: string | null; status?: string; min_price_cents?: number | null }>;
+        };
+        productResults = (data.products ?? []).map((p) => {
+          const price = typeof p.min_price_cents === "number" && p.min_price_cents > 0 ? `$${(p.min_price_cents / 100).toFixed(2)}` : null;
+          return {
+            label: p.title,
+            sub: [p.vendor_name, price].filter(Boolean).join(" · "),
+            hint: p.status === "draft" ? "Draft" : "Product",
+            group: "Products" as const,
+            href: `/admin/buying/products/${encodeURIComponent(p.id)}/`,
+          };
+        });
+      }
+
+      const input = dialog.querySelector<HTMLInputElement>("input");
+      if (dialog.open && input) render(dialog, input.value);
+    } catch {
+      if (gen === searchReqGen && dialog.open) {
+        remoteSearchState = "error";
+        const input = dialog.querySelector<HTMLInputElement>("input");
+        if (input) render(dialog, input.value);
+      }
+    }
+  }, 200);
+}
+
+/** Matches every typed word against the start of a word in the label or subtitle. */
+function matches(command: Command, query: string): boolean {
+  const haystack = `${command.label} ${command.sub ?? ""}`.toLowerCase();
+  const words = haystack.split(/[\s&-]+/);
   return query
     .toLowerCase()
     .split(/\s+/)
     .filter(Boolean)
-    .every(
-      (part) =>
-        words.some((word) => word.startsWith(part)) ||
-        label.toLowerCase().includes(part),
-    );
+    .every((part) => words.some((word) => word.startsWith(part)) || haystack.includes(part));
 }
 
 function openPalette(): void {
   if (!palette) palette = buildPalette();
   const input = palette.querySelector<HTMLInputElement>("input")!;
   input.value = "";
+  clearTimeout(searchTimer);
+  searchReqGen += 1;
+  customerResults = [];
+  productResults = [];
+  remoteSearchState = "idle";
   palette.showModal();
   render(palette, "");
-  void loadPeople().then(() => palette?.open && render(palette, input.value));
+  void Promise.all([loadPeople(), loadCatalogIndexes()]).then(() => palette?.open && render(palette, input.value));
 }
 
 function buildPalette(): HTMLDialogElement {
   const dialog = document.createElement("dialog");
   dialog.className = "palette";
-  dialog.setAttribute("aria-label", "Go to");
+  dialog.setAttribute("aria-label", "Command palette");
   dialog.innerHTML = `
     <div class="palette-box">
-      <input type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"
-        placeholder="Go to a page or a person" autocomplete="off" spellcheck="false" />
+      <div class="palette-head">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+        <input type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"
+          placeholder="Search pages, POs, vendors, products, staff, or customers…" autocomplete="off" spellcheck="false" />
+        <kbd>Esc</kbd>
+      </div>
       <ul id="palette-list" role="listbox"></ul>
-      <p class="palette-foot"><kbd>↑</kbd><kbd>↓</kbd> to choose · <kbd>Enter</kbd> to open · <kbd>Esc</kbd> to close</p>
+      <p class="palette-foot"><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open · <kbd>?</kbd> shortcuts</p>
     </div>`;
   document.body.appendChild(dialog);
   const input = dialog.querySelector<HTMLInputElement>("input")!;
-  input.addEventListener("input", () => render(dialog, input.value));
+  input.addEventListener("input", () => {
+    render(dialog, input.value);
+    scheduleRemoteSearch(dialog, input.value);
+  });
   input.addEventListener("keydown", (event) => {
-    const options = [
-      ...dialog.querySelectorAll<HTMLElement>('[role="option"]'),
-    ];
-    const current = options.findIndex(
-      (option) => option.getAttribute("aria-selected") === "true",
-    );
+    if (event.key === "?" && !input.value.trim()) {
+      event.preventDefault();
+      dialog.close();
+      openHelp();
+      return;
+    }
+    const options = [...dialog.querySelectorAll<HTMLElement>('[role="option"]')];
+    const current = options.findIndex((option) => option.getAttribute("aria-selected") === "true");
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      const next =
-        (current + (event.key === "ArrowDown" ? 1 : -1) + options.length) %
-        options.length;
+      if (options.length === 0) return;
+      const next = (current + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
       select(input, options, next);
     } else if (event.key === "Enter" && options[current]) {
       event.preventDefault();
+      startNavProgress();
       location.href = options[current].dataset.href!;
     }
   });
   dialog.addEventListener("click", (event) => {
-    const option = (event.target as HTMLElement).closest<HTMLElement>(
-      '[role="option"]',
-    );
-    if (option) location.href = option.dataset.href!;
-    else if (event.target === dialog) dialog.close();
+    const option = (event.target as HTMLElement).closest<HTMLElement>('[role="option"]');
+    if (option) {
+      startNavProgress();
+      location.href = option.dataset.href!;
+    } else if (event.target === dialog) {
+      dialog.close();
+    }
   });
   return dialog;
 }
 
-function select(
-  input: HTMLInputElement,
-  options: HTMLElement[],
-  index: number,
-): void {
-  options.forEach((option, i) =>
-    option.setAttribute("aria-selected", String(i === index)),
-  );
+function select(input: HTMLInputElement, options: HTMLElement[], index: number): void {
+  options.forEach((option, i) => option.setAttribute("aria-selected", String(i === index)));
   const chosen = options[index];
   if (chosen) {
     input.setAttribute("aria-activedescendant", chosen.id);
@@ -184,50 +395,105 @@ function select(
   }
 }
 
+function groupIcon(group: Command["group"]): string {
+  switch (group) {
+    case "Quick Actions":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
+    case "Purchase Orders":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/></svg>';
+    case "Vendors":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>';
+    case "Products":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>';
+    case "Team":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
+    case "Customers":
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>';
+    default:
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+  }
+}
+
 function render(dialog: HTMLDialogElement, query: string): void {
   const list = dialog.querySelector("ul")!;
-  const all = [...pageCommands(), ...(people ?? [])];
-  // Nothing typed: every page, so none is out of reach. Typed: the best dozen.
-  const found = query.trim()
-    ? all.filter((command) => matches(command.label, query)).slice(0, 12)
-    : pageCommands();
+  const trimmed = query.trim();
+  const pages = dedupeByHref(QUICK_ACTIONS, pageCommands());
+  const found: Command[] = trimmed
+    ? [
+        ...QUICK_ACTIONS.filter((c) => matches(c, trimmed)).slice(0, 3),
+        ...pages.filter((c) => matches(c, trimmed)).slice(0, 4),
+        ...(purchaseOrders ?? []).filter((c) => matches(c, trimmed)).slice(0, 3),
+        ...(vendors ?? []).filter((c) => matches(c, trimmed)).slice(0, 3),
+        ...productResults.slice(0, 3),
+        ...customerResults.slice(0, 3),
+        ...(people ?? []).filter((c) => matches(c, trimmed)).slice(0, 3),
+      ]
+    : [...QUICK_ACTIONS.slice(0, 5), ...pages];
+
   list.textContent = "";
-  found.forEach((command, index) => {
+  let optionIndex = 0;
+  let lastGroup = "";
+  for (const command of found) {
+    if (command.group !== lastGroup) {
+      lastGroup = command.group;
+      const heading = document.createElement("li");
+      heading.className = "palette-group";
+      heading.setAttribute("role", "presentation");
+      heading.textContent = command.group;
+      list.appendChild(heading);
+    }
     const li = document.createElement("li");
-    li.id = `palette-${index}`;
+    li.id = `palette-${optionIndex++}`;
     li.setAttribute("role", "option");
     li.dataset.href = command.href;
+
+    const main = document.createElement("span");
+    main.className = "palette-item-main";
+    main.innerHTML = groupIcon(command.group);
     const label = document.createElement("span");
     label.textContent = command.label;
-    const hint = document.createElement("span");
-    hint.className = "palette-hint";
-    hint.textContent = command.hint;
-    li.appendChild(label);
-    li.appendChild(hint);
+    main.appendChild(label);
+    if (command.sub) {
+      const sub = document.createElement("span");
+      sub.className = "palette-item-sub";
+      sub.textContent = `· ${command.sub}`;
+      main.appendChild(sub);
+    }
+
+    const right = document.createElement("span");
+    right.className = "palette-right";
+    if (command.shortcut) {
+      for (const key of command.shortcut.split(" ")) {
+        const kbd = document.createElement("kbd");
+        kbd.textContent = key;
+        right.appendChild(kbd);
+      }
+    } else {
+      const hint = document.createElement("span");
+      hint.className = "palette-hint";
+      hint.textContent = command.hint;
+      right.appendChild(hint);
+    }
+
+    li.appendChild(main);
+    li.appendChild(right);
     list.appendChild(li);
-  });
+  }
   if (found.length === 0) {
     const empty = document.createElement("li");
     empty.className = "palette-empty";
-    empty.textContent = "Nothing matches.";
+    empty.textContent =
+      remoteSearchState === "loading"
+        ? "Searching customers and products…"
+        : remoteSearchState === "error"
+          ? "Nothing matches locally. Couldn’t search customers and products."
+          : "Nothing matches.";
     list.appendChild(empty);
   }
-  select(
-    dialog.querySelector("input")!,
-    [...list.querySelectorAll<HTMLElement>('[role="option"]')],
-    0,
-  );
+  select(dialog.querySelector("input")!, [...list.querySelectorAll<HTMLElement>('[role="option"]')], 0);
 }
 
 // ─── Keyboard shortcuts ──────────────────────────────────────
-
-const GO: Record<string, { href: string; label: string }> = {
-  t: { href: "/admin/", label: "Today" },
-  h: { href: "/admin/hours/", label: "Hours" },
-  s: { href: "/admin/staff/", label: "Staff" },
-  p: { href: "/admin/payroll/", label: "Payroll" },
-  c: { href: "/admin/schedule/", label: "Schedule" },
-};
 
 let help: HTMLDialogElement | null = null;
 
@@ -236,13 +502,11 @@ function openHelp(): void {
     help = document.createElement("dialog");
     help.className = "shortcuts";
     help.setAttribute("aria-labelledby", "shortcuts-title");
-    const available = Object.entries(GO).filter(([, go]) =>
-      document.querySelector(`.side-link[href="${go.href}"]`),
-    );
+    const available = Object.entries(GO).filter(([, go]) => reachable(go));
     help.innerHTML = `
       <h2 id="shortcuts-title">Keyboard shortcuts</h2>
       <dl>
-        <dt><kbd>${isMac ? "⌘" : "Ctrl"}</kbd><kbd>K</kbd></dt><dd>Go to a page or a person</dd>
+        <dt><kbd>${isMac ? "⌘" : "Ctrl"}</kbd><kbd>K</kbd></dt><dd>Find a page, action, PO, product, person or customer</dd>
         ${available.map(([key, go]) => `<dt><kbd>G</kbd><kbd>${key.toUpperCase()}</kbd></dt><dd>${go.label}</dd>`).join("")}
         <dt><kbd>?</kbd></dt><dd>This list</dd>
       </dl>
@@ -288,10 +552,11 @@ if (document.querySelector(".side-link")) {
     } else if (event.key === "g") {
       pendingG = Date.now();
     } else if (Date.now() - pendingG < 1200 && GO[event.key]) {
-      const link = document.querySelector<HTMLAnchorElement>(
-        `.side-link[href="${GO[event.key].href}"]`,
-      );
-      if (link) location.href = link.href;
+      const go = GO[event.key];
+      if (reachable(go)) {
+        startNavProgress();
+        location.href = go.href;
+      }
       pendingG = 0;
     }
   });
@@ -383,3 +648,54 @@ if (menuButton && sideMenu) {
   // Back to a page from the browser's memory, it opens closed, as the page would.
   addEventListener("pageshow", (event) => event.persisted && setOpen(false));
 }
+
+const HORIZONTAL_SCROLL_ROWS = ".subnav, .quick-dock, .pulse-presets, .report-presets, .seg, .staff-filters";
+const observedHorizontalRows = new WeakSet<HTMLElement>();
+
+function observeHorizontalScrollRows(): void {
+  for (const scroller of document.querySelectorAll<HTMLElement>(HORIZONTAL_SCROLL_ROWS)) {
+    if (observedHorizontalRows.has(scroller)) continue;
+    observedHorizontalRows.add(scroller);
+    const markEdges = () => {
+      scroller.classList.toggle("more-left", scroller.scrollLeft > 1);
+      scroller.classList.toggle(
+        "more-right",
+        scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1,
+      );
+    };
+    scroller.addEventListener("scroll", markEdges, { passive: true });
+    new ResizeObserver(markEdges).observe(scroller);
+    markEdges();
+  }
+}
+
+// Center the current section subnav tab horizontally without scrolling the page vertically.
+const subnav = document.querySelector<HTMLElement>(".subnav");
+const activeSubnav = subnav?.querySelector<HTMLElement>('.subnav-link[aria-current="page"]');
+if (subnav && activeSubnav) {
+  subnav.scrollLeft = Math.max(0, activeSubnav.offsetLeft - (subnav.clientWidth - activeSubnav.offsetWidth) / 2);
+}
+observeHorizontalScrollRows();
+
+// Fade in still-loading avatar photos once loaded, and hide only on a genuine load error so
+// initials stay visible (CSP blocks inline onerror). Default opacity is 1, so cached images or
+// unstarted fetches never get stuck invisible.
+export function watchAvatarImages(root: Document | Element = document): void {
+  for (const img of root.querySelectorAll<HTMLImageElement>(".avatar-img, .who-avatar img")) {
+    if (img.dataset.avatarBound) continue;
+    img.dataset.avatarBound = "1";
+    if (shouldPendAvatar(img)) img.classList.add("pending");
+    img.addEventListener("load", () => {
+      img.hidden = false;
+      img.classList.remove("pending");
+    });
+    img.addEventListener("error", () => {
+      img.classList.remove("pending");
+      img.hidden = true;
+    });
+    if (avatarLoadFailed(img)) {
+      img.hidden = true;
+    }
+  }
+}
+watchAvatarImages();

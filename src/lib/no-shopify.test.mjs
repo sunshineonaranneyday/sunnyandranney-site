@@ -24,7 +24,11 @@ const withoutComments = (text) =>
     .replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 
 test('no admin page names Shopify', () => {
-  const pages = [...astroFiles(join(root, 'pages/admin')), join(root, 'layouts/AdminBase.astro')];
+  const pages = [
+    ...astroFiles(join(root, 'pages/admin')),
+    join(root, 'layouts/AdminBase.astro'),
+    join(root, 'lib/admin/shell.ts'),
+  ];
   const named = pages.filter((path) => /Shopify/.test(withoutComments(readFileSync(path, 'utf8'))));
   assert.deepEqual(named.map((path) => path.slice(root.length)), []);
 });

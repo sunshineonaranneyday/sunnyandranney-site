@@ -18,7 +18,7 @@ When `FORWARD_TO_EMAIL` is set, the worker forwards the email first so a Medusa 
    ```
 3. In Cloudflare Dashboard -> **Email** -> **Email Routing** -> **Routing rules**:
    - Create a custom address `orders@sunnyandranney.com`.
-   - Set **Action** to **Send to a Worker** and choose `sunny-and-ranney-order-emails`.
+   - Set **Action** to **Send to a Worker** and choose `order-emails`.
 
 ## Automatic tracking from the buyer's mailbox
 
@@ -35,7 +35,7 @@ So confirmations are tracked automatically without forwarding each one by hand:
 
 1. Tail worker logs in one terminal:
    ```sh
-   npx wrangler tail sunny-and-ranney-order-emails
+   npx wrangler tail order-emails
    ```
 2. Forward a Faire or vendor order confirmation to `orders@sunnyandranney.com`.
 3. Confirm it appears on `https://admin.sunnyandranney.com/admin/buying/order-emails/` with its vendor, confirmation #, approximate delivery date, and parsed items compared against the open PO (or flagged as **Not in system yet**).

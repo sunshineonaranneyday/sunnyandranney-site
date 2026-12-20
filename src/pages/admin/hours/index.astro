@@ -2,6 +2,8 @@
 export const prerender = false;
 
 import AdminBase from '@/layouts/AdminBase.astro';
+import StaffAvatar from '@/components/admin/StaffAvatar.astro';
+import { loadStaffAvatars } from '@/lib/admin/load-avatars';
 import { connectionStatus } from '@/lib/gusto/connection.mjs';
 import { canSendHours } from '@/lib/gusto/mcp-oauth.mjs';
 import { gustoConfig } from '@/lib/gusto/oauth.mjs';
@@ -16,21 +18,22 @@ import {
 import { entriesForWeek, hoursByEntry, listStaff } from '@/lib/time-clock/store';
 import { localMinutes } from '@/lib/admin/today.mjs';
 import { formatMinutes } from '@/lib/admin/time-input.mjs';
-import { initials, svg, tone } from '@/lib/admin-ui';
+import { svg } from '@/lib/admin-ui';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
-const db = Astro.locals.runtime.env.DB;
+const env = Astro.locals.runtime.env;
+const db = env.DB;
 // Hours are typed into Gusto by hand unless the MCP sign-in granted adding time sheets.
 const handEntry =
-  gustoConfig(Astro.locals.runtime.env)?.route === 'mcp' && !canSendHours(((await connectionStatus(db))?.scopes ?? '').split(' '));
+  gustoConfig(env)?.route === 'mcp' && !canSendHours(((await connectionStatus(db))?.scopes ?? '').split(' '));
 const now = new Date().toISOString();
 const today = localDate(now);
 const requested = Astro.url.searchParams.get('week');
 const weekStart = workweekStart(isIsoDate(requested) ? (requested as string) : today);
 const currentWeek = workweekStart(today);
 
-const [entries, staff, schedule] = await Promise.all([
+const [entries, staff, schedule, avatars] = await Promise.all([
   entriesForWeek(db, weekStart),
   listStaff(db, true),
   db
@@ -39,7 +42,9 @@ const [entries, staff, schedule] = await Promise.all([
     .all<{ staff_id: string; date: string; start_min: number | null; end_min: number | null; away: number }>()
     .then((r) => r.results)
     .catch(() => []),
+  loadStaffAvatars(env),
 ]);
+const staffById = new Map(staff.map((s) => [s.id, s]));
 const hours = hoursByEntry(entries);
 const myEmail = Astro.locals.admin.email;
 const scheduled = new Map(schedule.map((s) => [`${s.staff_id}|${s.date}`, s]));
@@ -185,11 +190,16 @@ const isThisWeek = weekStart === currentWeek;
     {
       ordered.map(([staffId, person]) => {
         const mine = person.rows.filter((entry) => canApprove(entry, person.isSelf)).map(({ id, version }) => ({ id, version }));
+        const staffRow = staffById.get(staffId);
+        const av = avatars.forPerson(
+          { id: staffId, name: person.name, email: staffRow?.email ?? person.rows[0]?.email ?? null },
+          { px: 36 },
+        );
         return (
           <section class="card person-card">
             <div class="person-header">
               <a class="person" href={`/admin/staff/${encodeURIComponent(staffId)}/`}>
-                <span class="avatar" data-tone={tone(person.name)}>{initials(person.name)}</span>
+                <StaffAvatar name={person.name} photo={av.url} photo2x={av.url2x} px={36} />
                 <h2>{person.name}</h2>
               </a>
               <div class="person-total">
@@ -283,7 +293,7 @@ const isThisWeek = weekStart === currentWeek;
                         {!locked && !person.isSelf && (
                           <div class="row-actions">
                             {entry.status === 'pending' && (
-                              <button type="button" class="btn" data-edit>{entry.clock_out_at ? 'More' : 'Edit'}</button>
+                              <button type="button" class="btn" data-edit>Edit</button>
                             )}
                             {canApprove(entry, person.isSelf) && (
                               <button type="button" class="btn btn-primary" data-approve-many data-entries={JSON.stringify([{ id: entry.id, version: entry.version }])}>
@@ -378,14 +388,16 @@ const isThisWeek = weekStart === currentWeek;
     font-variant-numeric: tabular-nums;
     color: var(--ink);
     background: transparent;
-    border: 1px dashed transparent;
+    border: 1px solid transparent;
+    border-bottom: 1.5px dashed var(--line-strong);
     border-radius: 6px;
     padding: 0.25rem 0.375rem;
     margin-left: -0.375rem;
     cursor: text;
+    transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease);
   }
-  .time:hover { border-color: var(--line); background: var(--sunk); }
-  .time-missing { color: var(--red); font-weight: 700; border-color: color-mix(in srgb, var(--red) 40%, transparent); }
+  .time:hover { border-color: var(--line-strong); border-bottom-style: solid; background: var(--sunk); }
+  .time-missing { color: var(--red); font-weight: 700; border: 1px dashed color-mix(in srgb, var(--red) 45%, transparent); }
   .time-input {
     width: 6.5rem;
     max-width: 100%;
