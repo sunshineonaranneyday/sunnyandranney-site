@@ -122,12 +122,14 @@ test('a page opened from a button is under its page, so that page lights up, and
       'What to buy',
       'Order emails',
       'Open-to-buy',
+      'Costs to match',
       'Transfers',
       'Customer pickups',
       'Sold furniture',
       'Vendor returns',
       'Freight claims',
       'Cycle counts',
+      'Label printers',
     ],
   );
   for (const { page, link } of found) assert.equal(currentHref(page.href, allLinks(navFor(PEOPLE.owner))), link.href);
@@ -159,7 +161,10 @@ test('the current page is the deepest link the path starts with', () => {
   assert.equal(currentHref('/admin', links), '/admin/');
   assert.equal(currentHref('/admin/buying/', links), '/admin/buying/');
   assert.equal(currentHref('/admin/buying/po_123', links), '/admin/buying/');
-  assert.equal(currentHref('/admin/buying/costs/', links), '/admin/buying/costs/');
+  assert.equal(currentHref('/admin/buying/costs/', links), '/admin/buying/');
+  assert.equal(currentHref('/admin/receiving/printers/', links), '/admin/receiving/');
+  assert.equal(currentHref('/admin/sales-tax/books/reports/', links), '/admin/sales-tax/books/reports/');
+  assert.equal(currentHref('/admin/sales-tax/books/cases/', links), '/admin/sales-tax/books/');
   assert.equal(currentHref('/admin/hours/send', links), '/admin/hours/');
   assert.equal(currentHref('/admin/hours/history/', links), '/admin/hours/history/');
   assert.equal(currentHref('/admin/payroll/', links), '/admin/payroll/');
@@ -168,10 +173,10 @@ test('the current page is the deepest link the path starts with', () => {
   assert.equal(currentHref('/admin/nowhere/', links), undefined);
 });
 
-test('Today is first, with no heading: home, and the list of what needs you', () => {
+test('Today and Reports sit first, with no heading: daily command and store pulse', () => {
   const [top] = navFor(PEOPLE.manager).sections;
   assert.equal(top.heading, '');
-  assert.deepEqual(top.links.map((link) => link.href), ['/admin/']);
+  assert.deepEqual(top.links.map((link) => link.href), ['/admin/', '/admin/sales-tax/books/reports/']);
 });
 
 test('Gusto’s connection is under Payroll, the owner’s alone, not pinned to the foot', () => {

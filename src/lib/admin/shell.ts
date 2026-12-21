@@ -5,6 +5,7 @@
  */
 
 import { avatarLoadFailed, shouldPendAvatar } from "./avatar-state.mjs";
+import { medusaNavMarks } from "./nav-status.mjs";
 import { dedupeByHref } from "./pulse";
 
 // ─── Toasts ──────────────────────────────────────────────────
@@ -507,6 +508,7 @@ function openHelp(): void {
       <h2 id="shortcuts-title">Keyboard shortcuts</h2>
       <dl>
         <dt><kbd>${isMac ? "⌘" : "Ctrl"}</kbd><kbd>K</kbd></dt><dd>Find a page, action, PO, product, person or customer</dd>
+        <dt><kbd>${isMac ? "⌘" : "Ctrl"}</kbd><kbd>\\</kbd></dt><dd>Collapse or expand navigation rail</dd>
         ${available.map(([key, go]) => `<dt><kbd>G</kbd><kbd>${key.toUpperCase()}</kbd></dt><dd>${go.label}</dd>`).join("")}
         <dt><kbd>?</kbd></dt><dd>This list</dd>
       </dl>
@@ -538,6 +540,13 @@ if (document.querySelector(".side-link")) {
       else openPalette();
       return;
     }
+    if ((event.metaKey || event.ctrlKey) && event.key === "\\") {
+      if (matchMedia("(min-width: 1024px) and (pointer: fine)").matches && document.querySelector("[data-toggle-rail]")) {
+        event.preventDefault();
+        toggleRail();
+      }
+      return;
+    }
     if (
       event.metaKey ||
       event.ctrlKey ||
@@ -565,7 +574,196 @@ if (document.querySelector(".side-link")) {
     ?.addEventListener("click", openPalette);
 }
 
-// ─── Navigation ──────────────────────────────────────────────
+// ─── Navigation, collapsible rail, tooltips & live ops marks ─
+
+function setRailCollapsed(collapsed: boolean): void {
+  document.documentElement.classList.toggle("rail-collapsed", collapsed);
+  const btn = document.querySelector<HTMLButtonElement>("[data-toggle-rail]");
+  if (btn) {
+    btn.setAttribute("aria-pressed", String(collapsed));
+    btn.setAttribute("aria-label", collapsed ? "Expand navigation rail" : "Collapse navigation rail");
+    btn.title = collapsed ? `Expand sidebar (${isMac ? "⌘\\" : "Ctrl+\\"})` : `Collapse sidebar (${isMac ? "⌘\\" : "Ctrl+\\"})`;
+  }
+  hideRailTip();
+  document.cookie = `sr_rail=${collapsed ? "1" : "0"}; path=/admin; max-age=31536000; SameSite=Lax`;
+}
+
+function toggleRail(): void {
+  setRailCollapsed(!document.documentElement.classList.contains("rail-collapsed"));
+}
+
+const railToggle = document.querySelector<HTMLButtonElement>("[data-toggle-rail]");
+if (railToggle) {
+  if (!isMac) {
+    const collapsed = document.documentElement.classList.contains("rail-collapsed");
+    railToggle.title = collapsed ? "Expand sidebar (Ctrl+\\)" : "Collapse sidebar (Ctrl+\\)";
+  }
+  railToggle.addEventListener("click", toggleRail);
+}
+
+// Add quiet hover shortcut hints on desktop links and floating tooltips when collapsed.
+let railTip: HTMLDivElement | null = null;
+function showRailTip(anchor: HTMLElement, label: string, sub?: string, shortcut?: string): void {
+  if (!document.documentElement.classList.contains("rail-collapsed")) return;
+  if (!matchMedia("(min-width: 1024px) and (pointer: fine)").matches) return;
+  if (!railTip) {
+    railTip = document.createElement("div");
+    railTip.className = "rail-tip";
+    railTip.setAttribute("role", "tooltip");
+    document.body.appendChild(railTip);
+  }
+  railTip.textContent = "";
+  const titleEl = document.createElement("span");
+  titleEl.textContent = label;
+  railTip.appendChild(titleEl);
+  if (sub) {
+    const subEl = document.createElement("span");
+    subEl.className = "rail-tip-sub";
+    subEl.textContent = `· ${sub}`;
+    railTip.appendChild(subEl);
+  }
+  if (shortcut) {
+    const kbd = document.createElement("kbd");
+    kbd.textContent = shortcut;
+    railTip.appendChild(kbd);
+  }
+  const rect = anchor.getBoundingClientRect();
+  railTip.style.left = `${rect.right + 10}px`;
+  railTip.style.top = `${rect.top + rect.height / 2}px`;
+  railTip.style.transform = "translateY(-50%)";
+  railTip.classList.add("visible");
+}
+
+function hideRailTip(): void {
+  railTip?.classList.remove("visible");
+}
+
+for (const link of document.querySelectorAll<HTMLAnchorElement>(".side-link")) {
+  const pathname = new URL(link.href, location.origin).pathname;
+  const shortcut = SHORTCUT_FOR_HREF[pathname];
+  if (shortcut && !link.classList.contains("side-child")) {
+    const hint = document.createElement("span");
+    hint.className = "side-kbd";
+    hint.setAttribute("aria-hidden", "true");
+    hint.textContent = shortcut;
+    link.appendChild(hint);
+  }
+  const show = () => {
+    const label = link.dataset.label || link.querySelector(".side-label")?.textContent?.trim() || "";
+    const spoken = link.querySelector<HTMLElement>(".nav-mark")?.title || undefined;
+    if (label) showRailTip(link, label, spoken, shortcut);
+  };
+  link.addEventListener("mouseenter", show);
+  link.addEventListener("focus", show);
+  link.addEventListener("mouseleave", hideRailTip);
+  link.addEventListener("blur", hideRailTip);
+}
+
+const searchBtn = document.querySelector<HTMLElement>("[data-open-palette]");
+if (searchBtn) {
+  const show = () => showRailTip(searchBtn, "Search", undefined, isMac ? "⌘K" : "Ctrl K");
+  searchBtn.addEventListener("mouseenter", show);
+  searchBtn.addEventListener("focus", show);
+  searchBtn.addEventListener("mouseleave", hideRailTip);
+  searchBtn.addEventListener("blur", hideRailTip);
+}
+
+// Live Medusa operational badges on Receiving, Purchase orders, and Books / Sales tax.
+// Cached in sessionStorage for 45s so page-to-page navigation stays instant with zero pop-in.
+type LiveNavMark = { text: string; spoken: string; tone: "alert" | "plain"; count?: number };
+const OPS_MARKS_KEY = "sr_nav_ops_marks_v1";
+const OPS_MARKS_TTL = 45_000;
+
+function applyLiveNavMarks(marks: Record<string, LiveNavMark>): void {
+  for (const link of document.querySelectorAll<HTMLAnchorElement>(".side-link")) {
+    const pathname = new URL(link.href, location.origin).pathname;
+    if (link.dataset.serverMark === "1") continue;
+    const mark = marks[pathname];
+    const existing = link.querySelector<HTMLElement>(".nav-mark[data-live='1']");
+    if (!mark) {
+      existing?.remove();
+      const baseLabel = link.dataset.label;
+      if (baseLabel && link.getAttribute("aria-label")?.startsWith(`${baseLabel}, `)) {
+        link.removeAttribute("aria-label");
+      }
+      continue;
+    }
+    const pill = existing ?? document.createElement("span");
+    pill.className = "nav-mark";
+    pill.dataset.live = "1";
+    pill.dataset.tone = mark.tone;
+    pill.title = mark.spoken;
+    pill.setAttribute("aria-hidden", "true");
+    pill.textContent = mark.text;
+    if (!existing) link.appendChild(pill);
+    const baseLabel = link.dataset.label || link.querySelector(".side-label")?.textContent?.trim();
+    if (baseLabel) link.setAttribute("aria-label", `${baseLabel}, ${mark.spoken}`);
+  }
+  const menuBtn = document.querySelector<HTMLButtonElement>(".menu-button");
+  if (menuBtn) {
+    const allMarks = [...document.querySelectorAll<HTMLElement>(".side-nav .nav-mark")];
+    const hasAlert = allMarks.some((m) => m.dataset.tone === "alert");
+    const hasAny = allMarks.length > 0;
+    let dot = menuBtn.querySelector<HTMLElement>(".menu-mark");
+    if (hasAny) {
+      if (!dot) {
+        dot = document.createElement("span");
+        dot.className = "menu-mark";
+        dot.setAttribute("aria-hidden", "true");
+        menuBtn.appendChild(dot);
+      }
+      dot.dataset.tone = hasAlert ? "alert" : "plain";
+      menuBtn.setAttribute("aria-label", "Menu, has work waiting");
+    }
+  }
+}
+
+async function hydrateLiveNavMarks(): Promise<void> {
+  if (!document.querySelector("[data-open-palette]")) return;
+  try {
+    const raw = sessionStorage.getItem(OPS_MARKS_KEY);
+    if (raw) {
+      const cached = JSON.parse(raw) as { at: number; marks: Record<string, LiveNavMark> };
+      if (cached?.marks && Date.now() - cached.at < OPS_MARKS_TTL) {
+        applyLiveNavMarks(cached.marks);
+        return;
+      }
+    }
+  } catch {
+    // Ignore storage read errors.
+  }
+
+  const getJson = async <T,>(url: string): Promise<T | null> => {
+    try {
+      const res = await fetch(url, { headers: { Accept: "application/json" } });
+      return res.ok ? ((await res.json()) as T) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const [pickupsRes, emailsRes, casesRes, stuckRes] = await Promise.all([
+    getJson<{ summary?: { needs_call?: number; damaged?: number } }>("/api/admin/medusa/warehouse/pickups/?summary=1"),
+    getJson<{ summary?: { needs_review?: number; missing_po?: number; item_mismatches?: number } }>("/api/admin/medusa/purchasing/order-emails/?summary=1"),
+    getJson<{ all_counts?: { open?: number } }>("/api/admin/medusa/operations/cases/?status=open&limit=1"),
+    getJson<{ counts?: { dead?: number; pending?: number } }>("/api/admin/medusa/operations/stuck-sales/?limit=1"),
+  ]);
+
+  const marks = medusaNavMarks({
+    pickups: pickupsRes?.summary ?? null,
+    orderEmails: emailsRes?.summary ?? null,
+    openCases: casesRes?.all_counts?.open ?? null,
+    stuckSales: stuckRes?.counts ? (stuckRes.counts.dead ?? 0) + (stuckRes.counts.pending ?? 0) : null,
+  }) as Record<string, LiveNavMark>;
+
+  applyLiveNavMarks(marks);
+  try {
+    sessionStorage.setItem(OPS_MARKS_KEY, JSON.stringify({ at: Date.now(), marks }));
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+void hydrateLiveNavMarks();
 
 // The sidebar list scrolls on an iPad or a short window. Bring the current page
 // into view, and mark the edges that have more, since Safari hides scrollbars.

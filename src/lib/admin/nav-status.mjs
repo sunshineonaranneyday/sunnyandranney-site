@@ -113,6 +113,81 @@ export function navStatus({ entries, week, send, taxMonths, now, myEmail }) {
 }
 
 /**
+ * Live Medusa operational work waiting, turned into the same NavMark shape so
+ * Receiving, Purchase orders, and Books / Sales tax carry badges where the work lives.
+ * @param {object} input
+ * @param {{ needs_call?: number, damaged?: number } | null} [input.pickups]
+ * @param {{ needs_review?: number, missing_po?: number, item_mismatches?: number } | null} [input.orderEmails]
+ * @param {number | null} [input.openCases]
+ * @param {number | null} [input.stuckSales]
+ * @returns {NavStatus}
+ */
+export function medusaNavMarks({ pickups, orderEmails, openCases, stuckSales }) {
+  /** @type {NavStatus} */
+  const marks = {};
+
+  if (pickups) {
+    const needsCall = pickups.needs_call ?? 0;
+    const damaged = pickups.damaged ?? 0;
+    const count = needsCall + damaged;
+    if (count > 0) {
+      const parts = [
+        needsCall && `${plural(needsCall, 'pickup', 'pickups')} to call`,
+        damaged && `${plural(damaged, 'damaged special order', 'damaged special orders')}`,
+      ].filter(Boolean);
+      marks['/admin/receiving/'] = {
+        text: count > MAX_COUNT ? `${MAX_COUNT}+` : String(count),
+        spoken: parts.join(', '),
+        tone: 'alert',
+        count,
+      };
+    }
+  }
+
+  if (orderEmails) {
+    const review = orderEmails.needs_review ?? 0;
+    const missingPo = orderEmails.missing_po ?? 0;
+    const mismatches = orderEmails.item_mismatches ?? 0;
+    const count = review + missingPo + mismatches;
+    if (count > 0) {
+      const parts = [
+        mismatches && `${plural(mismatches, 'order mismatch', 'order mismatches')}`,
+        review && `${plural(review, 'order email', 'order emails')} to review`,
+        missingPo && `${plural(missingPo, 'email', 'emails')} missing a PO`,
+      ].filter(Boolean);
+      marks['/admin/buying/'] = {
+        text: count > MAX_COUNT ? `${MAX_COUNT}+` : String(count),
+        spoken: parts.join(', '),
+        tone: mismatches > 0 || review > 0 ? 'alert' : 'plain',
+        count,
+      };
+    }
+  }
+
+  if (openCases != null || stuckSales != null) {
+    const cases = openCases ?? 0;
+    const stuck = stuckSales ?? 0;
+    const count = cases + stuck;
+    if (count > 0) {
+      const parts = [
+        cases && `${plural(cases, 'open ledger case', 'open ledger cases')}`,
+        stuck && `${plural(stuck, 'stuck sale', 'stuck sales')}`,
+      ].filter(Boolean);
+      const mark = {
+        text: count > MAX_COUNT ? `${MAX_COUNT}+` : String(count),
+        spoken: parts.join(', '),
+        tone: /** @type {'alert'} */ ('alert'),
+        count,
+      };
+      marks['/admin/sales-tax/books/'] = mark;
+      marks['/admin/sales-tax/'] = mark;
+    }
+  }
+
+  return marks;
+}
+
+/**
  * Open shifts and finished ones not yet approved, from as far back as Today
  * looks: the part of Today's read that hoursToReview uses.
  */
