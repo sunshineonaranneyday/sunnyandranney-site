@@ -757,7 +757,7 @@ const icon = (name: string) =>
   .side-group.is-open .side-children-wrap {
     grid-template-rows: 1fr;
     opacity: 1;
-    visibility: visible;
+    visibility: inherit;
     transition: grid-template-rows 0.2s var(--ease), opacity 0.16s var(--ease);
   }
   .side-children-wrap > .side-children {
@@ -785,7 +785,7 @@ const icon = (name: string) =>
   }
   .side-child[aria-current='page']::before { left: 0; top: 6px; bottom: 6px; border-radius: 0 3px 3px 0; }
   @media (prefers-reduced-motion: reduce) {
-    .side-children-wrap, .side-chevron { transition: none; }
+    .side-children-wrap, .side-group.is-open .side-children-wrap, .side-chevron { transition: none; }
   }
 
   /* Floating tooltip for collapsed desktop rail (managed by shell.ts, never clipped by overflow). */

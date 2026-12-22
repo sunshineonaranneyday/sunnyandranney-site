@@ -6,11 +6,10 @@
  *
  *  1. Today comes first, with no heading. It's home and the list of what needs
  *     you, like Stripe's Home and Linear's Inbox.
- *  2. Sections are the store's jobs, ordered by how often the store does them:
- *     the daily ones at the top, and the rarely used last in each section
- *     (Material: "Put the most frequent destinations at the top"; NN/g:
- *     "place less-important ones at the bottom"). Each page says how often in
- *     `cadence`. The order never changes by itself, so it can be learned
+ *  2. Manager navigation follows the store's retail workflow: Today and Reports
+ *     first, then Inventory, Purchasing, Customers, Team, and Finance
+ *     (RETAIL_HUB_ORDER). Non-manager views (such as the store tablet) order by
+ *     daily cadence. The order never changes by itself, so it can be learned
  *     (NN/g: reordering on its own "break[s] users' ability to build spatial memory").
  *  3. A setting lives under the page it sets, as in Lightspeed (Sell > Settings)
  *     and Toast (setup "shouldn't need to be accessed on a regular basis"), not
@@ -31,13 +30,15 @@ import { EMAIL_HOST } from '../admin-host.mjs';
 /** @typedef {'manager' | 'kiosk' | 'email'} NavRole */
 
 /**
- * How often the store does each job, most often first, from its own rhythm on
- * 2026-11-16: shifts and the clock every day, orders and receiving as
- * deliveries come, the email every Tuesday, payroll every other Friday (Aug 14
- * to Nov 6 in Gusto), sales tax by the 20th, and staff, vendors, donations and
- * the Gusto connection now and then.
+ * How often the store does each job, from its own rhythm on 2026-11-16: shifts
+ * and the clock every day (the clock primarily on the store tablet), inventory
+ * and deliveries daily/as trucks arrive, the email every Tuesday, payroll every
+ * other Friday, sales tax by the 20th, and setup/archive tasks rarely.
  */
 export const CADENCE = /** @type {const} */ (['daily', 'deliveries', 'weekly', 'biweekly', 'monthly', 'rarely']);
+
+/** Retail-first domain hub order for managers on admin.sunnyandranney.com. */
+export const RETAIL_HUB_ORDER = /** @type {const} */ (['Inventory', 'Purchasing', 'Customers', 'Team', 'Finance']);
 
 /**
  * @typedef {object} NavLink
@@ -208,7 +209,7 @@ export function navFor({ role, owner }) {
             href: '/admin/schedule/',
             label: 'Team',
             icon: 'team',
-            cadence: 'weekly',
+            cadence: 'daily',
             group: true,
             children: [
               { href: '/admin/schedule/', label: 'Schedule' },

@@ -578,6 +578,19 @@ if (document.querySelector(".side-link")) {
 
 // ─── Navigation, collapsible rail, tooltips & live ops marks ─
 
+function syncCollapsedTitles(collapsed: boolean): void {
+  for (const el of document.querySelectorAll<HTMLElement>(".who-out, .brand")) {
+    if (collapsed) {
+      if (el.title) {
+        el.dataset.nativeTitle = el.title;
+        el.removeAttribute("title");
+      }
+    } else if (el.dataset.nativeTitle) {
+      el.title = el.dataset.nativeTitle;
+    }
+  }
+}
+
 function setRailCollapsed(collapsed: boolean): void {
   document.documentElement.classList.toggle("rail-collapsed", collapsed);
   const btn = document.querySelector<HTMLButtonElement>("[data-toggle-rail]");
@@ -586,6 +599,7 @@ function setRailCollapsed(collapsed: boolean): void {
     btn.setAttribute("aria-label", collapsed ? "Expand navigation rail" : "Collapse navigation rail");
     btn.title = collapsed ? `Expand sidebar (${isMac ? "⌘\\" : "Ctrl+\\"})` : `Collapse sidebar (${isMac ? "⌘\\" : "Ctrl+\\"})`;
   }
+  syncCollapsedTitles(collapsed);
   hideRailTip();
   document.cookie = `sr_rail=${collapsed ? "1" : "0"}; path=/admin; max-age=31536000; SameSite=Lax`;
 }
@@ -596,10 +610,11 @@ function toggleRail(): void {
 
 const railToggle = document.querySelector<HTMLButtonElement>("[data-toggle-rail]");
 if (railToggle) {
+  const collapsed = document.documentElement.classList.contains("rail-collapsed");
   if (!isMac) {
-    const collapsed = document.documentElement.classList.contains("rail-collapsed");
     railToggle.title = collapsed ? "Expand sidebar (Ctrl+\\)" : "Collapse sidebar (Ctrl+\\)";
   }
+  syncCollapsedTitles(collapsed);
   railToggle.addEventListener("click", toggleRail);
 }
 
@@ -735,7 +750,7 @@ for (const [selector, label, shortcut] of [
   el.addEventListener("blur", hideRailTip);
 }
 
-// Live Medusa operational badges on Receiving, Purchase orders, and Books / Sales tax.
+// Live Medusa operational badges on Customer pickups, Order emails, and Books.
 // Cached in sessionStorage for 45s so page-to-page navigation stays instant with zero pop-in.
 type LiveNavMark = { text: string; spoken: string; tone: "alert" | "plain"; count?: number };
 const OPS_MARKS_KEY = "sr_nav_ops_marks_v1";

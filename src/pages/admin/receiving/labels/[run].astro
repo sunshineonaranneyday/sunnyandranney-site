@@ -104,7 +104,7 @@ const NOTE = {
 <AdminBase title="Labels">
   <div class="page-header">
     <div>
-      <a class="back" href={po ? `/admin/buying/${po.id}/` : transfer ? `/admin/receiving/transfers/${transfer.id}/` : '/admin/receiving/'}><Fragment set:html={svg('left', 16)} />{po ? po.display_number : transfer ? transfer.display_number : 'Receiving'}</a>
+      <a class="back" href={po ? `/admin/buying/${po.id}/` : transfer ? `/admin/receiving/transfers/${transfer.id}/` : '/admin/receiving/'}><Fragment set:html={svg('left', 16)} />{po ? po.display_number : transfer ? transfer.display_number : 'Deliveries'}</a>
       <h1 data-heading>{labelsHeading(run, rows)}</h1>
       {
         run && (

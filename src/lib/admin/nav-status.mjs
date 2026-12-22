@@ -114,7 +114,7 @@ export function navStatus({ entries, week, send, taxMonths, now, myEmail }) {
 
 /**
  * Live Medusa operational work waiting, turned into the same NavMark shape so
- * Receiving, Purchase orders, and Books / Sales tax carry badges where the work lives.
+ * Customer pickups, Order emails, and Books carry badges where the work lives.
  * @param {object} input
  * @param {{ needs_call?: number, damaged?: number } | null} [input.pickups]
  * @param {{ needs_review?: number, missing_po?: number, item_mismatches?: number } | null} [input.orderEmails]
