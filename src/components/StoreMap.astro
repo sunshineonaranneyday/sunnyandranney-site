@@ -1,0 +1,21 @@
+---
+import { STORE_MAP_EMBED_URL } from '@/lib/store-location.mjs';
+
+interface Props {
+  title: string;
+  height?: number;
+}
+
+const { title, height = 420 } = Astro.props;
+---
+
+<iframe
+  src={STORE_MAP_EMBED_URL}
+  width="100%"
+  height={height}
+  style="border:0;border-radius:12px;"
+  loading="lazy"
+  allowfullscreen
+  referrerpolicy="no-referrer-when-downgrade"
+  title={title}
+></iframe>

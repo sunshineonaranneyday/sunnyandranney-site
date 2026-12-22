@@ -4,9 +4,11 @@
  * Each city page passes unique prose + data; shared layout, schema, and reviews.
  */
 import Base from '@/layouts/Base.astro';
+import StoreMap from '@/components/StoreMap.astro';
 import { getContactStatic, getHoursStatic, getReviewsStatic, formatHoursShort, formatHoursLines, toOpeningHoursSpecification } from '@/lib/settings';
 import { fetchGooglePlaceData } from '@/lib/google-places';
 import { cfImage, cfSrcset } from '@/lib/images';
+import { STORE_GEO, STORE_MAP_URL, STORE_NAME, STORE_OG_IMAGE, STORE_SCHEMA_ID } from '@/lib/store-location.mjs';
 
 interface FAQ { q: string; a: string; }
 
@@ -59,18 +61,17 @@ const heroImageSrc = cfImage(heroImageBase, { width: 880, quality: 80 });
 const heroImageSrcset = cfSrcset(heroImageBase, [480, 720, 880, 1200], 80);
 const heroImageSizes = '(max-width: 767px) 100vw, 50vw';
 
-// Schema: FurnitureStore with city-specific areaServed
+// Schema: single canonical FurnitureStore entity, with city-specific areaServed + WebPage
 const localSchema = {
   '@context': 'https://schema.org',
   '@type': 'FurnitureStore',
-  '@id': `${pageUrl}#furniturestore`,
-  name: `Sunny & Ranney — Furniture Store Serving ${p.cityName}, GA`,
+  '@id': STORE_SCHEMA_ID,
+  name: STORE_NAME,
   alternateName: 'Sunny and Ranney',
-  description: p.description,
-  url: pageUrl,
-  mainEntityOfPage: pageUrl,
+  description: 'Family-owned designer furniture store in Historic Roswell, GA. 100% of profits fund bedroom makeovers for kids with special needs.',
+  url: 'https://sunnyandranney.com/',
   image: [
-    'https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ/about/sunny-ranney-storefront/og',
+    STORE_OG_IMAGE,
     'https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ/sunny-ranney-interior/og',
   ],
   logo: 'https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ/logo-tagline-light-bg/full',
@@ -86,8 +87,8 @@ const localSchema = {
     postalCode: zip,
     addressCountry: 'US',
   },
-  geo: { '@type': 'GeoCoordinates', latitude: 34.0234, longitude: -84.3616 },
-  hasMap: 'https://maps.app.goo.gl/QXwgPyiX93HkwjwDA',
+  geo: { '@type': 'GeoCoordinates', ...STORE_GEO },
+  hasMap: STORE_MAP_URL,
   openingHoursSpecification: hours ? toOpeningHoursSpecification(hours) : [],
   areaServed: {
     '@type': 'City',
@@ -111,9 +112,19 @@ const localSchema = {
       author: { '@type': 'Person', name: r.name },
       reviewRating: { '@type': 'Rating', ratingValue: r.rating, bestRating: 5 },
       reviewBody: r.text,
-      itemReviewed: { '@id': `${pageUrl}#furniturestore` },
+      itemReviewed: { '@id': STORE_SCHEMA_ID },
     })),
   }),
+};
+
+const webPageSchema = {
+  '@context': 'https://schema.org',
+  '@type': 'WebPage',
+  '@id': `${pageUrl}#webpage`,
+  url: pageUrl,
+  name: p.title,
+  description: p.description,
+  about: { '@id': STORE_SCHEMA_ID },
 };
 
 const breadcrumbSchema = {
@@ -148,12 +159,14 @@ const faqSchema = {
 <Base
   title={p.title}
   description={p.description}
+  image={STORE_OG_IMAGE}
   lcpImage={heroImageSrc}
   lcpImageSrcset={heroImageSrcset}
   lcpImageSizes={heroImageSizes}
   localBusiness={false}
 >
   <script type="application/ld+json" set:html={JSON.stringify(localSchema)}/>
+  <script type="application/ld+json" set:html={JSON.stringify(webPageSchema)}/>
   <script type="application/ld+json" set:html={JSON.stringify(breadcrumbSchema)}/>
   <script type="application/ld+json" set:html={JSON.stringify(faqSchema)}/>
 
@@ -267,15 +280,7 @@ const faqSchema = {
           <a class="city__btn city__btn--primary" href="https://maps.app.goo.gl/QXwgPyiX93HkwjwDA" target="_blank" rel="noopener noreferrer">Open in Google Maps</a>
         </div>
         <div class="city__map">
-          <iframe
-            src="https://www.google.com/maps?q=109A+Oak+Street+Roswell+GA+30075&output=embed"
-            width="100%"
-            height="420"
-            style="border:0;border-radius:12px;"
-            loading="lazy"
-            referrerpolicy="no-referrer-when-downgrade"
-            title={`Map of Sunny & Ranney furniture store near ${p.cityName}, GA`}
-          ></iframe>
+          <StoreMap title={`Map of Sunny & Ranney furniture store near ${p.cityName}, GA`} />
         </div>
       </div>
     </section>
@@ -373,7 +378,7 @@ const faqSchema = {
     margin: 0 0 0.5rem;
   }
   .city p { line-height: 1.7; font-size: 1rem; margin: 0 0 var(--space-sm); max-width: 68ch; color: #3a3a3a; }
-  .city a { color: var(--color-link); }
+  .city a:not(.city__btn) { color: var(--color-link); }
   .city p a, .city li a, .city__faq a { text-decoration: underline; text-underline-offset: 2px; }
 
   /* Hero */
