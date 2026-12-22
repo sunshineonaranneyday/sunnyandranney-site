@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import * as navModule from './nav.mjs';
-import { CADENCE, ICONS, SIDEBAR, allLinks, currentHref, navFor, sidebarHeight } from './nav.mjs';
+import { CADENCE, ICONS, RETAIL_HUB_ORDER, SIDEBAR, allLinks, currentHref, navFor, sidebarHeight } from './nav.mjs';
 
 const PAGES = new URL('../../pages/', import.meta.url);
 const LAYOUT = readFileSync(new URL('../../layouts/AdminBase.astro', import.meta.url), 'utf8');
@@ -57,15 +57,20 @@ for (const [who, signIn] of Object.entries(PEOPLE)) {
     }
   });
 
-  test(`${who}: pages run from the most used to the least, in each section and down the sidebar`, () => {
+  test(`${who}: sections follow the documented order and every page declares a valid cadence`, () => {
     const rank = (link) => CADENCE.indexOf(link.cadence);
     for (const section of nav.sections) {
       for (const link of section.links) assert.ok(rank(link) >= 0, `${link.label} doesn't say how often it's used`);
-      const ranks = section.links.map(rank);
-      assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b), `${section.heading || 'The top'} isn't in order of use: ${section.links.map((l) => `${l.label} (${l.cadence})`).join(', ')}`);
     }
-    const firsts = nav.sections.map((section) => rank(section.links[0]));
-    assert.deepEqual(firsts, [...firsts].sort((a, b) => a - b), 'a section used less often sits above one used more');
+    if (signIn.role === 'manager') {
+      const hubs = nav.sections[1].links.map((l) => l.label);
+      assert.deepEqual(hubs, [...RETAIL_HUB_ORDER], 'manager domain hubs follow the retail-first order');
+    } else {
+      for (const section of nav.sections) {
+        const ranks = section.links.map(rank);
+        assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b), `${section.heading || 'The top'} isn't in order of use`);
+      }
+    }
   });
 
   test(`${who}: no more than two levels, and every page is in a section, none pinned apart`, () => {
@@ -96,6 +101,9 @@ test('a phone gets the same sidebar, slid in from the menu button, not a second 
   assert.match(LAYOUT, /<div class="side-menu" id="side-menu">\s*\{\s*sections\.length > 0 && \(\s*<nav class="side-nav"/);
   // Beside the page on a wide screen, the panel draws no box of its own.
   assert.match(LAYOUT, /@media \(min-width: 1024px\) \{[\s\S]*?\.side-menu \{ display: contents; \}/);
+  // An open accordion inside the closed mobile menu must inherit visibility:hidden so its links stay unfocusable.
+  assert.match(LAYOUT, /\.side-group\.is-open \.side-children-wrap \{[^}]*visibility:\s*inherit;/);
+  assert.doesNotMatch(LAYOUT, /\.side-group\.is-open \.side-children-wrap \{[^}]*visibility:\s*visible;/);
 });
 
 test('the closed menu never hides work waiting: the button says so and shows a dot', () => {
@@ -125,13 +133,15 @@ test('a page opened from a button is under its page, so that page lights up, and
     found.map(({ page }) => page.label),
     [
       'Site search',
-      'Gusto history',
       'Open-to-buy',
       'Costs to match',
-      'Sold furniture',
+      'Import invoice',
+      'Bought at a store',
       'Vendor returns',
       'Freight claims',
       'Label printers',
+      'Sold furniture',
+      'Gusto history',
       'Daily tie-out',
       'Cases & stuck sales',
       'Liabilities',
@@ -143,17 +153,19 @@ test('a page opened from a button is under its page, so that page lights up, and
   assert.match(LAYOUT, /data-found=\{link\.found && JSON\.stringify\(link\.found\)\}/);
 });
 
-test('manager rail has 7 top-level hubs with spacious 38px rows and stays well within budget', () => {
+test('manager rail has 7 retail-first hubs with spacious 38px rows and stays well within budget', () => {
   const nav = navFor(PEOPLE.owner);
   const topLevel = nav.sections.flatMap((s) => s.links);
   assert.deepEqual(
     topLevel.map((l) => l.label),
-    ['Today', 'Reports', 'Team', 'Buying', 'Receiving', 'Customers', 'Finance'],
+    ['Today', 'Reports', 'Inventory', 'Purchasing', 'Customers', 'Team', 'Finance'],
   );
   assert.equal(SIDEBAR.row, 38);
   assert.equal(currentHref('/admin/buying/products/prod_123/', allLinks(nav)), '/admin/buying/products/');
   assert.equal(currentHref('/admin/customers/cus_123/', allLinks(nav)), '/admin/customers/');
   assert.equal(currentHref('/admin/receiving/pickups/', allLinks(nav)), '/admin/receiving/pickups/');
+  assert.equal(currentHref('/admin/receiving/sold-furniture/', allLinks(nav)), '/admin/receiving/pickups/');
+  assert.equal(currentHref('/admin/receiving/store-buy/', allLinks(nav)), '/admin/buying/');
   assert.ok(sidebarHeight(nav) <= SIDEBAR.budget);
 });
 

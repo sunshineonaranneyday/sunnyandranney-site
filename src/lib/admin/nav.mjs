@@ -6,11 +6,10 @@
  *
  *  1. Today comes first, with no heading. It's home and the list of what needs
  *     you, like Stripe's Home and Linear's Inbox.
- *  2. Sections are the store's jobs, ordered by how often the store does them:
- *     the daily ones at the top, and the rarely used last in each section
- *     (Material: "Put the most frequent destinations at the top"; NN/g:
- *     "place less-important ones at the bottom"). Each page says how often in
- *     `cadence`. The order never changes by itself, so it can be learned
+ *  2. Manager navigation follows the store's retail workflow: Today and Reports
+ *     first, then Inventory, Purchasing, Customers, Team, and Finance
+ *     (RETAIL_HUB_ORDER). Non-manager views (such as the store tablet) order by
+ *     daily cadence. The order never changes by itself, so it can be learned
  *     (NN/g: reordering on its own "break[s] users' ability to build spatial memory").
  *  3. A setting lives under the page it sets, as in Lightspeed (Sell > Settings)
  *     and Toast (setup "shouldn't need to be accessed on a regular basis"), not
@@ -31,13 +30,15 @@ import { EMAIL_HOST } from '../admin-host.mjs';
 /** @typedef {'manager' | 'kiosk' | 'email'} NavRole */
 
 /**
- * How often the store does each job, most often first, from its own rhythm on
- * 2026-11-16: shifts and the clock every day, orders and receiving as
- * deliveries come, the email every Tuesday, payroll every other Friday (Aug 14
- * to Nov 6 in Gusto), sales tax by the 20th, and staff, vendors, donations and
- * the Gusto connection now and then.
+ * How often the store does each job, from its own rhythm on 2026-11-16: shifts
+ * and the clock every day (the clock primarily on the store tablet), inventory
+ * and deliveries daily/as trucks arrive, the email every Tuesday, payroll every
+ * other Friday, sales tax by the 20th, and setup/archive tasks rarely.
  */
 export const CADENCE = /** @type {const} */ (['daily', 'deliveries', 'weekly', 'biweekly', 'monthly', 'rarely']);
+
+/** Retail-first domain hub order for managers on admin.sunnyandranney.com. */
+export const RETAIL_HUB_ORDER = /** @type {const} */ (['Inventory', 'Purchasing', 'Customers', 'Team', 'Finance']);
 
 /**
  * @typedef {object} NavLink
@@ -46,6 +47,7 @@ export const CADENCE = /** @type {const} */ (['daily', 'deliveries', 'weekly', '
  * @property {string} [icon] A key of ICONS. Every page has one; a sub-page has none and lines up under its page's label.
  * @property {typeof CADENCE[number]} [cadence] How often it's used; every page in a section has one.
  * @property {NavLink[]} [children] Pages under this one, listed beneath it while you're in it.
+ * @property {boolean} [group] A domain hub: its row opens and closes its children instead of linking to a page.
  * @property {NavLink[]} [found] Pages opened from a button on this one. ⌘K finds them; the sidebar has no row for them.
  */
 
@@ -144,6 +146,66 @@ export function navFor({ role, owner }) {
         heading: '',
         links: [
           {
+            href: '/admin/buying/products/',
+            label: 'Inventory',
+            icon: 'receive',
+            cadence: 'daily',
+            group: true,
+            children: [
+              { href: '/admin/buying/products/', label: 'Products' },
+              { href: '/admin/receiving/transfers/', label: 'Transfers' },
+              { href: '/admin/receiving/counts/', label: 'Cycle counts' },
+              { href: '/admin/buying/to-buy/', label: 'What to buy' },
+            ],
+          },
+          {
+            href: '/admin/buying/',
+            label: 'Purchasing',
+            icon: 'buying',
+            cadence: 'deliveries',
+            group: true,
+            children: [
+              {
+                href: '/admin/buying/',
+                label: 'Purchase orders',
+                found: [
+                  { href: '/admin/buying/open-to-buy/', label: 'Open-to-buy' },
+                  { href: '/admin/buying/costs/', label: 'Costs to match' },
+                  { href: '/admin/buying/invoices/import/', label: 'Import invoice' },
+                  { href: '/admin/receiving/store-buy/', label: 'Bought at a store' },
+                ],
+              },
+              {
+                href: '/admin/receiving/',
+                label: 'Deliveries',
+                found: [
+                  { href: '/admin/receiving/vendor-returns/', label: 'Vendor returns' },
+                  { href: '/admin/receiving/claims/', label: 'Freight claims' },
+                  { href: '/admin/receiving/printers/', label: 'Label printers' },
+                ],
+              },
+              { href: '/admin/buying/order-emails/', label: 'Order emails' },
+              { href: '/admin/vendors/', label: 'Vendors' },
+            ],
+          },
+          {
+            href: '/admin/customers/',
+            label: 'Customers',
+            icon: 'customers',
+            cadence: 'weekly',
+            group: true,
+            children: [
+              { href: '/admin/customers/', label: 'Directory' },
+              {
+                href: '/admin/receiving/pickups/',
+                label: 'Customer pickups',
+                found: [{ href: '/admin/receiving/sold-furniture/', label: 'Sold furniture' }],
+              },
+              { href: '/admin/email/', label: 'Weekly email' },
+              { href: '/admin/donations/', label: 'Donations' },
+            ],
+          },
+          {
             href: '/admin/schedule/',
             label: 'Team',
             icon: 'team',
@@ -157,65 +219,10 @@ export function navFor({ role, owner }) {
             ],
           },
           {
-            href: '/admin/buying/',
-            label: 'Buying',
-            icon: 'buying',
-            cadence: 'deliveries',
-            group: true,
-            children: [
-              {
-                href: '/admin/buying/',
-                label: 'Purchase orders',
-                found: [
-                  { href: '/admin/buying/open-to-buy/', label: 'Open-to-buy' },
-                  { href: '/admin/buying/costs/', label: 'Costs to match' },
-                ],
-              },
-              { href: '/admin/buying/products/', label: 'Products' },
-              { href: '/admin/buying/to-buy/', label: 'What to buy' },
-              { href: '/admin/buying/order-emails/', label: 'Order emails' },
-              { href: '/admin/vendors/', label: 'Vendors' },
-            ],
-          },
-          {
-            href: '/admin/receiving/',
-            label: 'Receiving',
-            icon: 'receive',
-            cadence: 'deliveries',
-            group: true,
-            children: [
-              {
-                href: '/admin/receiving/',
-                label: 'Deliveries',
-                found: [
-                  { href: '/admin/receiving/sold-furniture/', label: 'Sold furniture' },
-                  { href: '/admin/receiving/vendor-returns/', label: 'Vendor returns' },
-                  { href: '/admin/receiving/claims/', label: 'Freight claims' },
-                  { href: '/admin/receiving/printers/', label: 'Label printers' },
-                ],
-              },
-              { href: '/admin/receiving/pickups/', label: 'Customer pickups' },
-              { href: '/admin/receiving/transfers/', label: 'Transfers' },
-              { href: '/admin/receiving/counts/', label: 'Cycle counts' },
-            ],
-          },
-          {
-            href: '/admin/customers/',
-            label: 'Customers',
-            icon: 'customers',
-            cadence: 'weekly',
-            group: true,
-            children: [
-              { href: '/admin/customers/', label: 'Directory' },
-              { href: '/admin/email/', label: 'Weekly email' },
-              { href: '/admin/donations/', label: 'Donations' },
-            ],
-          },
-          {
             href: '/admin/sales-tax/books/',
             label: 'Finance',
             icon: 'finance',
-            cadence: 'weekly',
+            cadence: 'biweekly',
             group: true,
             children: [
               {
@@ -253,21 +260,35 @@ export function allLinks(nav) {
 }
 
 /**
- * The link for the page at this path: the longest href it starts with, so
- * /admin/buying/products/ lights up Products while /admin/buying/po_123 lights
- * up Purchase orders. Today matches /admin/ and its `found` pages (Site search).
+ * The link for the page at this path: the longest href (or `found` href) it
+ * starts with, so /admin/buying/products/ lights up Products inside Inventory,
+ * /admin/receiving/sold-furniture/ lights up Customer pickups inside Customers,
+ * and /admin/buying/po_123 lights up Purchase orders inside Purchasing.
  * @param {string} path
  * @param {NavLink[]} links
  * @returns {string | undefined}
  */
 export function currentHref(path, links) {
-  return links
-    .filter((link) =>
-      link.href === '/admin/'
-        ? path === '/admin/' || path === '/admin' || (link.found ?? []).some((f) => path.startsWith(f.href))
-        : path.startsWith(link.href),
-    )
-    .sort((a, b) => b.href.length - a.href.length)[0]?.href;
+  let bestHref;
+  let bestLen = -1;
+  for (const link of links) {
+    if (link.href === '/admin/') {
+      if ((path === '/admin/' || path === '/admin') && link.href.length > bestLen) {
+        bestHref = link.href;
+        bestLen = link.href.length;
+      }
+    } else if (path.startsWith(link.href) && link.href.length > bestLen) {
+      bestHref = link.href;
+      bestLen = link.href.length;
+    }
+    for (const found of link.found ?? []) {
+      if (path.startsWith(found.href) && found.href.length > bestLen) {
+        bestHref = link.href;
+        bestLen = found.href.length;
+      }
+    }
+  }
+  return bestHref;
 }
 
 /**

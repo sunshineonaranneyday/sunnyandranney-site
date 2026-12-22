@@ -86,7 +86,7 @@ const telHref = (phone: string) => `tel:${phone.replace(/[^\d+]/g, '')}`;
     </div>
   </div>
 
-  <SectionSubnav section="receiving" current="/admin/receiving/pickups/" badges={{ '/admin/receiving/pickups/': stats.ready }} />
+  <SectionSubnav section="pickups" current="/admin/receiving/pickups/" badges={{ '/admin/receiving/pickups/': stats.ready }} />
 
   {
     problem === 'not-connected' && (

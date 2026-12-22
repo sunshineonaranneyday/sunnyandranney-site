@@ -1,21 +1,18 @@
 ---
 /**
- * Shared persistent sub-navigation tabs for Buying and Receiving workspaces.
- * Rendered on both the section index and every sub-page so switching views feels
- * like one unified workspace instead of leaving the room.
+ * Shared persistent sub-navigation tabs for Purchasing, Deliveries, and Customer pickup workspaces.
+ * Keeps secondary tools (like Import invoice, Freight claims, or Sold furniture) one click away.
  */
 interface Tab {
   href: string;
   label: string;
 }
 
-const SECTIONS: Record<'buying' | 'receiving', { label: string; tabs: Tab[] }> = {
+const SECTIONS: Record<'buying' | 'receiving' | 'pickups', { label: string; tabs: Tab[] }> = {
   buying: {
-    label: 'Buying sections',
+    label: 'Purchasing sections',
     tabs: [
       { href: '/admin/buying/', label: 'Orders' },
-      { href: '/admin/buying/to-buy/', label: 'What to buy' },
-      { href: '/admin/buying/products/', label: 'Products' },
       { href: '/admin/buying/order-emails/', label: 'Order emails' },
       { href: '/admin/buying/invoices/import/', label: 'Import invoice' },
       { href: '/admin/buying/open-to-buy/', label: 'Open-to-buy' },
@@ -24,22 +21,25 @@ const SECTIONS: Record<'buying' | 'receiving', { label: string; tabs: Tab[] }> =
     ],
   },
   receiving: {
-    label: 'Receiving and warehouse sections',
+    label: 'Deliveries sections',
     tabs: [
       { href: '/admin/receiving/', label: 'Deliveries' },
-      { href: '/admin/receiving/pickups/', label: 'Pickups' },
-      { href: '/admin/receiving/transfers/', label: 'Transfers' },
-      { href: '/admin/receiving/sold-furniture/', label: 'Sold furniture' },
       { href: '/admin/receiving/vendor-returns/', label: 'Vendor returns' },
       { href: '/admin/receiving/claims/', label: 'Freight claims' },
-      { href: '/admin/receiving/counts/', label: 'Cycle counts' },
       { href: '/admin/receiving/printers/', label: 'Label printers' },
+    ],
+  },
+  pickups: {
+    label: 'Customer pickup sections',
+    tabs: [
+      { href: '/admin/receiving/pickups/', label: 'Customer pickups' },
+      { href: '/admin/receiving/sold-furniture/', label: 'Sold furniture' },
     ],
   },
 };
 
 interface Props {
-  section: 'buying' | 'receiving';
+  section: 'buying' | 'receiving' | 'pickups';
   current: string;
   badges?: Record<string, number>;
 }
