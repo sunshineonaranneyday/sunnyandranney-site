@@ -93,7 +93,7 @@ export async function buildPortalOrder(db, poId, parts, now = () => new Date()) 
     const answer = await parts.cart.bestQuote(login, {
       quote: base.quote_number,
       display: po.display_number,
-      lines: toSend.map((l) => ({ id: l.id, position: l.position, sku: l.vendor_sku, quantity: l.quantity, cover: l.cover, sidemark: l.sidemark })),
+      lines: toSend.map((l) => ({ id: l.id, position: l.position, sku: l.vendor_sku, quantity: l.quantity, cover: l.cover, sidemark: l.sidemark, notes: l.note ?? null })),
     });
     const got = answer.ok ? answer.result : answer;
     const lines = [...base.lines, ...(got.added ?? []).map((a) => ({ id: a.id, best_price_cents: a.best_price_cents ?? null }))];

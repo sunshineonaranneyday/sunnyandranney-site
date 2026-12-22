@@ -26,6 +26,7 @@ const line = (n, extra = {}) => ({
   cover: '20222',
   cover_name: 'Denim',
   sidemark: `Ann Lee, receipt IS-00000${n}`,
+  note: n === 1 ? 'Nailhead trim' : null,
   ...extra,
 });
 const orderOf = (lines, status = 'draft', code = 'BHF') => ({
@@ -77,7 +78,7 @@ describe('Best orders go in through the dealer cart', () => {
     assert.deepEqual(row.lines, [{ id: 'poln_1', best_price_cents: 39400 }]);
     const [, login, sent] = cart.calls[0];
     assert.deepEqual(login, LOGIN);
-    assert.deepEqual(sent, { quote: null, display: 'PO-0007', lines: [{ id: 'poln_1', position: 0, sku: 'C10HB', quantity: 1, cover: '20222', sidemark: 'Ann Lee, receipt IS-000001' }] });
+    assert.deepEqual(sent, { quote: null, display: 'PO-0007', lines: [{ id: 'poln_1', position: 0, sku: 'C10HB', quantity: 1, cover: '20222', sidemark: 'Ann Lee, receipt IS-000001', notes: 'Nailhead trim' }] });
   });
 
   it('adds the next sale’s line to the same quote, and sends only what’s new', async () => {

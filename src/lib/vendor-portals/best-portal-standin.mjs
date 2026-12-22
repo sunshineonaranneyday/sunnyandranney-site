@@ -139,7 +139,7 @@ export function startBestStandin({ username = 'DEALER', password = 'SECRET' } = 
     }
     if (path === 'updateCart.do' && option === 'update') {
       const { quote, ...line } = state.last;
-      state.quotes.get(quote).lines.push({ ...line, tagFor: form.get('tagFor'), custPO: form.get('custPO') });
+      state.quotes.get(quote).lines.push({ ...line, tagFor: form.get('tagFor'), custPO: form.get('custPO'), notes: form.get('notes') ?? '' });
       return send(page('Update Shopping Cart', `<p>Last product entered</p><p>Item: ${line.sku} Qty: ${line.qty} Fabric: ${line.fabric}</p>`));
     }
     res.writeHead(404);

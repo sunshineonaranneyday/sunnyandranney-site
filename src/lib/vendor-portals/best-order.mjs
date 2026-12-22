@@ -151,7 +151,7 @@ async function addLine(page, base, { customer, shipTo, quote }, line) {
  * partway still leaves a record of what made it in.
  * @param {any} page Playwright's Page: Cloudflare's in the worker, Microsoft's in the tests
  * @param {{ quote: string | null, display: string, shipTo?: string, notes?: string,
- *   lines: { id: string, position: number, sku: string, quantity: number, cover: string | null, sidemark: string | null }[] }} order
+ *   lines: { id: string, position: number, sku: string, quantity: number, cover: string | null, sidemark: string | null, notes?: string | null }[] }} order
  * @param {{ onQuote?: (quote: string) => void, onAdded?: (added: { id: string, best_price_cents: number | null, quote: string }) => void }} [progress]
  */
 export async function buildBestQuote(page, order, { onQuote = () => {}, onAdded = () => {} } = {}, base = BEST_PORTAL) {

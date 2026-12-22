@@ -8,7 +8,7 @@ const ORDER = {
   quote: null,
   display: 'PO-0007',
   lines: [
-    { id: 'poln_1', position: 1, sku: 'C10HB', quantity: 1, cover: '20222', sidemark: 'Ann Lee, receipt IS-000001' },
+    { id: 'poln_1', position: 1, sku: 'C10HB', quantity: 1, cover: '20222', sidemark: 'Ann Lee, receipt IS-000001', notes: 'Nailhead trim' },
     { id: 'poln_2', position: 2, sku: 'S45E', quantity: 2, cover: '23007', sidemark: 'Bo Kim, receipt IS-000002' },
   ],
 };
@@ -28,7 +28,7 @@ describe('ordering from Best in its dealer cart', () => {
     await portal?.close();
   });
 
-  it('builds one quote for the PO: each piece in its cover, tagged for its customer, with Best’s price', async () => {
+  it('builds one quote for the PO: each piece in its cover, tagged for its customer, with the salesperson’s note and Best’s price', async () => {
     const seen = [];
     const built = await buildBestQuote(page, ORDER, { onAdded: (added) => seen.push(added.id) }, portal.base);
     assert.equal(built.customer, '12388');
@@ -36,10 +36,10 @@ describe('ordering from Best in its dealer cart', () => {
     assert.equal(quote.desc, 'PO-0007');
     assert.equal(quote.po, 'PO-0007');
     assert.deepEqual(
-      quote.lines.map((l) => [l.sku, l.qty, l.fabric, l.tagFor, l.custPO]),
+      quote.lines.map((l) => [l.sku, l.qty, l.fabric, l.tagFor, l.custPO, l.notes]),
       [
-        ['C10HB', '1', '20222', 'Ann Lee, receipt IS-000001', 'PO-0007-1'],
-        ['S45E', '2', '23007', 'Bo Kim, receipt IS-000002', 'PO-0007-2'],
+        ['C10HB', '1', '20222', 'Ann Lee, receipt IS-000001', 'PO-0007-1', 'Nailhead trim'],
+        ['S45E', '2', '23007', 'Bo Kim, receipt IS-000002', 'PO-0007-2', ''],
       ],
     );
     assert.deepEqual(built.added.map((a) => a.best_price_cents), [39400, 89900]);
