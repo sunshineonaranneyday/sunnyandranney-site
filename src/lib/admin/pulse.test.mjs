@@ -6,9 +6,12 @@ import {
   dedupeByHref,
   drawersSummary,
   formatNiceRange,
+  givingCountLabel,
   marginSummary,
+  normalizeSalesReport,
   normalizeSeries,
   opsInboxSummary,
+  plural,
   rangeForPreset,
   todayInStore,
 } from './pulse.ts';
@@ -179,4 +182,123 @@ test('Today refresh preserves and reloads the ops inbox card and settles week ba
   assert.match(src, /#ops-cases-task/);
   assert.match(src, /void loadOpsInbox\(\);/);
   assert.match(src, /\.today-grid\.settled\s+\.bar-worked/);
+});
+
+test('normalizeSalesReport validates required fields, preserves cost coverage, sorts cashiers, and formats labels', () => {
+  const basePayload = {
+    cost_coverage_target: 0.95,
+    sales: {
+      orders: 6,
+      gross_cents: 120000,
+      discount_cents: 5000,
+      discount_share: 5000 / 120000,
+      returns_cents: 0,
+      net_sales_cents: 115000,
+      tax_cents: 8913,
+      cogs_cents: 50000,
+      gross_profit_cents: 65000,
+      cost_coverage: 0.96,
+      donations: { gifts: 2, gifts_cents: 200, round_ups: 1, round_ups_cents: 45, total_cents: 245 },
+    },
+    tenders: [{ type: 'card', cents: 124158 }],
+    by_staff: [{ staff: 'peter', name: 'Peter Ranney', orders: 1, net_cents: 77400, discount_cents: 0 }],
+    discounts: {
+      by_reason: [
+        { name: 'floor_model', display_name: 'Floor model', lines: 2, discount_cents: 5000 },
+        { name: 'price_match', display_name: 'price_match', lines: 1, discount_cents: 1500 },
+        { name: 'no reason', display_name: 'no reason', lines: 1, discount_cents: 500 },
+      ],
+      by_staff: [
+        { name: 'peter', display_name: 'Peter Ranney', lines: 0, discount_cents: 0 },
+        { name: 'alex', display_name: 'Alex', lines: 1, discount_cents: 5000 },
+      ],
+      by_approver: [{ name: 'none', display_name: 'No approval required', lines: 2, discount_cents: 5000 }],
+    },
+    margin_by_vendor: [
+      { name: 'Best Home Furnishings', net_cents: 115000, costed_net_cents: 115000, cogs_cents: 50000, margin_cents: 65000, margin: 65000 / 115000 },
+      { name: 'Partly Costed Co', net_cents: 40000, costed_net_cents: 25000, cogs_cents: 12000, margin_cents: 13000, margin: 13000 / 25000 },
+      { name: 'Uncosted Donation', net_cents: 15000, costed_net_cents: 0, cogs_cents: 0, margin_cents: 0, margin: null },
+    ],
+    margin_by_category: [{ name: 'Furniture', net_cents: 115000, costed_net_cents: 115000, cogs_cents: 50000, margin_cents: 65000, margin: 65000 / 115000 }],
+    giving: {
+      given_cents: 345,
+      round_ups: 2,
+      round_ups_cents: 145,
+      gifts: 2,
+      gifts_cents: 200,
+      reader_yes_rate: 0.5,
+      by_cashier: [
+        { staff_id: 'a_low', name: 'Alex', round_ups: 1, round_ups_cents: 45, gifts: 0, gifts_cents: 0 },
+        { staff_id: 'b_zero', name: 'Zero', round_ups: 0, round_ups_cents: 0, gifts: 0, gifts_cents: 0 },
+        { staff_id: 'z_top', name: 'Zoe', round_ups: 1, round_ups_cents: 100, gifts: 2, gifts_cents: 200 },
+      ],
+    },
+  };
+
+  const normalized = normalizeSalesReport(basePayload);
+  assert.equal(normalized.donationsTotalCents, 245);
+  assert.equal(normalized.byStaff[0].netCents, 77400);
+
+  // Margin rows carry costedNetCents for fully costed, partly costed, and uncosted rows.
+  assert.deepEqual(normalized.marginByVendor[0], {
+    name: 'Best Home Furnishings',
+    netCents: 115000,
+    costedNetCents: 115000,
+    cogsCents: 50000,
+    marginCents: 65000,
+    margin: 65000 / 115000,
+  });
+  assert.deepEqual(normalized.marginByVendor[1], {
+    name: 'Partly Costed Co',
+    netCents: 40000,
+    costedNetCents: 25000,
+    cogsCents: 12000,
+    marginCents: 13000,
+    margin: 13000 / 25000,
+  });
+  assert.deepEqual(normalized.marginByVendor[2], {
+    name: 'Uncosted Donation',
+    netCents: 15000,
+    costedNetCents: 0,
+    cogsCents: 0,
+    marginCents: 0,
+    margin: null,
+  });
+
+  // Discount reasons preserve Medusa labels and humanize raw fallback codes.
+  assert.deepEqual(
+    normalized.discounts.by_reason.map((r) => r.displayName),
+    ['Floor model', 'Price match', 'No reason'],
+  );
+  assert.equal(normalized.discounts.by_staff.length, 1);
+  assert.deepEqual(normalized.discounts.by_staff[0], { id: 'alex', displayName: 'Alex', lines: 1, discountCents: 5000 });
+
+  // Cashiers are sorted highest totalCents first and keep gifts and roundUps separate.
+  assert.deepEqual(normalized.giving.byCashier, [
+    { staffId: 'z_top', name: 'Zoe', gifts: 2, roundUps: 1, totalCents: 300 },
+    { staffId: 'a_low', name: 'Alex', gifts: 0, roundUps: 1, totalCents: 45 },
+  ]);
+  assert.equal(givingCountLabel(0, 1), '1 round-up');
+  assert.equal(givingCountLabel(2, 0), '2 gifts');
+  assert.equal(givingCountLabel(2, 1), '2 gifts, 1 round-up');
+  assert.equal(plural(1, 'round-up'), '1 round-up');
+  assert.equal(plural(2, 'round-up'), '2 round-ups');
+
+  // Missing required fields throw loudly instead of turning into $0.00.
+  assert.throws(
+    () =>
+      normalizeSalesReport({
+        ...basePayload,
+        by_staff: [{ staff: 'peter', name: 'Peter Ranney', orders: 1 }],
+      }),
+    /by_staff\[0\]\.net_cents/,
+  );
+  assert.throws(
+    () =>
+      normalizeSalesReport({
+        ...basePayload,
+        sales: { ...basePayload.sales, net_sales_cents: undefined },
+      }),
+    /sales\.net_sales_cents/,
+  );
 });
