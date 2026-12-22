@@ -34,7 +34,7 @@ if (!problem && !vendor) return new Response('No such vendor', { status: 404 });
 <AdminBase title={vendor ? `Delivery from ${vendor.name}` : 'Delivery'}>
   <div class="page-header">
     <div>
-      <a class="back" href="/admin/receiving/"><Fragment set:html={svg('left', 16)} />Receiving</a>
+      <a class="back" href="/admin/receiving/"><Fragment set:html={svg('left', 16)} />Deliveries</a>
       <h1>Delivery from {vendor?.name}</h1>
       <p class="muted">No order to check it against, so scan everything that came. An order is made for it when you finish.</p>
     </div>
