@@ -14,9 +14,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { cleanQuery, cleanSearchEvent, searchReport } from './log.mjs';
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
-// The furniture as of 2026-11-16, and the lighting, soft goods and holiday pieces that joined
-// the website on 2026-12-12 (from the Storefront, best sellers first).
-const catalog = [...fixture('catalog-2026-11-16.json'), ...fixture('catalog-2026-12-12-decor.json')];
+// The furniture as of 2026-11-16 (minus outdoor, removed 2026-12-21), and the lighting,
+// soft goods and holiday pieces that joined the website on 2026-12-12 (from the Storefront, best sellers first).
+const catalog = [...fixture('catalog-2026-11-16.json').filter((p) => !p.collections.includes('outdoor')), ...fixture('catalog-2026-12-12-decor.json')];
 const docs = toSearchDocs(catalog, Object.fromEntries(catalog.map((p) => [p.handle, p.collections])));
 // Through JSON, as the browser gets it.
 const index = buildIndex(JSON.parse(JSON.stringify(docs)));
@@ -74,7 +74,7 @@ test('a misspelling is fixed to a word the catalog or the lexicon has', () => {
 });
 
 test('a real word for something the store doesn’t sell is left alone, not “fixed” into something it does', () => {
-  for (const q of ['gift card', 'duvet', 'crib', 'record player']) {
+  for (const q of ['gift card', 'duvet', 'crib', 'record player', 'outdoor', 'outdoor furniture', 'outdoor set', 'patio', 'patio furniture', 'patio set', 'porch', 'deck', 'lawn']) {
     assert.equal(parse(q, index).corrected, null, q);
     assert.equal(results(index, q).items.length, 0, `${q} shows pieces nobody asked for`);
   }

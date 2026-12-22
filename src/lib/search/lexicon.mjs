@@ -48,7 +48,6 @@ export const KINDS = [
   { id: 'pillow', label: 'Pillows', say: ['pillow', 'pillows', 'throw pillow', 'accent pillow', 'cushion', 'cushions', 'decorative pillow'], find: ['pillow', 'pillows', 'throw pillow', 'throw pillows', 'accent pillow', 'decorative pillows'] },
   { id: 'throw', label: 'Throws and blankets', say: ['throw', 'throws', 'blanket', 'blankets', 'throw blanket', 'quilt'], find: ['throw', 'throws', 'blanket', 'blankets', 'throw blanket', 'quilt'] },
   { id: 'holiday', label: 'Holiday decor', say: ['holiday', 'christmas', 'xmas', 'christmas decor', 'holiday decor', 'ornament', 'ornaments', 'wreath', 'stocking', 'nativity'], find: ['christmas', 'xmas', 'holiday', 'ornament', 'ornaments', 'wreath', 'nativity'], collection: 'holiday' },
-  { id: 'outdoor', label: 'Outdoor furniture', say: ['outdoor', 'outdoor furniture', 'patio', 'patio furniture', 'patio set', 'porch', 'deck', 'garden', 'lawn'], find: ['outdoor', 'outdoor furniture sets', 'patio'], collection: 'outdoor' },
 ];
 
 /** Families of kinds: a category can add a kind to a piece, but not one from another family
@@ -69,7 +68,6 @@ export const ROOMS = [
   { id: 'living', label: 'Living room', say: ['living room', 'living', 'family room', 'den', 'lounge'], collection: 'living' },
   { id: 'dining', label: 'Dining room', say: ['dining room', 'dining', 'kitchen', 'breakfast nook', 'dining set', 'dining room set'], collection: 'dining' },
   { id: 'bedroom', label: 'Bedroom', say: ['bedroom', 'bedroom furniture', 'bedroom set', 'master bedroom', 'guest room', 'guest bedroom'], collection: 'bedroom' },
-  { id: 'outdoor-room', label: 'Outdoor', say: ['outdoor', 'patio', 'porch', 'deck'], collection: 'outdoor' },
   { id: 'art-room', label: 'Art and mirrors', say: ['art and mirrors', 'wall decor', 'decor'], collection: 'art-mirrors' },
 ];
 
@@ -140,7 +138,7 @@ export const STYLES = ['modern', 'contemporary', 'mid century', 'midcentury', 'm
   'tall', 'short', 'low', 'narrow', 'wide', 'long', 'skinny', 'slim', 'mini', 'petite', 'double', 'light', 'lt', 'dark', 'dk', 'deep'];
 
 /** Words that carry no meaning in a product search. */
-export const STOPWORDS = new Set(['a', 'an', 'the', 'for', 'of', 'and', 'or', 'with', 'to', 'in', 'on', 'my', 'me', 'i', 'im', "i'm", 'need', 'needs', 'want', 'wanted', 'looking', 'look', 'find', 'some', 'something', 'anything', 'piece', 'pieces', 'that', 'which', 'this', 'is', 'are', 'it', 'its', 'do', 'you', 'have', 'has', 'any', 'nice', 'good', 'great', 'best', 'new', 'please', 'show', 'buy', 'shop', 'furniture', 'store', 'people', 'person', 'seats', 'seat', 'seating', 'nook', 'corner', 'room', 'space', 'like', 'by', 'from', 'at', 'can', 'could']);
+export const STOPWORDS = new Set(['a', 'an', 'the', 'for', 'of', 'and', 'or', 'with', 'to', 'in', 'on', 'my', 'me', 'i', 'im', "i'm", 'need', 'needs', 'want', 'wanted', 'looking', 'look', 'find', 'some', 'something', 'anything', 'piece', 'pieces', 'set', 'sets', 'that', 'which', 'this', 'is', 'are', 'it', 'its', 'do', 'you', 'have', 'has', 'any', 'nice', 'good', 'great', 'best', 'new', 'please', 'show', 'buy', 'shop', 'furniture', 'store', 'people', 'person', 'seats', 'seat', 'seating', 'nook', 'corner', 'room', 'space', 'like', 'by', 'from', 'at', 'can', 'could']);
 
 /** Questions that aren't products: they lead to the page that answers them. */
 export const PAGES = [
@@ -156,7 +154,7 @@ export const PAGES = [
  * ("card" into "cart", "vase" into "base") and show pieces nobody asked for; left alone, they
  * find nothing and the shopper is offered what the store does have.
  */
-export const REAL_WORDS = ['card', 'gift', 'gift card', 'lamp', 'light', 'lighting', 'chandelier', 'pendant', 'sconce', 'vase', 'candle', 'candlestick', 'pillow', 'cushion', 'throw', 'blanket', 'quilt', 'duvet', 'comforter', 'sheet', 'bedding', 'curtain', 'drape', 'blind', 'plant', 'planter', 'pot', 'basket', 'clock', 'frame', 'picture frame', 'tray', 'bowl', 'book', 'towel', 'crib', 'toy', 'dish', 'plate', 'mug', 'cup', 'wreath', 'ornament', 'christmas', 'holiday', 'garland', 'lantern', 'hook', 'umbrella', 'hammock', 'grill', 'fan', 'heater', 'appliance', 'tv', 'television', 'piano', 'treadmill', 'bike', 'safe', 'mat', 'doormat', 'flower', 'faux plant', 'diffuser', 'soap', 'jewelry', 'bag', 'hat', 'shirt', 'clothes', 'shoe',
+export const REAL_WORDS = ['card', 'gift', 'gift card', 'outdoor', 'patio', 'porch', 'deck', 'garden', 'lawn', 'lamp', 'light', 'lighting', 'chandelier', 'pendant', 'sconce', 'vase', 'candle', 'candlestick', 'pillow', 'cushion', 'throw', 'blanket', 'quilt', 'duvet', 'comforter', 'sheet', 'bedding', 'curtain', 'drape', 'blind', 'plant', 'planter', 'pot', 'basket', 'clock', 'frame', 'picture frame', 'tray', 'bowl', 'book', 'towel', 'crib', 'toy', 'dish', 'plate', 'mug', 'cup', 'wreath', 'ornament', 'christmas', 'holiday', 'garland', 'lantern', 'hook', 'umbrella', 'hammock', 'grill', 'fan', 'heater', 'appliance', 'tv', 'television', 'piano', 'treadmill', 'bike', 'safe', 'mat', 'doormat', 'flower', 'faux plant', 'diffuser', 'soap', 'jewelry', 'bag', 'hat', 'shirt', 'clothes', 'shoe',
   // Furniture words a one-letter fix would turn into another catalog word ("wool" → "wood", "seater" → "slater").
   'seater', 'wool', 'hope', 'hope chest', 'slipper', 'slipper chair', 'beech', 'slat', 'cedar', 'maple', 'birch', 'elm', 'sisal', 'cotton', 'silk', 'satin', 'suede',
   'chenille', 'tweed', 'twill', 'fur', 'sheepskin', 'cowhide', 'hide', 'plush', 'shag', 'braided', 'bunk', 'loft', 'trundle', 'daybed', 'canopy', 'poster', 'sleigh',

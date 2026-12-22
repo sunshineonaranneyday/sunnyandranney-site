@@ -2017,8 +2017,11 @@ const itemListSchema = hasShopify ? {
   const shopTitle = document.getElementById('shop-title');
   const clearCollectionLink = document.getElementById('shop-clear-collection');
   const titles = (window as any).__collectionTitles || {};
+  const enabledCollections: string[] = (window as any).__ENABLED_COLLECTIONS || [];
+  const isKnownCollection = (handle: string) =>
+    handle === 'new-arrivals' || enabledCollections.includes(handle);
 
-  if (collectionParam) {
+  if (collectionParam && isKnownCollection(collectionParam)) {
     activeCollection = collectionParam;
     const collectionTitle = collectionParam === 'new-arrivals' ? 'New Arrivals' : (titles[collectionParam] || collectionParam.split('-').map((w: string) => w.charAt(0).toUpperCase() + w.slice(1)).join(' '));
     if (shopTitle) shopTitle.textContent = collectionTitle;
