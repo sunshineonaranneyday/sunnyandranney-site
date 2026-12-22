@@ -5,7 +5,7 @@
  */
 
 import { avatarLoadFailed, shouldPendAvatar } from "./avatar-state.mjs";
-import { medusaNavMarks } from "./nav-status.mjs";
+import { medusaNavMarks, rollupGroupMark } from "./nav-status.mjs";
 import { dedupeByHref } from "./pulse";
 
 // ─── Toasts ──────────────────────────────────────────────────
@@ -736,6 +736,8 @@ function applyLiveNavMarks(marks: Record<string, LiveNavMark>): void {
     pill.className = "nav-mark";
     pill.dataset.live = "1";
     pill.dataset.tone = mark.tone;
+    if (mark.count) pill.dataset.count = String(mark.count);
+    else delete pill.dataset.count;
     pill.title = mark.spoken;
     pill.setAttribute("aria-hidden", "true");
     pill.textContent = mark.text;
@@ -747,10 +749,15 @@ function applyLiveNavMarks(marks: Record<string, LiveNavMark>): void {
   for (const group of document.querySelectorAll<HTMLElement>(".side-group")) {
     const btn = group.querySelector<HTMLButtonElement>(".side-group-btn");
     if (!btn) continue;
-    const childMarks = [...group.querySelectorAll<HTMLElement>(".side-children .nav-mark")];
-    const picked = childMarks.find((m) => m.dataset.tone === "alert") ?? childMarks[0];
+    const childMarks = [...group.querySelectorAll<HTMLElement>(".side-children .nav-mark")].map((m) => ({
+      text: m.textContent?.trim() ?? "",
+      spoken: m.title || "",
+      tone: (m.dataset.tone === "alert" ? "alert" : "plain") as "alert" | "plain",
+      count: m.dataset.count ? Number(m.dataset.count) : undefined,
+    }));
+    const rolled = rollupGroupMark(childMarks);
     let gMark = btn.querySelector<HTMLElement>(".group-mark");
-    if (!picked) {
+    if (!rolled) {
       gMark?.remove();
       const base = btn.dataset.label;
       if (base) btn.setAttribute("aria-label", base);
@@ -764,11 +771,11 @@ function applyLiveNavMarks(marks: Record<string, LiveNavMark>): void {
       if (chevron) btn.insertBefore(gMark, chevron);
       else btn.appendChild(gMark);
     }
-    gMark.dataset.tone = picked.dataset.tone ?? "plain";
-    gMark.title = picked.title;
-    gMark.textContent = picked.textContent;
+    gMark.dataset.tone = rolled.tone;
+    gMark.title = rolled.spoken;
+    gMark.textContent = rolled.text;
     const base = btn.dataset.label || btn.querySelector(".side-group-label")?.textContent?.trim();
-    if (base) btn.setAttribute("aria-label", `${base}, ${picked.title}`);
+    if (base) btn.setAttribute("aria-label", `${base}, ${rolled.spoken}`);
   }
   const menuBtn = document.querySelector<HTMLButtonElement>(".menu-button");
   if (menuBtn) {

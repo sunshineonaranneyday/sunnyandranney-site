@@ -186,6 +186,44 @@ export function medusaNavMarks({ pickups, orderEmails, openCases, stuckSales }) 
 }
 
 /**
+ * Rolls up child marks inside a collapsed domain hub into one compact numeric
+ * badge so parent labels (like "Customers" or "Receiving") never truncate while
+ * still preserving the full spoken summary in tooltips and screen readers.
+ * @param {Array<Pick<NavMark, 'text' | 'spoken' | 'tone'> & { count?: number }>} list
+ * @returns {NavMark | undefined}
+ */
+export function rollupGroupMark(list) {
+  if (!list?.length) return undefined;
+  let total = 0;
+  let tone = 'plain';
+  const alertSpoken = [];
+  const plainSpoken = [];
+  for (const mark of list) {
+    if (!mark) continue;
+    const numeric =
+      typeof mark.count === 'number' && Number.isFinite(mark.count) && mark.count > 0
+        ? mark.count
+        : /^\d+\+?$/.test(mark.text)
+          ? Number.parseInt(mark.text, 10)
+          : 1;
+    total += numeric;
+    if (mark.tone === 'alert') {
+      tone = 'alert';
+      if (mark.spoken) alertSpoken.push(mark.spoken);
+    } else if (mark.spoken) {
+      plainSpoken.push(mark.spoken);
+    }
+  }
+  if (total <= 0) return undefined;
+  return {
+    text: total > MAX_COUNT ? `${MAX_COUNT}+` : String(total),
+    spoken: [...alertSpoken, ...plainSpoken].join('; '),
+    tone,
+    count: total,
+  };
+}
+
+/**
  * Open shifts and finished ones not yet approved, from as far back as Today
  * looks: the part of Today's read that hoursToReview uses.
  */

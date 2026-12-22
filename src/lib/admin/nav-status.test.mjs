@@ -4,7 +4,7 @@ import { REMIND_DAYS, ensureTable as ensureTaxTable, salesTaxFacts } from '../sa
 import { emailNeeds, emailToWorkOn } from '../sunny-side/special.mjs';
 import { ensureTable as ensureEmailTable, getWeek, wentOut } from '../sunny-side/week-store.mjs';
 import { database } from './d1-for-tests.mjs';
-import { dueText, loadNavStatus, medusaNavMarks, navStatus } from './nav-status.mjs';
+import { dueText, loadNavStatus, medusaNavMarks, navStatus, rollupGroupMark } from './nav-status.mjs';
 import { allLinks, navFor } from './nav.mjs';
 import { loadToday } from './today.mjs';
 
@@ -226,4 +226,33 @@ test('medusaNavMarks flags Receiving, Purchase orders, and Books / Sales tax whe
 
   const quietPo = medusaNavMarks({ orderEmails: { needs_review: 0, missing_po: 2, item_mismatches: 0 } })['/admin/buying/order-emails/'];
   assert.equal(quietPo.tone, 'plain');
+});
+
+test('rollupGroupMark turns child marks into a compact numeric hub pill without losing spoken context', () => {
+  assert.equal(rollupGroupMark([]), undefined);
+  assert.deepEqual(
+    rollupGroupMark([{ text: 'Tomorrow', spoken: 'The Tue, Nov 17 email needs the sale and the products', tone: 'alert' }]),
+    {
+      text: '1',
+      spoken: 'The Tue, Nov 17 email needs the sale and the products',
+      tone: 'alert',
+      count: 1,
+    },
+  );
+  assert.deepEqual(
+    rollupGroupMark([
+      { text: '4 days', spoken: 'October 2026 sales tax is ready to file, due Friday', tone: 'plain' },
+      { text: '3', spoken: '2 open ledger cases, 1 stuck sale', tone: 'alert', count: 3 },
+    ]),
+    {
+      text: '4',
+      spoken: '2 open ledger cases, 1 stuck sale; October 2026 sales tax is ready to file, due Friday',
+      tone: 'alert',
+      count: 4,
+    },
+  );
+  assert.equal(
+    rollupGroupMark([{ text: '99+', spoken: '120 shifts ready', tone: 'plain', count: 120 }]).text,
+    '99+',
+  );
 });
