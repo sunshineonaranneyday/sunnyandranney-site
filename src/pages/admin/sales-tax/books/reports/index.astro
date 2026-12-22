@@ -141,8 +141,8 @@ const connected = medusaConfigured(env);
             <thead>
               <tr>
                 <th id="margin-col-name">Vendor</th>
-                <th class="num-col">Units</th>
                 <th class="num-col">Net sales</th>
+                <th class="num-col">Cost</th>
                 <th class="num-col">Gross profit</th>
                 <th class="num-col">Margin</th>
               </tr>
@@ -172,7 +172,7 @@ const connected = medusaConfigured(env);
           <div class="card-head">
             <div>
               <h2>Giving (Sunshine on a Ranney Day)</h2>
-              <p class="muted" id="rep-giving-prompt">Checkout round-ups and direct customer gifts.</p>
+              <p class="muted" id="rep-giving-prompt">Register checkout round-ups and direct customer gifts.</p>
             </div>
             <a class="btn btn-small" href="/admin/donations/">Donations page</a>
           </div>
@@ -327,6 +327,7 @@ const connected = medusaConfigured(env);
   .data-table td { padding: 0.625rem; border-bottom: 1px solid var(--line); }
   .data-table :global(.num-col) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .data-table :global(.margin-pill) { display: inline-flex; padding: 0.125rem 0.5rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700; background: var(--sage-soft); color: var(--sage); }
+  .data-table :global(.margin-sub) { display: block; margin-top: 0.125rem; font-size: 0.75rem; color: var(--ink-3); font-weight: 400; }
   .data-table :global(.margin-pill.low) { background: var(--clay-soft); color: var(--clay); }
 
   .giving-pills { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.875rem; }
@@ -339,11 +340,16 @@ const connected = medusaConfigured(env);
   import {
     computeSalesDelta,
     formatNiceRange,
+    givingCountLabel,
     marginSummary,
     money,
+    normalizeSalesReport,
     normalizeSeries,
+    plural,
     rangeForPreset,
+    type NormalizedSalesReport,
     type PresetRange,
+    type RawMedusaSalesReport,
   } from '@/lib/admin/pulse';
 
   const root = document.querySelector<HTMLElement>('#reports-root');
@@ -388,47 +394,12 @@ const connected = medusaConfigured(env);
     const toInput = document.querySelector<HTMLInputElement>('#rep-to')!;
     const errBox = document.querySelector<HTMLElement>('#reports-error')!;
 
-    interface SalesData {
-      cost_coverage_target?: number;
-      sales: {
-        orders: number;
-        gross_cents: number;
-        discount_cents: number;
-        discount_share: number;
-        returns_cents: number;
-        net_sales_cents: number;
-        tax_cents: number;
-        cogs_cents: number;
-        gross_profit_cents: number;
-        cost_coverage: number;
-        donations: { gifts: number; gifts_cents: number; round_ups: number; round_ups_cents: number; total_cents: number };
-      };
-      tenders: Array<{ type: string; cents: number }>;
-      by_staff: Array<{ staff: string; name: string; orders: number; net_sales_cents: number }>;
-      discounts: {
-        by_reason: Array<{ display_name: string; count: number; cents: number }>;
-        by_staff: Array<{ display_name: string; count: number; cents: number }>;
-        by_approver: Array<{ display_name: string; count: number; cents: number }>;
-      };
-      margin_by_vendor: Array<{ name: string; units: number; net_sales_cents: number; gross_profit_cents: number; margin: number | null }>;
-      margin_by_category: Array<{ name: string; units: number; net_sales_cents: number; gross_profit_cents: number; margin: number | null }>;
-      giving: {
-        total_cents: number;
-        round_ups: number;
-        round_ups_cents: number;
-        gifts: number;
-        gifts_cents: number;
-        prompt_yes_rate?: number | null;
-        by_cashier: Array<{ name: string; total_cents: number; round_ups: number; gifts: number }>;
-      };
-    }
-
     interface OverviewData {
       previous_sales?: { net_sales_cents: number };
       series?: Array<{ label: string; net_sales_cents: number; orders: number }>;
     }
 
-    let lastSales: SalesData | null = null;
+    let lastSales: NormalizedSalesReport | null = null;
     let marginMode: 'vendor' | 'category' = 'vendor';
     let discMode: 'by_reason' | 'by_staff' | 'by_approver' = 'by_reason';
     let reqGen = 0;
@@ -457,7 +428,7 @@ const connected = medusaConfigured(env);
     function renderMargin() {
       const tbody = document.querySelector('#rep-margin-body');
       if (!tbody || !lastSales) return;
-      const rows = marginMode === 'vendor' ? lastSales.margin_by_vendor : lastSales.margin_by_category;
+      const rows = marginMode === 'vendor' ? lastSales.marginByVendor : lastSales.marginByCategory;
       setText('#margin-col-name', marginMode === 'vendor' ? 'Vendor' : 'Category');
       tbody.textContent = '';
       if (!rows.length) {
@@ -472,6 +443,8 @@ const connected = medusaConfigured(env);
       }
       for (const r of rows.slice(0, 20)) {
         const tr = document.createElement('tr');
+        const uncosted = r.costedNetCents === 0 && r.netCents !== 0;
+        const partlyCosted = r.costedNetCents > 0 && r.costedNetCents < r.netCents;
         const mPct = r.margin !== null && Number.isFinite(r.margin) ? `${(r.margin * 100).toFixed(1)}%` : 'n/a';
         const isLow = r.margin !== null && r.margin < 0.45;
         tr.innerHTML = `
@@ -481,11 +454,24 @@ const connected = medusaConfigured(env);
           <td class="num-col"></td>
           <td class="num-col"><span class="margin-pill ${isLow ? 'low' : ''}"></span></td>
         `;
-        tr.querySelector('strong')!.textContent = r.name || 'Uncategorized';
         const tds = tr.querySelectorAll('td');
-        tds[1].textContent = String(r.units);
-        tds[2].textContent = money(r.net_sales_cents);
-        tds[3].textContent = money(r.gross_profit_cents);
+        tr.querySelector('strong')!.textContent = r.name;
+        if (partlyCosted) {
+          const note = document.createElement('span');
+          note.className = 'margin-sub';
+          note.textContent = `Cost known on ${money(r.costedNetCents)} of ${money(r.netCents)}`;
+          tds[0].appendChild(note);
+        }
+        tds[1].textContent = money(r.netCents);
+        if (uncosted) {
+          tds[2].textContent = 'Cost unknown';
+          tds[2].classList.add('muted');
+          tds[3].textContent = '--';
+          tds[3].classList.add('muted');
+        } else {
+          tds[2].textContent = money(r.cogsCents);
+          tds[3].textContent = money(r.marginCents);
+        }
         tr.querySelector('.margin-pill')!.textContent = mPct;
         tbody.appendChild(tr);
       }
@@ -503,21 +489,21 @@ const connected = medusaConfigured(env);
         ul.appendChild(li);
         return;
       }
-      const peak = Math.max(1, ...rows.map((r) => Math.abs(r.cents)));
+      const peak = Math.max(1, ...rows.map((r) => Math.abs(r.discountCents)));
       for (const r of rows.slice(0, 10)) {
         const li = document.createElement('li');
-        const pct = Math.max(6, Math.round((Math.abs(r.cents) / peak) * 100));
+        const pct = Math.max(6, Math.round((Math.abs(r.discountCents) / peak) * 100));
         li.innerHTML = `
           <div class="bar-row"><span class="bar-name"></span><span class="bar-sub"></span></div>
           <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
         `;
         const nameEl = li.querySelector<HTMLElement>('.bar-name')!;
-        if (discMode === 'by_staff' || discMode === 'by_approver') {
-          appendStaffLabel(nameEl, r.display_name);
+        if (discMode === 'by_staff' || (discMode === 'by_approver' && r.id !== 'none')) {
+          appendStaffLabel(nameEl, r.displayName, r.id);
         } else {
-          nameEl.textContent = r.display_name;
+          nameEl.textContent = r.displayName;
         }
-        li.querySelector('.bar-sub')!.textContent = `${r.count} ${r.count === 1 ? 'time' : 'times'} · ${money(r.cents)}`;
+        li.querySelector('.bar-sub')!.textContent = `${plural(r.lines, 'line')} · ${money(r.discountCents)}`;
         ul.appendChild(li);
       }
     }
@@ -539,24 +525,24 @@ const connected = medusaConfigured(env);
         ]);
         if (gen !== reqGen) return;
         if (!salesRes.ok) throw new Error(`Reports returned ${salesRes.status}`);
-        const salesData = (await salesRes.json()) as SalesData;
+        const salesData = normalizeSalesReport((await salesRes.json()) as RawMedusaSalesReport);
         const ovData = ovRes.ok ? ((await ovRes.json()) as OverviewData) : {};
         if (gen !== reqGen) return;
         lastSales = salesData;
 
         const s = salesData.sales;
         const avg = s.orders > 0 ? Math.round(s.net_sales_cents / s.orders) : 0;
-        const margin = marginSummary(s.net_sales_cents, s.gross_profit_cents, s.cost_coverage, salesData.cost_coverage_target ?? 0.95);
+        const margin = marginSummary(s.net_sales_cents, s.gross_profit_cents, s.cost_coverage, salesData.costCoverageTarget);
 
         setText('#rep-cost-coverage', `Cost known ${Math.round((s.cost_coverage ?? 0) * 100)}%`);
         setText('#rep-net', money(s.net_sales_cents));
-        setText('#rep-orders', `${s.orders} ${s.orders === 1 ? 'order' : 'orders'} · Avg ${money(avg)}`);
+        setText('#rep-orders', `${plural(s.orders, 'order')} · Avg ${money(avg)}`);
         setText('#rep-profit', money(s.gross_profit_cents));
         setText('#rep-margin', margin.text);
         setText('#rep-discounts', money(s.discount_cents));
         setText('#rep-disc-share', `${(s.discount_share * 100).toFixed(1)}% of gross`);
-        setText('#rep-giving', money(salesData.giving.total_cents));
-        setText('#rep-giving-note', `${salesData.giving.round_ups} round-ups · ${salesData.giving.gifts} gifts`);
+        setText('#rep-giving', money(salesData.donationsTotalCents));
+        setText('#rep-giving-note', `All donations · ${plural(salesData.donationsRoundUps, 'round-up')} · ${plural(salesData.donationsGifts, 'gift')}`);
 
         setText('#wf-gross', money(s.gross_cents));
         const discAbs = Math.abs(s.discount_cents);
@@ -660,27 +646,34 @@ const connected = medusaConfigured(env);
 
         // Sales by team
         const staffUl = document.querySelector<HTMLElement>('#rep-staff-list')!;
-        const staffRows = salesData.by_staff ?? [];
+        const staffRows = salesData.byStaff;
         setText('#rep-staff-count', `${staffRows.length} staff`);
         staffUl.textContent = '';
-        const staffPeak = Math.max(1, ...staffRows.map((r) => r.net_sales_cents));
-        for (const row of staffRows.slice(0, 8)) {
+        if (!staffRows.length) {
           const li = document.createElement('li');
-          const pct = Math.max(6, Math.round((row.net_sales_cents / staffPeak) * 100));
-          li.innerHTML = `<div class="bar-row"><span class="bar-name"></span><span class="bar-sub"></span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>`;
-          appendStaffLabel(li.querySelector<HTMLElement>('.bar-name')!, row.name, row.staff);
-          li.querySelector('.bar-sub')!.textContent = `${row.orders} orders · ${money(row.net_sales_cents)}`;
+          li.className = 'muted';
+          li.textContent = 'No sales in this period.';
           staffUl.appendChild(li);
+        } else {
+          const staffPeak = Math.max(1, ...staffRows.map((r) => r.netCents));
+          for (const row of staffRows.slice(0, 8)) {
+            const li = document.createElement('li');
+            const pct = Math.max(6, Math.round((row.netCents / staffPeak) * 100));
+            li.innerHTML = `<div class="bar-row"><span class="bar-name"></span><span class="bar-sub"></span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>`;
+            appendStaffLabel(li.querySelector<HTMLElement>('.bar-name')!, row.name, row.staff);
+            li.querySelector('.bar-sub')!.textContent = `${plural(row.orders, 'order')} · ${money(row.netCents)}`;
+            staffUl.appendChild(li);
+          }
         }
 
-        // Giving
+        // Giving (register only; top Donations tile includes imported gift-product history too)
         const pills = document.querySelector<HTMLElement>('#rep-giving-pills')!;
         pills.textContent = '';
-        const promptText = salesData.giving.prompt_yes_rate != null ? `Prompt yes rate ${Math.round(salesData.giving.prompt_yes_rate * 100)}%` : null;
+        const promptText = salesData.giving.readerYesRate != null ? `Prompt yes rate ${Math.round(salesData.giving.readerYesRate * 100)}%` : null;
         for (const text of [
-          `Total ${money(salesData.giving.total_cents)}`,
-          `${salesData.giving.round_ups} round-ups (${money(salesData.giving.round_ups_cents)})`,
-          `${salesData.giving.gifts} gifts (${money(salesData.giving.gifts_cents)})`,
+          `Register total ${money(salesData.giving.givenCents)}`,
+          `${plural(salesData.giving.roundUps, 'round-up')} (${money(salesData.giving.roundUpsCents)})`,
+          `${plural(salesData.giving.gifts, 'gift')} (${money(salesData.giving.giftsCents)})`,
           promptText,
         ].filter(Boolean)) {
           const span = document.createElement('span');
@@ -690,15 +683,28 @@ const connected = medusaConfigured(env);
         }
         const givingUl = document.querySelector<HTMLElement>('#rep-giving-list')!;
         givingUl.textContent = '';
-        const gRows = salesData.giving.by_cashier ?? [];
-        const gPeak = Math.max(1, ...gRows.map((r) => r.total_cents));
-        for (const row of gRows.slice(0, 6)) {
+        const gRows = salesData.giving.byCashier;
+        if (!gRows.length) {
           const li = document.createElement('li');
-          const pct = Math.max(6, Math.round((row.total_cents / gPeak) * 100));
-          li.innerHTML = `<div class="bar-row"><span class="bar-name"></span><span class="bar-sub"></span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:var(--gold)"></div></div>`;
-          appendStaffLabel(li.querySelector<HTMLElement>('.bar-name')!, row.name);
-          li.querySelector('.bar-sub')!.textContent = `${row.round_ups + row.gifts} gifts · ${money(row.total_cents)}`;
+          li.className = 'muted';
+          li.textContent = 'No register giving recorded in this period.';
           givingUl.appendChild(li);
+        } else {
+          const gPeak = Math.max(1, ...gRows.map((r) => r.totalCents));
+          for (const row of gRows.slice(0, 6)) {
+            const li = document.createElement('li');
+            const pct = Math.max(6, Math.round((row.totalCents / gPeak) * 100));
+            li.innerHTML = `<div class="bar-row"><span class="bar-name"></span><span class="bar-sub"></span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:var(--gold)"></div></div>`;
+            appendStaffLabel(li.querySelector<HTMLElement>('.bar-name')!, row.name, row.staffId);
+            li.querySelector('.bar-sub')!.textContent = `${givingCountLabel(row.gifts, row.roundUps)} · ${money(row.totalCents)}`;
+            givingUl.appendChild(li);
+          }
+          if (gRows.length > 6) {
+            const more = document.createElement('li');
+            more.className = 'muted';
+            more.textContent = `${gRows.length - 6} more`;
+            givingUl.appendChild(more);
+          }
         }
 
         renderMargin();
