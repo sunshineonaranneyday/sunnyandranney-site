@@ -21,6 +21,13 @@ async function sameSecret(given, expected) {
   return diff === 0;
 }
 
+/** Whether a request carries Medusa's read key (the same key proves Medusa to every route it calls here). */
+export async function medusaIsAsking(authorization, env) {
+  if (!readKeyConfigured(env)) return false;
+  const given = /^Bearer (.+)$/.exec(authorization ?? '')?.[1]?.trim() ?? '';
+  return Boolean(given) && (await sameSecret(given, env.VENDOR_LOGIN_READ_KEY.trim()));
+}
+
 /**
  * The answer to Medusa's request, as { status, body }: 200 with the username and password,
  * 404 { saved: false } when the vendor has no password saved, 401 for a missing or wrong key,
@@ -32,10 +39,7 @@ export async function answerLoginRequest({ authorization, body, env, db }) {
   if (!readKeyConfigured(env) || !loginKeyConfigured(env)) {
     return { status: 503, body: { error: 'Vendor logins can’t be read until VENDOR_LOGIN_READ_KEY and VENDOR_LOGIN_KEY are set.' } };
   }
-  const given = /^Bearer (.+)$/.exec(authorization ?? '')?.[1]?.trim() ?? '';
-  if (!given || !(await sameSecret(given, env.VENDOR_LOGIN_READ_KEY.trim()))) {
-    return { status: 401, body: { error: 'Not authorized' } };
-  }
+  if (!(await medusaIsAsking(authorization, env))) return { status: 401, body: { error: 'Not authorized' } };
   const vendorId = typeof body?.vendor_id === 'string' ? body.vendor_id.trim() : '';
   if (!vendorId) return { status: 400, body: { error: 'Which vendor?' } };
   const row = await db

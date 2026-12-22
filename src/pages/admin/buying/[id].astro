@@ -6,6 +6,7 @@ import { svg } from '@/lib/admin-ui';
 import { nameFor, staffDirectory } from '@/lib/admin/staff-names.mjs';
 import { STATUS, day, money, whenLabel, type PurchaseOrder } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { portalOrdering, readPortalOrder } from '@/lib/vendor-portals/orders.mjs';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -44,6 +45,13 @@ const editable = po?.status === 'draft';
 const stuck = po?.emails[0]?.status === 'failed' || po?.emails[0]?.status === 'unsure' ? po.emails[0] : null;
 const EMAIL_STATUS = { sending: 'Sending', sent: 'Sent', failed: "Didn't go", unsure: 'May have gone' } as const;
 const names = await staffDirectory(env.DB);
+// A vendor ordered in its dealer portal (Best): the PO goes into its cart, not an email.
+const ordering = po ? portalOrdering(po.vendor.code) : null;
+type CartRow = { status: string; quote_number: string | null; lines: { id: string; best_price_cents: number | null }[]; note: string | null; released_to: string | null; released_by: string | null; released_at: string | null; updated_at: string };
+const cart: CartRow | null = ordering && po ? await readPortalOrder(env.DB, po.id).catch(() => null) : null;
+const onQuote = new Map((cart?.lines ?? []).map((l) => [l.id, l.best_price_cents]));
+const notOnQuote = ordering ? lines.filter((l) => l.quantity_ordered - l.quantity_cancelled > 0 && !onQuote.has(l.id)).length : 0;
+const readyToSend = Boolean(cart?.quote_number && cart.status === 'in_cart' && notOnQuote === 0 && lines.length);
 ---
 
 <AdminBase title={po ? `${po.display_number} · ${po.vendor.name}` : 'Purchase order'}>
@@ -78,16 +86,30 @@ const names = await staffDirectory(env.DB);
               <button type="button" class="btn" data-act="send" data-confirm={`Mark ${po.display_number} as ordered without emailing ${po.vendor.name}? Use this when you ordered by phone or on their website.`}>
                 Ordered another way
               </button>
-              <button type="button" class="btn btn-primary" data-open="email-dialog">
-                Email to {po.vendor.name}
-              </button>
+              {ordering ? (
+                readyToSend ? (
+                  <button type="button" class="btn btn-primary" data-cart="send" data-confirm={`Release quote ${cart!.quote_number} to ${ordering.name}’s sales rep? That places the order with ${ordering.name}.`}>
+                    {ordering.send}
+                  </button>
+                ) : (
+                  <button type="button" class="btn btn-primary" data-cart="build" data-busy={`Building in ${ordering.cart}…`}>
+                    {cart?.quote_number ? `Add to ${ordering.cart}` : `Build in ${ordering.cart}`}
+                  </button>
+                )
+              ) : (
+                <button type="button" class="btn btn-primary" data-open="email-dialog">
+                  Email to {po.vendor.name}
+                </button>
+              )}
             </>
           )}
           {(po.status === 'ordered' || po.status === 'partially_received') && (
             <>
-              <button type="button" class="btn btn-ghost" data-open="email-dialog">
-                {po.emails.some((e) => e.status === 'sent') ? 'Email it again' : `Email to ${po.vendor.name}`}
-              </button>
+              {!ordering && (
+                <button type="button" class="btn btn-ghost" data-open="email-dialog">
+                  {po.emails.some((e) => e.status === 'sent') ? 'Email it again' : `Email to ${po.vendor.name}`}
+                </button>
+              )}
               <button type="button" class="btn" data-open="confirm-dialog">
                 {po.vendor_confirmation ? 'Change confirmation' : 'Record their confirmation'}
               </button>
@@ -113,6 +135,26 @@ const names = await staffDirectory(env.DB);
             ? `The email to ${stuck.to} may or may not have gone: ${stuck.reason} Check with ${po!.vendor.name} before you send it again.`
             : `The email to ${stuck.to} didn't go: ${stuck.reason}`}
         </span>
+      </div>
+    )
+  }
+  {
+    ordering && po && (
+      <div class:list={['cart-status', { problem: cart?.status === 'failed' || (cart?.note && cart.status !== 'in_cart') }]} role="status">
+        <strong>{ordering.cart}:</strong>{' '}
+        {cart?.status === 'released'
+          ? `quote ${cart.quote_number} went to ${cart.released_to} on ${day(cart.released_at!)}${cart.released_by ? `, sent by ${nameFor(cart.released_by, names)}` : ''}.`
+          : cart?.status === 'building'
+            ? `building quote ${cart.quote_number ?? ''} now. Reload in a minute.`
+            : cart?.status === 'failed'
+              ? `${cart.quote_number ? `quote ${cart.quote_number} is missing ${notOnQuote} line${notOnQuote === 1 ? '' : 's'}. ` : 'not built. '}${cart.note}`
+              : cart?.quote_number
+                ? notOnQuote
+                  ? `quote ${cart.quote_number} has ${onQuote.size} line${onQuote.size === 1 ? '' : 's'}; ${notOnQuote} more to add.`
+                  : `quote ${cart.quote_number} has every line, not yet sent. Check it, then press ${ordering.send}.`
+                : po.status === 'draft'
+                  ? 'not built yet.'
+                  : 'this PO was ordered another way.'}
       </div>
     )
   }
@@ -171,6 +213,16 @@ const names = await staffDirectory(env.DB);
                         <div>
                           <div class="item-title">{l.title}</div>
                           <div class="item-sub">{[l.vendor_sku && `Their SKU ${l.vendor_sku}`, l.barcode].filter(Boolean).join(' · ')}</div>
+                          {l.vendor_options && <div class="item-sub">{l.vendor_options}</div>}
+                          {ordering && onQuote.has(l.id) && (
+                            <div class:list={['item-sub', 'on-quote', { differs: onQuote.get(l.id) != null && onQuote.get(l.id) !== l.unit_cost_cents }]}>
+                              {onQuote.get(l.id) == null
+                                ? `On quote ${cart!.quote_number}`
+                                : onQuote.get(l.id) === l.unit_cost_cents
+                                  ? `On quote ${cart!.quote_number} at ${money(onQuote.get(l.id)!)}`
+                                  : `On quote ${cart!.quote_number}: ${ordering.name} says ${money(onQuote.get(l.id)!)}, this PO says ${money(l.unit_cost_cents)}`}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </td>
@@ -382,6 +434,17 @@ const names = await staffDirectory(env.DB);
       return true;
     };
 
+    // The dealer cart: building opens the vendor's portal in a browser, so it takes a minute.
+    document.querySelectorAll<HTMLButtonElement>('[data-cart]').forEach((button) =>
+      button.addEventListener('click', () => {
+        if (button.dataset.cart === 'send' && unsaved('send it')) return;
+        if (button.dataset.cart === 'build' && unsaved('build it')) return;
+        if (button.dataset.confirm && !window.confirm(button.dataset.confirm)) return;
+        if (button.dataset.busy) button.textContent = button.dataset.busy;
+        post(`/api/admin/vendor-orders/${encodeURIComponent(data.id)}/`, { action: button.dataset.cart }, button);
+      }),
+    );
+
     document.querySelectorAll<HTMLButtonElement>('[data-act]').forEach((button) =>
       button.addEventListener('click', () => {
         if (button.dataset.act === 'send' && unsaved('mark it ordered')) return;
@@ -535,6 +598,10 @@ const names = await staffDirectory(env.DB);
   .no-photo { width: 44px; height: 44px; border-radius: 8px; background: var(--sunk); flex: none; }
   .item-title { font-weight: 600; line-height: 1.25; }
   .item-sub { font-size: 0.8125rem; color: var(--ink-3); }
+  .on-quote { color: var(--ink-2); }
+  .on-quote.differs { color: var(--red); font-weight: 600; }
+  .cart-status { margin: 0 0 1rem; padding: 0.875rem 1rem; border-radius: var(--r-md); background: var(--bg-card); border: 1px solid var(--line); font-size: 0.9375rem; }
+  .cart-status.problem { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 35%, var(--line)); }
   .cancelled { color: var(--ink-3); font-size: 0.8125rem; }
   .qty { width: 4.5rem; text-align: center; font-weight: 700; min-height: 36px; }
   .cost { width: 6.5rem; text-align: right; min-height: 36px; }
