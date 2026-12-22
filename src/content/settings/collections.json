@@ -42,10 +42,9 @@
   },
   {
     "handle": "outdoor",
-    "enabled": true,
+    "enabled": false,
     "order": 6,
-    "showInNav": false,
-    "navLabel": "Outdoor"
+    "showInNav": false
   },
   {
     "handle": "bedroom-furniture",

@@ -83,45 +83,60 @@ async function applyChanges(gql, id, { publish, unpublish }) {
  * @param {(query: string, variables?: object) => Promise<any>} gql  POSTs to the Admin GraphQL API, returns the JSON body
  * @param {string} productGid
  * @param {string[]} websiteCollections  the enabled collection handles
- * @returns {Promise<{ handle: string, published: string[], unpublished: string[] }>}
+ * @returns {Promise<{ handle: string, inWebsite: boolean | null, published: string[], unpublished: string[] }>}
  */
 export async function ensureWebsiteChannels(gql, productGid, websiteCollections) {
   const body = await gql(`query($id: ID!) { product(id: $id) { id handle title ${CHANNEL_FIELDS}
     collections(first: 100) { nodes { handle } } } }`, { id: productGid });
   if (body?.errors?.length) throw new Error(`product: ${body.errors.map((e) => e.message).join('; ')}`);
   const p = body?.data?.product;
-  if (!p) return { handle: '', published: [], unpublished: [] };
+  if (!p) return { handle: '', inWebsite: null, published: [], unpublished: [] };
   const enabled = new Set(websiteCollections);
-  const changes = channelChanges({ ...p, inWebsite: p.collections.nodes.some((c) => enabled.has(c.handle)) });
+  const inWebsite = p.collections.nodes.some((c) => enabled.has(c.handle));
+  const changes = channelChanges({ ...p, inWebsite });
   await applyChanges(gql, p.id, changes);
-  return { handle: p.handle, published: changes.publish, unpublished: changes.unpublish };
+  return { handle: p.handle, inWebsite, published: changes.publish, unpublished: changes.unpublish };
 }
 
 /**
- * The sweep: every product in the website's collections put right where needed, and
- * the in-stock ones that still aren't on the live site (as of its last build).
+ * The sweep: every product in the website's collections put right where needed, disabled
+ * collections checked so pieces with no page come off Google, and the in-stock website
+ * pieces that still aren't on the live site (as of its last build).
  * Fixing stops at `deadline` (ms since epoch) so a sweep inside a webhook's spare time
  * never runs long; what's left is counted in `pending` and done by the next sweep.
  * @param {(query: string, variables?: object) => Promise<any>} gql
  * @param {string[]} collections  the enabled collection handles
  * @param {Set<string>} onSite    handles in the live site's /shop/data.json
- * @param {{ deadline?: number, now?: () => number }} [options]
+ * @param {{ deadline?: number, now?: () => number, disabledCollections?: string[] }} [options]
  * @returns {Promise<{ checked: number, fixed: Array<{ handle: string, published: string[], unpublished: string[] }>, failed: Array<{ handle: string, error: string }>, pending: number, missing: Array<{ handle: string, title: string }> }>}
  */
-export async function sweepWebsiteChannels(gql, collections, onSite, { deadline = Infinity, now = Date.now } = {}) {
+export async function sweepWebsiteChannels(gql, collections, onSite, { deadline = Infinity, now = Date.now, disabledCollections = [] } = {}) {
+  const enabled = new Set(collections);
   const seen = new Map();
-  for (const handle of collections) {
+  const readCollection = async (handle, required) => {
     let after = null;
     do {
       const body = await gql(`query($h: String!, $a: String) { collectionByHandle(handle: $h) { products(first: 100, after: $a) {
         pageInfo { hasNextPage endCursor }
-        nodes { id handle title ${CHANNEL_FIELDS} } } } }`, { h: handle, a: after });
+        nodes { id handle title ${CHANNEL_FIELDS} collections(first: 100) { nodes { handle } } } } } }`, { h: handle, a: after });
       if (body?.errors?.length) throw new Error(`collection ${handle}: ${body.errors.map((e) => e.message).join('; ')}`);
       const page = body?.data?.collectionByHandle?.products;
-      if (!page) throw new Error(`collection ${handle}: not found in Shopify`);
-      for (const p of page.nodes) seen.set(p.id, p);
+      if (!page) {
+        if (required) throw new Error(`collection ${handle}: not found in Shopify`);
+        return;
+      }
+      for (const p of page.nodes) {
+        if (seen.has(p.id)) continue;
+        const inWebsite = required || (p.collections?.nodes ?? []).some((c) => enabled.has(c.handle));
+        seen.set(p.id, { ...p, inWebsite });
+      }
       after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
     } while (after);
+  };
+
+  for (const handle of collections) await readCollection(handle, true);
+  for (const handle of disabledCollections) {
+    if (!enabled.has(handle)) await readCollection(handle, false);
   }
 
   const fixed = [];
@@ -129,7 +144,7 @@ export async function sweepWebsiteChannels(gql, collections, onSite, { deadline 
   const missing = [];
   let pending = 0;
   for (const p of seen.values()) {
-    const changes = channelChanges({ ...p, inWebsite: true });
+    const changes = channelChanges(p);
     if (changes.publish.length || changes.unpublish.length) {
       if (now() >= deadline) {
         pending++;
@@ -142,7 +157,7 @@ export async function sweepWebsiteChannels(gql, collections, onSite, { deadline 
         }
       }
     }
-    if (String(p.status).toUpperCase() === 'ACTIVE' && !isHidden(p.tags) && (p.totalInventory ?? 0) > 0 && !onSite.has(p.handle)) {
+    if (p.inWebsite && String(p.status).toUpperCase() === 'ACTIVE' && !isHidden(p.tags) && (p.totalInventory ?? 0) > 0 && !onSite.has(p.handle)) {
       missing.push({ handle: p.handle, title: p.title });
     }
   }

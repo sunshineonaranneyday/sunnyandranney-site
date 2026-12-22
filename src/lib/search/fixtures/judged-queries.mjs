@@ -39,7 +39,6 @@ const BOOKCASE = or(inCat('bookcases', 'shelves'), titleHas(/bookcase|shelf|etag
 const CABINET = or(inCat('cabinets', 'sideboards', 'buffets', 'display cabinets'), titleHas(/cabinet|sideboard|buffet|credenza/));
 const SIDEBOARD = or(inCat('sideboards', 'buffets'), titleHas(/sideboard|buffet|credenza/));
 const TV = or(inCat('entertainment centers', 'tv stands'), titleHas(/media|tv |entertainment/));
-const OUTDOOR = or((p) => p.collections.includes('outdoor'), inCat('outdoor'), titleHas(/outdoor|patio/));
 const BEDROOM = or((p) => p.collections.includes('bedroom'), BED, NIGHTSTAND, DRESSER);
 const DINING = or((p) => p.collections.includes('dining'), DINING_TABLE, DINING_CHAIR, SIDEBOARD, STOOL);
 const LIVING = or((p) => p.collections.includes('living'), SOFA, ARMCHAIR, COFFEE, END_TABLE);
@@ -78,13 +77,13 @@ export const QUERIES = [
   ['king bed', 'type', and(BED, anyText(/\bkg\b|\bking\b/))], ['bench', 'type', BENCH], ['ottoman', 'type', OTTOMAN], ['rug', 'type', RUG],
   ['area rug', 'type', RUG], ['mirror', 'type', MIRROR], ['wall art', 'type', ART], ['painting', 'type', ART], ['sculpture', 'type', SCULPTURE],
   ['bookcase', 'type', BOOKCASE], ['cabinet', 'type', CABINET], ['sideboard', 'type', SIDEBOARD], ['buffet', 'type', SIDEBOARD],
-  ['tv stand', 'type', TV], ['outdoor furniture', 'type', OUTDOOR], ['chaise', 'type', or(inCat('chaise'), titleHas(/chaise/))],
+  ['tv stand', 'type', TV], ['chaise', 'type', or(inCat('chaise'), titleHas(/chaise/))],
   // Synonyms and slang: the shopper's word isn't the catalog's
   ['couch', 'synonym', SOFA], ['sectional couch', 'synonym', SECTIONAL], ['night stand', 'synonym', NIGHTSTAND], ['bedside table', 'synonym', NIGHTSTAND],
   ['cocktail table', 'synonym', COFFEE], ['credenza', 'synonym', SIDEBOARD], ['media console', 'synonym', TV], ['entertainment center', 'synonym', TV],
   ['chest of drawers', 'synonym', DRESSER], ['barstool', 'synonym', STOOL], ['pouf', 'synonym', OTTOMAN], ['settee', 'synonym', SOFA],
   ['sofa table', 'synonym', CONSOLE], ['kitchen table', 'synonym', DINING_TABLE], ['bookshelf', 'synonym', BOOKCASE], ['artwork', 'synonym', ART],
-  ['patio furniture', 'synonym', OUTDOOR], ['reading chair', 'synonym', or(ARMCHAIR, RECLINER)], ['nursery glider', 'synonym', titleHas(/glider|rocker/)],
+  ['reading chair', 'synonym', or(ARMCHAIR, RECLINER)], ['nursery glider', 'synonym', titleHas(/glider|rocker/)],
   ['lounge chair', 'synonym', or(ARMCHAIR, RECLINER)],
   // Misspellings and typos
   ['sectinal', 'typo', SECTIONAL], ['dinning table', 'typo', DINING_TABLE], ['coffe table', 'typo', COFFEE], ['recliner chiar', 'typo', RECLINER],
@@ -111,7 +110,7 @@ export const QUERIES = [
   ['jofran', 'vendor', (p) => /jofran/i.test(p.vendor)], ['catnapper', 'vendor', (p) => /catnapper/i.test(p.vendor)], ['best home furnishings', 'vendor', (p) => /best home/i.test(p.vendor)],
   ['liberty furniture', 'vendor', (p) => /liberty/i.test(p.vendor)], ['coaster', 'vendor', (p) => /coaster/i.test(p.vendor)],
   // Rooms and themes
-  ['living room', 'thematic', LIVING], ['bedroom furniture', 'thematic', BEDROOM], ['dining room', 'thematic', DINING], ['patio', 'thematic', OUTDOOR],
+  ['living room', 'thematic', LIVING], ['bedroom furniture', 'thematic', BEDROOM], ['dining room', 'thematic', DINING],
   ['modern', 'thematic', null], ['farmhouse', 'thematic', null], ['mid century', 'thematic', null], ['something cozy for a reading nook', 'natural', or(ARMCHAIR, RECLINER)],
   ['a table for 6 people', 'natural', DINING_TABLE], ['chair that rocks for a nursery', 'natural', titleHas(/glider|rocker/)],
   // Case and punctuation
