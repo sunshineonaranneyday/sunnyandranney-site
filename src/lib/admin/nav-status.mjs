@@ -135,7 +135,7 @@ export function medusaNavMarks({ pickups, orderEmails, openCases, stuckSales }) 
         needsCall && `${plural(needsCall, 'pickup', 'pickups')} to call`,
         damaged && `${plural(damaged, 'damaged special order', 'damaged special orders')}`,
       ].filter(Boolean);
-      marks['/admin/receiving/'] = {
+      marks['/admin/receiving/pickups/'] = {
         text: count > MAX_COUNT ? `${MAX_COUNT}+` : String(count),
         spoken: parts.join(', '),
         tone: 'alert',
@@ -155,7 +155,7 @@ export function medusaNavMarks({ pickups, orderEmails, openCases, stuckSales }) 
         review && `${plural(review, 'order email', 'order emails')} to review`,
         missingPo && `${plural(missingPo, 'email', 'emails')} missing a PO`,
       ].filter(Boolean);
-      marks['/admin/buying/'] = {
+      marks['/admin/buying/order-emails/'] = {
         text: count > MAX_COUNT ? `${MAX_COUNT}+` : String(count),
         spoken: parts.join(', '),
         tone: mismatches > 0 || review > 0 ? 'alert' : 'plain',
@@ -173,14 +173,12 @@ export function medusaNavMarks({ pickups, orderEmails, openCases, stuckSales }) 
         cases && `${plural(cases, 'open ledger case', 'open ledger cases')}`,
         stuck && `${plural(stuck, 'stuck sale', 'stuck sales')}`,
       ].filter(Boolean);
-      const mark = {
+      marks['/admin/sales-tax/books/'] = {
         text: count > MAX_COUNT ? `${MAX_COUNT}+` : String(count),
         spoken: parts.join(', '),
-        tone: /** @type {'alert'} */ ('alert'),
+        tone: 'alert',
         count,
       };
-      marks['/admin/sales-tax/books/'] = mark;
-      marks['/admin/sales-tax/'] = mark;
     }
   }
 

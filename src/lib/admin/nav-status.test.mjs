@@ -204,13 +204,13 @@ test('medusaNavMarks flags Receiving, Purchase orders, and Books / Sales tax whe
     openCases: 3,
     stuckSales: 1,
   });
-  assert.deepEqual(marks['/admin/receiving/'], {
+  assert.deepEqual(marks['/admin/receiving/pickups/'], {
     text: '3',
     spoken: '2 pickups to call, 1 damaged special order',
     tone: 'alert',
     count: 3,
   });
-  assert.deepEqual(marks['/admin/buying/'], {
+  assert.deepEqual(marks['/admin/buying/order-emails/'], {
     text: '3',
     spoken: '1 order email to review, 2 emails missing a PO',
     tone: 'alert',
@@ -222,8 +222,8 @@ test('medusaNavMarks flags Receiving, Purchase orders, and Books / Sales tax whe
     tone: 'alert',
     count: 4,
   });
-  assert.deepEqual(marks['/admin/sales-tax/'], marks['/admin/sales-tax/books/']);
+  assert.equal(marks['/admin/sales-tax/'], undefined, 'Sales tax badge is reserved for monthly filing due dates');
 
-  const quietPo = medusaNavMarks({ orderEmails: { needs_review: 0, missing_po: 2, item_mismatches: 0 } })['/admin/buying/'];
+  const quietPo = medusaNavMarks({ orderEmails: { needs_review: 0, missing_po: 2, item_mismatches: 0 } })['/admin/buying/order-emails/'];
   assert.equal(quietPo.tone, 'plain');
 });

@@ -122,15 +122,16 @@ interface GoTarget {
 
 const GO: Record<string, GoTarget> = {
   t: { href: "/admin/", label: "Today" },
-  o: { href: "/admin/sales-tax/books/reports/", label: "Store reports", managerOnly: true },
+  o: { href: "/admin/sales-tax/books/reports/", label: "Reports", managerOnly: true },
   c: { href: "/admin/schedule/", label: "Schedule" },
   h: { href: "/admin/hours/", label: "Hours" },
   s: { href: "/admin/staff/", label: "Staff" },
-  b: { href: "/admin/buying/", label: "Purchase orders" },
+  b: { href: "/admin/buying/", label: "Buying" },
   r: { href: "/admin/receiving/", label: "Receiving" },
   v: { href: "/admin/vendors/", label: "Vendors" },
   e: { href: "/admin/email/", label: "Weekly email" },
   k: { href: "/admin/customers/", label: "Customers" },
+  l: { href: "/admin/sales-tax/books/", label: "Books" },
   p: { href: "/admin/payroll/", label: "Payroll" },
   x: { href: "/admin/sales-tax/", label: "Sales tax" },
 };
@@ -641,7 +642,7 @@ function hideRailTip(): void {
 for (const link of document.querySelectorAll<HTMLAnchorElement>(".side-link")) {
   const pathname = new URL(link.href, location.origin).pathname;
   const shortcut = SHORTCUT_FOR_HREF[pathname];
-  if (shortcut && !link.classList.contains("side-child")) {
+  if (shortcut) {
     const hint = document.createElement("span");
     hint.className = "side-kbd";
     hint.setAttribute("aria-hidden", "true");
@@ -657,6 +658,49 @@ for (const link of document.querySelectorAll<HTMLAnchorElement>(".side-link")) {
   link.addEventListener("focus", show);
   link.addEventListener("mouseleave", hideRailTip);
   link.addEventListener("blur", hideRailTip);
+}
+
+// Expandable top-level domain hubs (Team, Buying, Receiving, Customers, Finance).
+// Accordion keeps only one hub open at a time so the rail stays ultra-calm;
+// clicking a hub icon while the rail is collapsed expands the rail and opens that hub.
+for (const btn of document.querySelectorAll<HTMLButtonElement>(".side-group-btn")) {
+  const group = btn.closest<HTMLElement>(".side-group");
+  if (!group) continue;
+  btn.addEventListener("click", () => {
+    const collapsed = document.documentElement.classList.contains("rail-collapsed") && matchMedia("(min-width: 1024px) and (pointer: fine)").matches;
+    if (collapsed) {
+      setRailCollapsed(false);
+      for (const other of document.querySelectorAll<HTMLElement>(".side-group.is-open")) {
+        if (other !== group) {
+          other.classList.remove("is-open");
+          other.querySelector<HTMLButtonElement>(".side-group-btn")?.setAttribute("aria-expanded", "false");
+        }
+      }
+      group.classList.add("is-open");
+      btn.setAttribute("aria-expanded", "true");
+      return;
+    }
+    const nextOpen = !group.classList.contains("is-open");
+    if (nextOpen) {
+      for (const other of document.querySelectorAll<HTMLElement>(".side-group.is-open")) {
+        if (other !== group) {
+          other.classList.remove("is-open");
+          other.querySelector<HTMLButtonElement>(".side-group-btn")?.setAttribute("aria-expanded", "false");
+        }
+      }
+    }
+    group.classList.toggle("is-open", nextOpen);
+    btn.setAttribute("aria-expanded", String(nextOpen));
+  });
+  const show = () => {
+    const label = btn.dataset.label || btn.querySelector(".side-group-label")?.textContent?.trim() || "";
+    const spoken = btn.querySelector<HTMLElement>(".group-mark")?.title || undefined;
+    if (label) showRailTip(btn, label, spoken);
+  };
+  btn.addEventListener("mouseenter", show);
+  btn.addEventListener("focus", show);
+  btn.addEventListener("mouseleave", hideRailTip);
+  btn.addEventListener("blur", hideRailTip);
 }
 
 const searchBtn = document.querySelector<HTMLElement>("[data-open-palette]");
@@ -698,6 +742,33 @@ function applyLiveNavMarks(marks: Record<string, LiveNavMark>): void {
     if (!existing) link.appendChild(pill);
     const baseLabel = link.dataset.label || link.querySelector(".side-label")?.textContent?.trim();
     if (baseLabel) link.setAttribute("aria-label", `${baseLabel}, ${mark.spoken}`);
+  }
+  // Roll up child marks (server D1 + live Medusa) onto each closed domain hub button.
+  for (const group of document.querySelectorAll<HTMLElement>(".side-group")) {
+    const btn = group.querySelector<HTMLButtonElement>(".side-group-btn");
+    if (!btn) continue;
+    const childMarks = [...group.querySelectorAll<HTMLElement>(".side-children .nav-mark")];
+    const picked = childMarks.find((m) => m.dataset.tone === "alert") ?? childMarks[0];
+    let gMark = btn.querySelector<HTMLElement>(".group-mark");
+    if (!picked) {
+      gMark?.remove();
+      const base = btn.dataset.label;
+      if (base) btn.setAttribute("aria-label", base);
+      continue;
+    }
+    if (!gMark) {
+      gMark = document.createElement("span");
+      gMark.className = "nav-mark group-mark";
+      gMark.setAttribute("aria-hidden", "true");
+      const chevron = btn.querySelector(".side-chevron");
+      if (chevron) btn.insertBefore(gMark, chevron);
+      else btn.appendChild(gMark);
+    }
+    gMark.dataset.tone = picked.dataset.tone ?? "plain";
+    gMark.title = picked.title;
+    gMark.textContent = picked.textContent;
+    const base = btn.dataset.label || btn.querySelector(".side-group-label")?.textContent?.trim();
+    if (base) btn.setAttribute("aria-label", `${base}, ${picked.title}`);
   }
   const menuBtn = document.querySelector<HTMLButtonElement>(".menu-button");
   if (menuBtn) {

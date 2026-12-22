@@ -37,7 +37,13 @@ const menuMark = waiting.length ? (waiting.some((mark) => mark.tone === 'alert')
 // label you see, so voice control still finds it by name (WCAG 2.5.3).
 const spoken = (label: string, mark?: { spoken: string }) => (mark ? `${label}, ${mark.spoken}` : undefined);
 // The sidebar's sizes come from the nav module, whose test holds the sidebar to one screen.
-const sidebarSizes = `--row:${SIDEBAR.row}px;--touch-row:${SIDEBAR.touchRow}px;--heading:${SIDEBAR.heading}px;--section-gap:${SIDEBAR.gap}px`;
+const sidebarSizes = `--row:${SIDEBAR.row}px;--child-row:${SIDEBAR.childRow}px;--touch-row:${SIDEBAR.touchRow}px;--heading:${SIDEBAR.heading}px;--section-gap:${SIDEBAR.gap}px`;
+// Picks the highest-priority mark inside an expandable group so closed hubs roll up work waiting.
+const groupMarkOf = (children?: Array<{ href: string }>) => {
+  const list = (children ?? []).map((child) => marks[child.href]).filter(Boolean);
+  if (!list.length) return undefined;
+  return list.find((m) => m.tone === 'alert') ?? list[0];
+};
 const roleLabel = view.owner ? 'Owner' : role === 'manager' ? 'Manager' : role === 'kiosk' ? 'Store tablet' : role === 'email' ? 'Weekly email' : '';
 const railCollapsed = Astro.cookies.get('sr_rail')?.value === '1';
 // Ends the Cloudflare Access session, so a shared computer doesn't stay signed in. Not for the store tablet.
@@ -89,7 +95,14 @@ const icon = (name: string) =>
                 decoding="async"
               />
             </picture>
-            <span class="brand-monogram" aria-hidden="true">S&amp;R</span>
+            <img
+              class="brand-mark"
+              src="/apple-touch-icon.png"
+              alt="Sunny & Ranney"
+              width="32"
+              height="32"
+              decoding="async"
+            />
             <span class="brand-sub">Admin</span>
           </a>
           {
@@ -123,17 +136,59 @@ const icon = (name: string) =>
           {
             sections.length > 0 && (
               <nav class="side-nav" aria-label="Admin">
-                {sections.map((section) => (
+                {sections.map((section, sectionIndex) => (
                   <div
-                    class:list={['side-section', { 'side-section-named': Boolean(section.heading) }]}
+                    class:list={['side-section', { 'side-section-separated': sectionIndex > 0 }]}
                     role={section.heading ? 'group' : undefined}
                     aria-labelledby={section.heading ? `side-${section.heading.toLowerCase()}` : undefined}
                   >
                     {section.heading && <p class="side-heading" id={`side-${section.heading.toLowerCase()}`}>{section.heading}</p>}
                     {section.links.map((link) => {
-                      const mark = marks[link.href];
-                      // Sub-pages show under their page while you're anywhere in it, as in Shopify's admin.
                       const inChild = link.children?.some((child) => child.href === currentHref) ?? false;
+                      if (link.group && link.children) {
+                        const groupId = `side-group-${link.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+                        const gMark = groupMarkOf(link.children);
+                        return (
+                          <div class:list={['side-group', { 'is-open': inChild }]} data-group={link.label.toLowerCase()}>
+                            <button
+                              type="button"
+                              class:list={['side-group-btn', { 'side-parent-current': inChild }]}
+                              aria-expanded={inChild ? 'true' : 'false'}
+                              aria-controls={groupId}
+                              aria-label={spoken(link.label, gMark)}
+                              data-label={link.label}
+                              data-default-href={link.href}
+                            >
+                              {link.icon && <Fragment set:html={icon(link.icon)} />}
+                              <span class="side-group-label">{link.label}</span>
+                              {gMark && <span class="nav-mark group-mark" data-tone={gMark.tone} title={gMark.spoken} aria-hidden="true">{gMark.text}</span>}
+                              <span class="side-chevron" aria-hidden="true"><Fragment set:html={icon('chevron')} /></span>
+                            </button>
+                            <div class="side-children-wrap" id={groupId}>
+                              <div class="side-children">
+                                {link.children.map((child) => {
+                                  const childMark = marks[child.href];
+                                  return (
+                                    <a
+                                      href={child.href}
+                                      class="side-link side-child"
+                                      aria-current={child.href === currentHref ? 'page' : undefined}
+                                      aria-label={spoken(child.label, childMark)}
+                                      data-label={child.label}
+                                      data-found={child.found && JSON.stringify(child.found)}
+                                      data-server-mark={childMark ? '1' : undefined}
+                                    >
+                                      <span class="side-label">{child.label}</span>
+                                      {childMark && <span class="nav-mark" data-tone={childMark.tone} title={childMark.spoken} aria-hidden="true">{childMark.text}</span>}
+                                    </a>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+                      const mark = marks[link.href];
                       return (
                         <Fragment>
                           <a
@@ -149,15 +204,6 @@ const icon = (name: string) =>
                             <span class="side-label">{link.label}</span>
                             {mark && <span class="nav-mark" data-tone={mark.tone} title={mark.spoken} aria-hidden="true">{mark.text}</span>}
                           </a>
-                          {link.children && (
-                            <div class:list={['side-children', { 'side-children-open': inChild || link.href === currentHref }]}>
-                              {link.children.map((child) => (
-                                <a href={child.href} class="side-link side-child" aria-current={child.href === currentHref ? 'page' : undefined} data-label={child.label}>
-                                  <span class="side-label">{child.label}</span>
-                                </a>
-                              ))}
-                            </div>
-                          )}
                         </Fragment>
                       );
                     })}
@@ -364,18 +410,13 @@ const icon = (name: string) =>
   .brand { display: inline-flex; align-items: center; gap: 0.75rem; color: var(--ink); text-decoration: none; min-width: 0; }
   .brand picture { display: block; line-height: 0; }
   .brand-logo { display: block; width: auto; height: 38px; }
-  .brand-monogram {
+  .brand-mark {
     display: none;
-    place-items: center;
     width: 32px;
     height: 32px;
-    border-radius: 9px;
-    background: var(--gold);
-    color: var(--on-gold);
-    font-size: 0.75rem;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent);
+    border-radius: 50%;
+    object-fit: cover;
+    box-shadow: 0 1px 2px rgba(28, 27, 25, 0.12);
     flex: none;
   }
   .brand-sub {
@@ -591,7 +632,7 @@ const icon = (name: string) =>
   .side-nav {
     display: flex;
     flex-direction: column;
-    gap: calc(var(--section-gap) / 2);
+    gap: var(--section-gap);
     flex: 1;
     min-height: 0;
     overflow-y: auto;
@@ -599,13 +640,13 @@ const icon = (name: string) =>
     scrollbar-width: thin;
     scrollbar-color: var(--line) transparent;
   }
-  .side-section { display: flex; flex-direction: column; gap: 1px; }
-  .side-section-named {
-    padding-top: calc(var(--section-gap) / 2);
-    border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  .side-section { display: flex; flex-direction: column; gap: 3px; }
+  .side-section-separated {
+    padding-top: var(--section-gap);
+    border-top: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
   }
   .side-heading {
-    padding: 0 0.625rem 2px;
+    padding: 0 0.75rem 2px;
     font-size: 0.65625rem;
     line-height: calc(var(--heading) - 2px);
     font-weight: 700;
@@ -613,22 +654,41 @@ const icon = (name: string) =>
     text-transform: uppercase;
     color: var(--ink-3);
   }
-  .side-link {
+  .side-link,
+  .side-group-btn {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 0.625rem;
+    gap: 0.75rem;
+    width: 100%;
     min-height: var(--row);
-    padding: 0 0.625rem;
-    border-radius: var(--r-sm);
+    padding: 0 0.625rem 0 0.75rem;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
     color: var(--ink-2);
     text-decoration: none;
+    text-align: left;
+    font: inherit;
     font-weight: 500;
-    font-size: 0.875rem;
+    font-size: 0.90625rem;
     line-height: 1.25rem;
+    cursor: pointer;
     transition: background-color 0.15s var(--ease), color 0.15s var(--ease), box-shadow 0.15s var(--ease);
   }
-  .side-link svg { color: var(--ink-3); flex: none; width: 16px; height: 16px; transition: color 0.15s var(--ease); }
+  .side-link svg,
+  .side-group-btn svg { color: var(--ink-3); flex: none; width: 18px; height: 18px; transition: color 0.15s var(--ease); }
+  .side-group-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side-chevron {
+    display: grid;
+    place-items: center;
+    flex: none;
+    color: var(--ink-3);
+    transition: transform 0.2s var(--ease), color 0.15s var(--ease);
+  }
+  .side-chevron svg { width: 14px; height: 14px; }
+  .side-group.is-open .side-chevron { transform: rotate(90deg); color: var(--ink-2); }
+  .side-group.is-open .group-mark { display: none; }
   .side-kbd {
     display: none;
     margin-left: auto;
@@ -646,12 +706,15 @@ const icon = (name: string) =>
     transition: opacity 0.14s var(--ease);
   }
   @media (hover: hover) {
-    .side-link:hover { background: color-mix(in srgb, var(--panel) 80%, transparent); color: var(--ink); }
-    .side-link:hover svg { color: var(--ink); }
+    .side-link:hover,
+    .side-group-btn:hover { background: color-mix(in srgb, var(--panel) 82%, transparent); color: var(--ink); }
+    .side-link:hover svg,
+    .side-group-btn:hover svg { color: var(--ink); }
     .side-link:hover .side-kbd { opacity: 1; }
   }
   /* Inside the scrolling list an outside ring would be clipped, so it sits inside the row. */
-  .side-link:focus-visible { outline-offset: -2px; }
+  .side-link:focus-visible,
+  .side-group-btn:focus-visible { outline-offset: -2px; }
 
   /* When the list scrolls (an iPad, a short window), fade the edge that has more, since Safari hides scrollbars. */
   .side-nav.more-below { -webkit-mask-image: linear-gradient(#000 calc(100% - 2.5rem), transparent); mask-image: linear-gradient(#000 calc(100% - 2.5rem), transparent); }
@@ -669,38 +732,57 @@ const icon = (name: string) =>
   .side-link[aria-current='page']::before {
     content: '';
     position: absolute;
-    left: 2px;
-    top: 6px;
-    bottom: 6px;
+    left: 0;
+    top: 7px;
+    bottom: 7px;
     width: 3px;
-    border-radius: 999px;
+    border-radius: 0 3px 3px 0;
     background: var(--teal);
   }
   .side-parent-current {
-    background: color-mix(in srgb, var(--panel) 65%, transparent);
     color: var(--ink);
     font-weight: 600;
   }
   .side-link[aria-current='page'] svg, .side-parent-current svg { color: var(--teal); }
+  .side-group.is-open .side-parent-current .side-chevron svg { color: var(--teal); }
   .side-link:has(.nav-mark) .side-kbd,
   .side-link[aria-current='page'] .side-kbd { display: none !important; }
 
-  /* Sub-pages: nested with a vertical branch guide, lighting up teal on the active child. */
-  .side-children {
-    display: none;
+  /* Smooth accordion drawer for each domain group's sub-pages. */
+  .side-group { display: flex; flex-direction: column; }
+  .side-children-wrap {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 0.2s var(--ease), opacity 0.16s var(--ease);
+  }
+  .side-group.is-open .side-children-wrap { grid-template-rows: 1fr; opacity: 1; }
+  .side-children-wrap > .side-children {
+    overflow: hidden;
+    display: flex;
     flex-direction: column;
-    margin-left: calc(0.625rem + 7px);
-    padding-left: 0.625rem;
+    gap: 2px;
+    margin-left: calc(0.75rem + 8px);
+    padding-left: 0.75rem;
     border-left: 1.5px solid var(--line-strong);
   }
-  .side-children-open { display: flex; }
-  .side-child { padding-left: 0.5rem; color: var(--ink-3); font-size: 0.84375rem; }
+  .side-group.is-open .side-children-wrap > .side-children { padding-top: 3px; padding-bottom: 4px; }
+  .side-child {
+    min-height: var(--child-row);
+    padding-left: 0.625rem;
+    border-radius: 8px;
+    color: var(--ink-2);
+    font-size: 0.84375rem;
+  }
   .side-child[aria-current='page'] {
     background: var(--panel);
     color: var(--ink);
     box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--line);
   }
-  .side-child[aria-current='page']::before { left: -11.5px; top: 5px; bottom: 5px; }
+  .side-child[aria-current='page']::before { left: 0; top: 6px; bottom: 6px; border-radius: 0 3px 3px 0; }
+  @media (prefers-reduced-motion: reduce) {
+    .side-children-wrap, .side-chevron { transition: none; }
+  }
 
   /* Floating tooltip for collapsed desktop rail (managed by shell.ts, never clipped by overflow). */
   .rail-tip {
@@ -732,8 +814,8 @@ const icon = (name: string) =>
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
-    margin-top: 0.5rem;
-    padding-top: 0.5rem;
+    margin-top: 0.375rem;
+    padding-top: 0.375rem;
     border-top: 1px solid var(--line);
   }
   .side-foot .who {
@@ -883,10 +965,12 @@ const icon = (name: string) =>
     html.menu-open { overflow: hidden; }
 
     /* Fingers get Apple's 44pt rows, as on an iPad in landscape. */
-    .side-link { min-height: var(--touch-row); font-size: 0.9375rem; }
-    .side-link svg { width: 20px; height: 20px; }
-    .side-children { margin-left: calc(0.625rem + 9px); }
-    .side-child { padding-left: 0.625rem; }
+    .side-link,
+    .side-group-btn { min-height: var(--touch-row); font-size: 0.9375rem; }
+    .side-link svg,
+    .side-group-btn svg { width: 20px; height: 20px; }
+    .side-children-wrap > .side-children { margin-left: calc(0.75rem + 9px); }
+    .side-child { min-height: var(--touch-row); padding-left: 0.625rem; }
     .who-out { width: var(--touch-row); height: var(--touch-row); }
   }
   @media (max-width: 1023.98px) and (prefers-reduced-motion: reduce) {
@@ -905,22 +989,22 @@ const icon = (name: string) =>
       align-items: stretch;
       justify-content: flex-start;
       gap: 0;
-      padding: 0.5rem 0.75rem;
+      padding: 0.75rem 0.75rem 0.625rem;
       border-bottom: 0;
       border-right: 1px solid var(--line);
       background: var(--sunk);
       overflow: hidden;
     }
-    .brand-row { padding: 0.125rem 0.25rem 0.5rem 0.5rem; }
+    .brand-row { padding: 0.125rem 0.25rem 0.625rem 0.5rem; }
     .brand-logo { height: 30px; }
     .rail-toggle { display: grid; }
     .search-button {
       width: auto;
-      height: 32px;
+      height: 36px;
       justify-content: flex-start;
-      margin-bottom: 0.5rem;
-      padding: 0 0.625rem;
-      font-size: 0.84375rem;
+      margin-bottom: 0.75rem;
+      padding: 0 0.75rem;
+      font-size: 0.875rem;
       box-shadow: var(--shadow-sm);
     }
     .search-button span { display: block; flex: 1; }
@@ -937,45 +1021,67 @@ const icon = (name: string) =>
   @media (min-width: 1024px) and (pointer: fine) {
     html.rail-collapsed .shell { grid-template-columns: var(--sidebar-collapsed) 1fr; }
     html.rail-collapsed body.has-nav .toasts { left: calc(50% + var(--sidebar-collapsed) / 2); }
-    html.rail-collapsed .sidebar { padding: 0.5rem 0.5rem; align-items: center; }
+    html.rail-collapsed .sidebar { padding: 0.75rem 0.5rem 0.625rem; align-items: center; }
     html.rail-collapsed .brand-row {
       flex-direction: column;
       gap: 0.375rem;
-      padding: 0.125rem 0 0.5rem;
+      padding: 0 0 0.625rem;
       width: 100%;
     }
     html.rail-collapsed .brand { justify-content: center; gap: 0; }
     html.rail-collapsed .brand-full,
     html.rail-collapsed .brand-sub { display: none; }
-    html.rail-collapsed .brand-monogram { display: grid; }
+    html.rail-collapsed .brand-mark { display: block; width: 32px; height: 32px; }
     html.rail-collapsed .rail-toggle { margin-left: 0; width: 32px; height: 24px; }
     html.rail-collapsed .search-button {
-      width: 40px;
-      height: 36px;
+      width: 42px;
+      height: 38px;
+      margin-bottom: 0.625rem;
       padding: 0;
       justify-content: center;
     }
     html.rail-collapsed .search-button span,
     html.rail-collapsed .search-button .search-kbd { display: none; }
-    html.rail-collapsed .side-nav { width: 100%; align-items: center; }
-    html.rail-collapsed .side-section { width: 100%; align-items: center; gap: 2px; }
-    html.rail-collapsed .side-section-named { padding-top: 0.4375rem; margin-top: 0.1875rem; }
+    html.rail-collapsed .side-nav { width: 100%; align-items: center; gap: 10px; }
+    html.rail-collapsed .side-section { width: 100%; align-items: center; gap: 4px; }
+    html.rail-collapsed .side-section-separated { padding-top: 10px; }
     html.rail-collapsed .side-heading { display: none; }
-    html.rail-collapsed .side-link {
-      width: 40px;
-      min-height: 34px;
+    html.rail-collapsed .side-group { align-items: center; width: 100%; }
+    html.rail-collapsed .side-link,
+    html.rail-collapsed .side-group-btn {
+      width: 42px;
+      min-height: 40px;
       padding: 0;
       justify-content: center;
     }
-    html.rail-collapsed .side-link svg { width: 18px; height: 18px; }
+    html.rail-collapsed .side-parent-current {
+      background: var(--panel);
+      box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--line);
+    }
+    html.rail-collapsed .side-link svg,
+    html.rail-collapsed .side-group-btn svg { width: 19px; height: 19px; }
     html.rail-collapsed .side-label,
+    html.rail-collapsed .side-group-label,
+    html.rail-collapsed .side-chevron,
     html.rail-collapsed .side-kbd,
+    html.rail-collapsed .side-children-wrap,
     html.rail-collapsed .side-children { display: none !important; }
-    html.rail-collapsed .side-link[aria-current='page']::before { left: -6px; top: 7px; bottom: 7px; }
+    html.rail-collapsed .side-link[aria-current='page']::before,
+    html.rail-collapsed .side-parent-current::before {
+      content: '';
+      position: absolute;
+      left: -10px;
+      top: 8px;
+      bottom: 8px;
+      width: 3px;
+      border-radius: 0 3px 3px 0;
+      background: var(--teal);
+    }
+    html.rail-collapsed .side-group.is-open .group-mark { display: block; }
     html.rail-collapsed .nav-mark {
       position: absolute;
-      top: 5px;
-      right: 5px;
+      top: 6px;
+      right: 6px;
       width: 8px;
       height: 8px;
       padding: 0;
@@ -987,19 +1093,24 @@ const icon = (name: string) =>
       box-shadow: 0 0 0 2px var(--sunk);
     }
     html.rail-collapsed .nav-mark[data-tone='alert'] { background: var(--clay); }
-    html.rail-collapsed .side-link[aria-current='page'] .nav-mark { box-shadow: 0 0 0 2px var(--panel); }
-    html.rail-collapsed .side-foot { width: 100%; align-items: center; }
+    html.rail-collapsed .side-link[aria-current='page'] .nav-mark,
+    html.rail-collapsed .side-parent-current .nav-mark { box-shadow: 0 0 0 2px var(--panel); }
+    html.rail-collapsed .side-foot { width: 100%; align-items: center; margin-top: 0.5rem; padding-top: 0.5rem; }
     html.rail-collapsed .side-foot .who { flex-direction: column; gap: 0.375rem; padding: 0; }
+    html.rail-collapsed .who-avatar { width: 28px; height: 28px; font-size: 0.75rem; }
+    html.rail-collapsed .who-out { width: 28px; height: 28px; }
     html.rail-collapsed .who-text { display: none; }
   }
 
   /* An iPad in landscape gets the sidebar too; fingers keep Apple's 44pt rows. */
   @media (min-width: 1024px) and (pointer: coarse) {
     .rail-toggle { display: none; }
-    .side-link { min-height: var(--touch-row); font-size: 0.9375rem; }
-    .side-link svg { width: 20px; height: 20px; }
-    .side-children { margin-left: calc(0.625rem + 9px); }
-    .side-child { padding-left: 0.625rem; }
+    .side-link,
+    .side-group-btn { min-height: var(--touch-row); font-size: 0.9375rem; }
+    .side-link svg,
+    .side-group-btn svg { width: 20px; height: 20px; }
+    .side-children-wrap > .side-children { margin-left: calc(0.75rem + 9px); }
+    .side-child { min-height: var(--touch-row); padding-left: 0.625rem; }
     .search-button { min-height: var(--touch-row); }
     .search-button .search-kbd { display: none; }
     .who-out { width: var(--touch-row); height: var(--touch-row); }
