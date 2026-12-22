@@ -46,6 +46,7 @@ export const CADENCE = /** @type {const} */ (['daily', 'deliveries', 'weekly', '
  * @property {string} [icon] A key of ICONS. Every page has one; a sub-page has none and lines up under its page's label.
  * @property {typeof CADENCE[number]} [cadence] How often it's used; every page in a section has one.
  * @property {NavLink[]} [children] Pages under this one, listed beneath it while you're in it.
+ * @property {boolean} [group] A domain hub: its row opens and closes its children instead of linking to a page.
  * @property {NavLink[]} [found] Pages opened from a button on this one. ⌘K finds them; the sidebar has no row for them.
  */
 
