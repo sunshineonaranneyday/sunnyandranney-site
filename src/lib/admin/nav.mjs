@@ -144,21 +144,21 @@ export function navFor({ role, owner }) {
         heading: '',
         links: [
           {
-            href: '/admin/schedule/',
-            label: 'Team',
-            icon: 'team',
+            href: '/admin/buying/products/',
+            label: 'Inventory',
+            icon: 'receive',
             cadence: 'daily',
             group: true,
             children: [
-              { href: '/admin/schedule/', label: 'Schedule' },
-              { href: '/admin/hours/', label: 'Hours', found: [{ href: '/admin/hours/history/', label: 'Gusto history' }] },
-              { href: '/admin/clock/', label: 'Time clock' },
-              { href: '/admin/staff/', label: 'Staff' },
+              { href: '/admin/buying/products/', label: 'Products' },
+              { href: '/admin/receiving/transfers/', label: 'Transfers' },
+              { href: '/admin/receiving/counts/', label: 'Cycle counts' },
+              { href: '/admin/buying/to-buy/', label: 'What to buy' },
             ],
           },
           {
             href: '/admin/buying/',
-            label: 'Buying',
+            label: 'Purchasing',
             icon: 'buying',
             cadence: 'deliveries',
             group: true,
@@ -169,34 +169,21 @@ export function navFor({ role, owner }) {
                 found: [
                   { href: '/admin/buying/open-to-buy/', label: 'Open-to-buy' },
                   { href: '/admin/buying/costs/', label: 'Costs to match' },
+                  { href: '/admin/buying/invoices/import/', label: 'Import invoice' },
+                  { href: '/admin/receiving/store-buy/', label: 'Bought at a store' },
                 ],
               },
-              { href: '/admin/buying/products/', label: 'Products' },
-              { href: '/admin/buying/to-buy/', label: 'What to buy' },
-              { href: '/admin/buying/order-emails/', label: 'Order emails' },
-              { href: '/admin/vendors/', label: 'Vendors' },
-            ],
-          },
-          {
-            href: '/admin/receiving/',
-            label: 'Receiving',
-            icon: 'receive',
-            cadence: 'deliveries',
-            group: true,
-            children: [
               {
                 href: '/admin/receiving/',
                 label: 'Deliveries',
                 found: [
-                  { href: '/admin/receiving/sold-furniture/', label: 'Sold furniture' },
                   { href: '/admin/receiving/vendor-returns/', label: 'Vendor returns' },
                   { href: '/admin/receiving/claims/', label: 'Freight claims' },
                   { href: '/admin/receiving/printers/', label: 'Label printers' },
                 ],
               },
-              { href: '/admin/receiving/pickups/', label: 'Customer pickups' },
-              { href: '/admin/receiving/transfers/', label: 'Transfers' },
-              { href: '/admin/receiving/counts/', label: 'Cycle counts' },
+              { href: '/admin/buying/order-emails/', label: 'Order emails' },
+              { href: '/admin/vendors/', label: 'Vendors' },
             ],
           },
           {
@@ -207,15 +194,33 @@ export function navFor({ role, owner }) {
             group: true,
             children: [
               { href: '/admin/customers/', label: 'Directory' },
+              {
+                href: '/admin/receiving/pickups/',
+                label: 'Customer pickups',
+                found: [{ href: '/admin/receiving/sold-furniture/', label: 'Sold furniture' }],
+              },
               { href: '/admin/email/', label: 'Weekly email' },
               { href: '/admin/donations/', label: 'Donations' },
+            ],
+          },
+          {
+            href: '/admin/schedule/',
+            label: 'Team',
+            icon: 'team',
+            cadence: 'weekly',
+            group: true,
+            children: [
+              { href: '/admin/schedule/', label: 'Schedule' },
+              { href: '/admin/hours/', label: 'Hours', found: [{ href: '/admin/hours/history/', label: 'Gusto history' }] },
+              { href: '/admin/clock/', label: 'Time clock' },
+              { href: '/admin/staff/', label: 'Staff' },
             ],
           },
           {
             href: '/admin/sales-tax/books/',
             label: 'Finance',
             icon: 'finance',
-            cadence: 'weekly',
+            cadence: 'biweekly',
             group: true,
             children: [
               {
@@ -253,21 +258,35 @@ export function allLinks(nav) {
 }
 
 /**
- * The link for the page at this path: the longest href it starts with, so
- * /admin/buying/products/ lights up Products while /admin/buying/po_123 lights
- * up Purchase orders. Today matches /admin/ and its `found` pages (Site search).
+ * The link for the page at this path: the longest href (or `found` href) it
+ * starts with, so /admin/buying/products/ lights up Products inside Inventory,
+ * /admin/receiving/sold-furniture/ lights up Customer pickups inside Customers,
+ * and /admin/buying/po_123 lights up Purchase orders inside Purchasing.
  * @param {string} path
  * @param {NavLink[]} links
  * @returns {string | undefined}
  */
 export function currentHref(path, links) {
-  return links
-    .filter((link) =>
-      link.href === '/admin/'
-        ? path === '/admin/' || path === '/admin' || (link.found ?? []).some((f) => path.startsWith(f.href))
-        : path.startsWith(link.href),
-    )
-    .sort((a, b) => b.href.length - a.href.length)[0]?.href;
+  let bestHref;
+  let bestLen = -1;
+  for (const link of links) {
+    if (link.href === '/admin/') {
+      if ((path === '/admin/' || path === '/admin') && link.href.length > bestLen) {
+        bestHref = link.href;
+        bestLen = link.href.length;
+      }
+    } else if (path.startsWith(link.href) && link.href.length > bestLen) {
+      bestHref = link.href;
+      bestLen = link.href.length;
+    }
+    for (const found of link.found ?? []) {
+      if (path.startsWith(found.href) && found.href.length > bestLen) {
+        bestHref = link.href;
+        bestLen = found.href.length;
+      }
+    }
+  }
+  return bestHref;
 }
 
 /**

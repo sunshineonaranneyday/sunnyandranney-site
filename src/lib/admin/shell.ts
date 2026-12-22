@@ -123,14 +123,15 @@ interface GoTarget {
 const GO: Record<string, GoTarget> = {
   t: { href: "/admin/", label: "Today" },
   o: { href: "/admin/sales-tax/books/reports/", label: "Reports", managerOnly: true },
+  i: { href: "/admin/buying/products/", label: "Products" },
+  b: { href: "/admin/buying/", label: "Purchase orders" },
+  r: { href: "/admin/receiving/", label: "Deliveries" },
+  v: { href: "/admin/vendors/", label: "Vendors" },
+  k: { href: "/admin/customers/", label: "Customers" },
+  e: { href: "/admin/email/", label: "Weekly email" },
   c: { href: "/admin/schedule/", label: "Schedule" },
   h: { href: "/admin/hours/", label: "Hours" },
   s: { href: "/admin/staff/", label: "Staff" },
-  b: { href: "/admin/buying/", label: "Buying" },
-  r: { href: "/admin/receiving/", label: "Receiving" },
-  v: { href: "/admin/vendors/", label: "Vendors" },
-  e: { href: "/admin/email/", label: "Weekly email" },
-  k: { href: "/admin/customers/", label: "Customers" },
   l: { href: "/admin/sales-tax/books/", label: "Books" },
   p: { href: "/admin/payroll/", label: "Payroll" },
   x: { href: "/admin/sales-tax/", label: "Sales tax" },
@@ -604,7 +605,13 @@ if (railToggle) {
 
 // Add quiet hover shortcut hints on desktop links and floating tooltips when collapsed.
 let railTip: HTMLDivElement | null = null;
-function showRailTip(anchor: HTMLElement, label: string, sub?: string, shortcut?: string): void {
+function showRailTip(
+  anchor: HTMLElement,
+  label: string,
+  sub?: string,
+  shortcut?: string,
+  badge?: { text: string; tone?: string },
+): void {
   if (!document.documentElement.classList.contains("rail-collapsed")) return;
   if (!matchMedia("(min-width: 1024px) and (pointer: fine)").matches) return;
   if (!railTip) {
@@ -614,29 +621,45 @@ function showRailTip(anchor: HTMLElement, label: string, sub?: string, shortcut?
     document.body.appendChild(railTip);
   }
   railTip.textContent = "";
+  const head = document.createElement("div");
+  head.className = "rail-tip-head";
   const titleEl = document.createElement("span");
   titleEl.textContent = label;
-  railTip.appendChild(titleEl);
-  if (sub) {
-    const subEl = document.createElement("span");
-    subEl.className = "rail-tip-sub";
-    subEl.textContent = `· ${sub}`;
-    railTip.appendChild(subEl);
+  head.appendChild(titleEl);
+  if (badge?.text) {
+    const badgeEl = document.createElement("span");
+    badgeEl.className = "rail-tip-badge";
+    if (badge.tone) badgeEl.dataset.tone = badge.tone;
+    badgeEl.textContent = badge.text;
+    head.appendChild(badgeEl);
   }
   if (shortcut) {
     const kbd = document.createElement("kbd");
     kbd.textContent = shortcut;
-    railTip.appendChild(kbd);
+    head.appendChild(kbd);
+  }
+  railTip.appendChild(head);
+  if (sub) {
+    const subEl = document.createElement("span");
+    subEl.className = "rail-tip-sub";
+    subEl.textContent = sub;
+    railTip.appendChild(subEl);
   }
   const rect = anchor.getBoundingClientRect();
   railTip.style.left = `${rect.right + 10}px`;
   railTip.style.top = `${rect.top + rect.height / 2}px`;
-  railTip.style.transform = "translateY(-50%)";
   railTip.classList.add("visible");
 }
 
 function hideRailTip(): void {
   railTip?.classList.remove("visible");
+}
+
+function setGroupOpen(group: HTMLElement, open: boolean): void {
+  group.classList.toggle("is-open", open);
+  group.querySelector<HTMLButtonElement>(".side-group-btn")?.setAttribute("aria-expanded", String(open));
+  const wrap = group.querySelector<HTMLElement>(".side-children-wrap");
+  if (wrap) wrap.inert = !open;
 }
 
 for (const link of document.querySelectorAll<HTMLAnchorElement>(".side-link")) {
@@ -651,8 +674,10 @@ for (const link of document.querySelectorAll<HTMLAnchorElement>(".side-link")) {
   }
   const show = () => {
     const label = link.dataset.label || link.querySelector(".side-label")?.textContent?.trim() || "";
-    const spoken = link.querySelector<HTMLElement>(".nav-mark")?.title || undefined;
-    if (label) showRailTip(link, label, spoken, shortcut);
+    const mark = link.querySelector<HTMLElement>(".nav-mark");
+    const spoken = mark?.title || undefined;
+    const badge = mark?.textContent?.trim() ? { text: mark.textContent.trim(), tone: mark.dataset.tone } : undefined;
+    if (label) showRailTip(link, label, spoken, shortcut, badge);
   };
   link.addEventListener("mouseenter", show);
   link.addEventListener("focus", show);
@@ -660,9 +685,8 @@ for (const link of document.querySelectorAll<HTMLAnchorElement>(".side-link")) {
   link.addEventListener("blur", hideRailTip);
 }
 
-// Expandable top-level domain hubs (Team, Buying, Receiving, Customers, Finance).
-// Accordion keeps only one hub open at a time so the rail stays ultra-calm;
-// clicking a hub icon while the rail is collapsed expands the rail and opens that hub.
+// Expandable top-level domain hubs (Inventory, Purchasing, Customers, Team, Finance).
+// Accordion keeps only one hub open at a time and marks closed drawers inert so keyboard Tab skips hidden children.
 for (const btn of document.querySelectorAll<HTMLButtonElement>(".side-group-btn")) {
   const group = btn.closest<HTMLElement>(".side-group");
   if (!group) continue;
@@ -671,31 +695,25 @@ for (const btn of document.querySelectorAll<HTMLButtonElement>(".side-group-btn"
     if (collapsed) {
       setRailCollapsed(false);
       for (const other of document.querySelectorAll<HTMLElement>(".side-group.is-open")) {
-        if (other !== group) {
-          other.classList.remove("is-open");
-          other.querySelector<HTMLButtonElement>(".side-group-btn")?.setAttribute("aria-expanded", "false");
-        }
+        if (other !== group) setGroupOpen(other, false);
       }
-      group.classList.add("is-open");
-      btn.setAttribute("aria-expanded", "true");
+      setGroupOpen(group, true);
       return;
     }
     const nextOpen = !group.classList.contains("is-open");
     if (nextOpen) {
       for (const other of document.querySelectorAll<HTMLElement>(".side-group.is-open")) {
-        if (other !== group) {
-          other.classList.remove("is-open");
-          other.querySelector<HTMLButtonElement>(".side-group-btn")?.setAttribute("aria-expanded", "false");
-        }
+        if (other !== group) setGroupOpen(other, false);
       }
     }
-    group.classList.toggle("is-open", nextOpen);
-    btn.setAttribute("aria-expanded", String(nextOpen));
+    setGroupOpen(group, nextOpen);
   });
   const show = () => {
     const label = btn.dataset.label || btn.querySelector(".side-group-label")?.textContent?.trim() || "";
-    const spoken = btn.querySelector<HTMLElement>(".group-mark")?.title || undefined;
-    if (label) showRailTip(btn, label, spoken);
+    const mark = btn.querySelector<HTMLElement>(".group-mark");
+    const spoken = mark?.title || undefined;
+    const badge = mark?.textContent?.trim() ? { text: mark.textContent.trim(), tone: mark.dataset.tone } : undefined;
+    if (label) showRailTip(btn, label, spoken, undefined, badge);
   };
   btn.addEventListener("mouseenter", show);
   btn.addEventListener("focus", show);
@@ -703,13 +721,18 @@ for (const btn of document.querySelectorAll<HTMLButtonElement>(".side-group-btn"
   btn.addEventListener("blur", hideRailTip);
 }
 
-const searchBtn = document.querySelector<HTMLElement>("[data-open-palette]");
-if (searchBtn) {
-  const show = () => showRailTip(searchBtn, "Search", undefined, isMac ? "⌘K" : "Ctrl K");
-  searchBtn.addEventListener("mouseenter", show);
-  searchBtn.addEventListener("focus", show);
-  searchBtn.addEventListener("mouseleave", hideRailTip);
-  searchBtn.addEventListener("blur", hideRailTip);
+for (const [selector, label, shortcut] of [
+  ["[data-open-palette]", "Search", isMac ? "⌘K" : "Ctrl K"],
+  [".brand", "Sunny & Ranney Admin", undefined],
+  [".who-out", "Sign out", undefined],
+] as const) {
+  const el = document.querySelector<HTMLElement>(selector);
+  if (!el) continue;
+  const show = () => showRailTip(el, label, undefined, shortcut);
+  el.addEventListener("mouseenter", show);
+  el.addEventListener("focus", show);
+  el.addEventListener("mouseleave", hideRailTip);
+  el.addEventListener("blur", hideRailTip);
 }
 
 // Live Medusa operational badges on Receiving, Purchase orders, and Books / Sales tax.

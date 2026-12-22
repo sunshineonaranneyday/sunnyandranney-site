@@ -125,13 +125,15 @@ test('a page opened from a button is under its page, so that page lights up, and
     found.map(({ page }) => page.label),
     [
       'Site search',
-      'Gusto history',
       'Open-to-buy',
       'Costs to match',
-      'Sold furniture',
+      'Import invoice',
+      'Bought at a store',
       'Vendor returns',
       'Freight claims',
       'Label printers',
+      'Sold furniture',
+      'Gusto history',
       'Daily tie-out',
       'Cases & stuck sales',
       'Liabilities',
@@ -143,17 +145,19 @@ test('a page opened from a button is under its page, so that page lights up, and
   assert.match(LAYOUT, /data-found=\{link\.found && JSON\.stringify\(link\.found\)\}/);
 });
 
-test('manager rail has 7 top-level hubs with spacious 38px rows and stays well within budget', () => {
+test('manager rail has 7 retail-first hubs with spacious 38px rows and stays well within budget', () => {
   const nav = navFor(PEOPLE.owner);
   const topLevel = nav.sections.flatMap((s) => s.links);
   assert.deepEqual(
     topLevel.map((l) => l.label),
-    ['Today', 'Reports', 'Team', 'Buying', 'Receiving', 'Customers', 'Finance'],
+    ['Today', 'Reports', 'Inventory', 'Purchasing', 'Customers', 'Team', 'Finance'],
   );
   assert.equal(SIDEBAR.row, 38);
   assert.equal(currentHref('/admin/buying/products/prod_123/', allLinks(nav)), '/admin/buying/products/');
   assert.equal(currentHref('/admin/customers/cus_123/', allLinks(nav)), '/admin/customers/');
   assert.equal(currentHref('/admin/receiving/pickups/', allLinks(nav)), '/admin/receiving/pickups/');
+  assert.equal(currentHref('/admin/receiving/sold-furniture/', allLinks(nav)), '/admin/receiving/pickups/');
+  assert.equal(currentHref('/admin/receiving/store-buy/', allLinks(nav)), '/admin/buying/');
   assert.ok(sidebarHeight(nav) <= SIDEBAR.budget);
 });
 
