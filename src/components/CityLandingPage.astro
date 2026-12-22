@@ -290,7 +290,7 @@ const faqSchema = {
           <a href="/shop/?collection=bedroom"><span>Bedroom</span><small>Beds, nightstands, dressers</small></a>
           <a href="/shop/?collection=rugs-collection"><span>Rugs</span><small>Hand-knotted &amp; area rugs</small></a>
           <a href="/shop/?collection=art-mirrors"><span>Art &amp; Mirrors</span><small>Original art, mirrors</small></a>
-          <a href="/shop/?collection=outdoor"><span>Outdoor</span><small>Patio &amp; garden</small></a>
+          <a href="/shop/?collection=lighting-collection"><span>Lighting</span><small>Table &amp; floor lamps</small></a>
         </div>
       </div>
     </section>
@@ -469,6 +469,9 @@ const faqSchema = {
   .city__cats {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
     gap: var(--space-sm); margin-top: var(--space-md);
+  }
+  @media (min-width: 768px) {
+    .city__cats { grid-template-columns: repeat(3, 1fr); }
   }
   .city__cats a {
     display: flex; flex-direction: column; gap: 0.25rem;
