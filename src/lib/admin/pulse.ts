@@ -282,3 +282,179 @@ export function dedupeByHref<T extends { href: string }>(primary: T[], secondary
     return true;
   });
 }
+
+export interface RawMedusaSalesReport {
+  cost_coverage_target?: number;
+  sales: {
+    orders: number;
+    gross_cents: number;
+    discount_cents: number;
+    discount_share: number;
+    returns_cents: number;
+    net_sales_cents: number;
+    tax_cents: number;
+    cogs_cents: number;
+    gross_profit_cents: number;
+    cost_coverage: number;
+    donations?: {
+      gifts?: number;
+      gifts_cents?: number;
+      round_ups?: number;
+      round_ups_cents?: number;
+      total_cents?: number;
+    };
+  };
+  tenders?: Array<{ type: string; cents: number }>;
+  by_staff?: Array<{ staff: string; name?: string; orders: number; net_cents?: number; discount_cents?: number }>;
+  discounts?: {
+    by_reason?: Array<{ name?: string; display_name?: string; lines?: number; discount_cents?: number }>;
+    by_staff?: Array<{ name?: string; display_name?: string; lines?: number; discount_cents?: number }>;
+    by_approver?: Array<{ name?: string; display_name?: string; lines?: number; discount_cents?: number }>;
+  };
+  margin_by_vendor?: Array<{
+    name?: string;
+    net_cents?: number;
+    costed_net_cents?: number;
+    cogs_cents?: number;
+    margin_cents?: number;
+    margin?: number | null;
+  }>;
+  margin_by_category?: Array<{
+    name?: string;
+    net_cents?: number;
+    costed_net_cents?: number;
+    cogs_cents?: number;
+    margin_cents?: number;
+    margin?: number | null;
+  }>;
+  giving?: {
+    given_cents?: number;
+    round_ups?: number;
+    round_ups_cents?: number;
+    gifts?: number;
+    gifts_cents?: number;
+    reader_yes_rate?: number | null;
+    by_cashier?: Array<{
+      staff_id?: string;
+      name?: string;
+      round_ups?: number;
+      round_ups_cents?: number;
+      gifts?: number;
+      gifts_cents?: number;
+    }>;
+  };
+}
+
+export interface NormalizedMarginRow {
+  name: string;
+  netCents: number;
+  cogsCents: number;
+  marginCents: number;
+  margin: number | null;
+}
+
+export interface NormalizedDiscountRow {
+  id: string;
+  displayName: string;
+  lines: number;
+  discountCents: number;
+}
+
+export interface NormalizedSalesReport {
+  costCoverageTarget: number;
+  sales: RawMedusaSalesReport['sales'];
+  donationsTotalCents: number;
+  donationsRoundUps: number;
+  donationsGifts: number;
+  tenders: Array<{ type: string; cents: number }>;
+  byStaff: Array<{ staff: string; name: string; orders: number; netCents: number }>;
+  discounts: {
+    by_reason: NormalizedDiscountRow[];
+    by_staff: NormalizedDiscountRow[];
+    by_approver: NormalizedDiscountRow[];
+  };
+  marginByVendor: NormalizedMarginRow[];
+  marginByCategory: NormalizedMarginRow[];
+  giving: {
+    givenCents: number;
+    roundUps: number;
+    roundUpsCents: number;
+    gifts: number;
+    giftsCents: number;
+    readerYesRate: number | null;
+    byCashier: Array<{ staffId: string; name: string; count: number; totalCents: number }>;
+  };
+}
+
+const finite = (n: unknown, fallback = 0): number => (typeof n === 'number' && Number.isFinite(n) ? n : fallback);
+
+/**
+ * Normalizes Medusa's `GET /admin/reports/sales` payload into safe, NaN-free view rows
+ * for `/admin/sales-tax/books/reports/`.
+ */
+export function normalizeSalesReport(raw: RawMedusaSalesReport): NormalizedSalesReport {
+  const numMargin = (rows: RawMedusaSalesReport['margin_by_vendor']): NormalizedMarginRow[] =>
+    (rows ?? []).map((r) => ({
+      name: r.name || 'Uncategorized',
+      netCents: finite(r.net_cents),
+      cogsCents: finite(r.cogs_cents),
+      marginCents: finite(r.margin_cents),
+      margin: typeof r.margin === 'number' && Number.isFinite(r.margin) ? r.margin : null,
+    }));
+
+  const numDisc = (rows: Array<{ name?: string; display_name?: string; lines?: number; discount_cents?: number }> | undefined): NormalizedDiscountRow[] =>
+    (rows ?? [])
+      .map((r) => ({
+        id: r.name ?? '',
+        displayName: r.display_name || r.name || 'No reason',
+        lines: finite(r.lines),
+        discountCents: finite(r.discount_cents),
+      }))
+      .filter((r) => r.discountCents > 0);
+
+  const g = raw.giving ?? {};
+  const givenCents = finite(g.given_cents, finite(g.gifts_cents) + finite(g.round_ups_cents));
+  const donations = raw.sales?.donations;
+
+  return {
+    costCoverageTarget: finite(raw.cost_coverage_target, 0.95),
+    sales: raw.sales,
+    donationsTotalCents: finite(donations?.total_cents, givenCents),
+    donationsRoundUps: finite(donations?.round_ups, finite(g.round_ups)),
+    donationsGifts: finite(donations?.gifts, finite(g.gifts)),
+    tenders: (raw.tenders ?? []).map((t) => ({ type: t.type, cents: finite(t.cents) })),
+    byStaff: (raw.by_staff ?? []).map((r) => ({
+      staff: r.staff,
+      name: r.name || r.staff,
+      orders: finite(r.orders),
+      netCents: finite(r.net_cents),
+    })),
+    discounts: {
+      by_reason: numDisc(raw.discounts?.by_reason),
+      by_staff: numDisc(raw.discounts?.by_staff),
+      by_approver: numDisc(raw.discounts?.by_approver),
+    },
+    marginByVendor: numMargin(raw.margin_by_vendor),
+    marginByCategory: numMargin(raw.margin_by_category),
+    giving: {
+      givenCents,
+      roundUps: finite(g.round_ups),
+      roundUpsCents: finite(g.round_ups_cents),
+      gifts: finite(g.gifts),
+      giftsCents: finite(g.gifts_cents),
+      readerYesRate: typeof g.reader_yes_rate === 'number' && Number.isFinite(g.reader_yes_rate) ? g.reader_yes_rate : null,
+      byCashier: (g.by_cashier ?? [])
+        .map((r) => {
+          const totalCents = finite(r.gifts_cents) + finite(r.round_ups_cents);
+          const count = finite(r.gifts) + finite(r.round_ups);
+          return {
+            staffId: r.staff_id ?? '',
+            name: r.name || r.staff_id || 'Staff',
+            count,
+            totalCents,
+          };
+        })
+        .filter((r) => r.totalCents > 0 || r.count > 0),
+    },
+  };
+}

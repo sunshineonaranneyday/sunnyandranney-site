@@ -7,6 +7,7 @@ import {
   drawersSummary,
   formatNiceRange,
   marginSummary,
+  normalizeSalesReport,
   normalizeSeries,
   opsInboxSummary,
   rangeForPreset,
@@ -179,4 +180,62 @@ test('Today refresh preserves and reloads the ops inbox card and settles week ba
   assert.match(src, /#ops-cases-task/);
   assert.match(src, /void loadOpsInbox\(\);/);
   assert.match(src, /\.today-grid\.settled\s+\.bar-worked/);
+});
+
+test('normalizeSalesReport maps exact Medusa /admin/reports/sales fields without NaN or undefined', () => {
+  const normalized = normalizeSalesReport({
+    cost_coverage_target: 0.95,
+    sales: {
+      orders: 6,
+      gross_cents: 120000,
+      discount_cents: 5000,
+      discount_share: 5000 / 120000,
+      returns_cents: 0,
+      net_sales_cents: 115000,
+      tax_cents: 8913,
+      cogs_cents: 50000,
+      gross_profit_cents: 65000,
+      cost_coverage: 0.96,
+      donations: { gifts: 2, gifts_cents: 200, round_ups: 1, round_ups_cents: 45, total_cents: 245 },
+    },
+    tenders: [{ type: 'card', cents: 124158 }],
+    by_staff: [{ staff: 'peter', name: 'Peter Ranney', orders: 1, net_cents: 77400, discount_cents: 0 }],
+    discounts: {
+      by_reason: [{ name: 'floor_sample', display_name: 'floor_sample', lines: 2, discount_cents: 5000 }],
+      by_staff: [
+        { name: 'peter', display_name: 'Peter Ranney', lines: 0, discount_cents: 0 },
+        { name: 'alex', display_name: 'Alex', lines: 1, discount_cents: 5000 },
+      ],
+      by_approver: [{ name: 'none', display_name: 'No approval required', lines: 2, discount_cents: 5000 }],
+    },
+    margin_by_vendor: [{ name: 'Best Home Furnishings', net_cents: 115000, costed_net_cents: 115000, cogs_cents: 50000, margin_cents: 65000, margin: 65000 / 115000 }],
+    margin_by_category: [{ name: 'Furniture', net_cents: 115000, costed_net_cents: 115000, cogs_cents: 50000, margin_cents: 65000, margin: 65000 / 115000 }],
+    giving: {
+      given_cents: 45,
+      round_ups: 1,
+      round_ups_cents: 45,
+      gifts: 0,
+      gifts_cents: 0,
+      reader_yes_rate: 0.5,
+      by_cashier: [
+        { staff_id: 'peter', name: 'Peter Ranney', round_ups: 1, round_ups_cents: 45, gifts: 0, gifts_cents: 0 },
+        { staff_id: 'zero', name: 'Zero', round_ups: 0, round_ups_cents: 0, gifts: 0, gifts_cents: 0 },
+      ],
+    },
+  });
+
+  assert.equal(normalized.donationsTotalCents, 245);
+  assert.equal(normalized.byStaff[0].netCents, 77400);
+  assert.deepEqual(normalized.marginByVendor[0], {
+    name: 'Best Home Furnishings',
+    netCents: 115000,
+    cogsCents: 50000,
+    marginCents: 65000,
+    margin: 65000 / 115000,
+  });
+  assert.equal(normalized.discounts.by_staff.length, 1);
+  assert.deepEqual(normalized.discounts.by_staff[0], { id: 'alex', displayName: 'Alex', lines: 1, discountCents: 5000 });
+  assert.equal(normalized.giving.givenCents, 45);
+  assert.equal(normalized.giving.readerYesRate, 0.5);
+  assert.deepEqual(normalized.giving.byCashier, [{ staffId: 'peter', name: 'Peter Ranney', count: 1, totalCents: 45 }]);
 });
