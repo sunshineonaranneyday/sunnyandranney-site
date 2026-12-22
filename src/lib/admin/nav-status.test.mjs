@@ -186,7 +186,7 @@ test('the email mark is about the email the email page and Today open: this week
   assert.equal(await page(), '2026-11-24');
 });
 
-test('medusaNavMarks flags Receiving, Purchase orders, and Books / Sales tax when operational work waits', () => {
+test('medusaNavMarks flags Customer pickups, Order emails, and Books when operational work waits', () => {
   assert.deepEqual(medusaNavMarks({}), {});
   assert.deepEqual(
     medusaNavMarks({
