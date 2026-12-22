@@ -104,52 +104,62 @@ test('the closed menu never hides work waiting: the button says so and shows a d
   assert.match(LAYOUT, /\{menuMark && <span class="menu-mark" data-tone=\{menuMark\} aria-hidden="true" \/>\}/);
 });
 
-test('a sub-page lives under its parent, so the parent opens on it', () => {
-  for (const section of navFor(PEOPLE.owner).sections) {
+test('every group opens on any of its child pages', () => {
+  const nav = navFor(PEOPLE.owner);
+  const links = allLinks(nav);
+  for (const section of nav.sections) {
     for (const link of section.links) {
-      for (const child of link.children ?? []) assert.ok(child.href.startsWith(link.href), `${child.label} isn't under ${link.label}`);
+      if (!link.group) continue;
+      assert.ok((link.children?.length ?? 0) > 0, `${link.label} is a group with no children`);
+      for (const child of link.children ?? []) {
+        assert.equal(currentHref(child.href, links), child.href, `${child.label} doesn't match its own href`);
+      }
     }
   }
 });
 
 test('a page opened from a button is under its page, so that page lights up, and ⌘K finds it', () => {
-  const links = navFor(PEOPLE.owner).sections.flatMap((section) => section.links);
+  const links = allLinks(navFor(PEOPLE.owner));
   const found = links.flatMap((link) => (link.found ?? []).map((page) => ({ page, link })));
   assert.deepEqual(
     found.map(({ page }) => page.label),
     [
-      'Products',
-      'What to buy',
-      'Order emails',
+      'Site search',
+      'Gusto history',
       'Open-to-buy',
-      'Transfers',
-      'Customer pickups',
+      'Costs to match',
       'Sold furniture',
       'Vendor returns',
       'Freight claims',
-      'Cycle counts',
+      'Label printers',
+      'Daily tie-out',
+      'Cases & stuck sales',
+      'Liabilities',
+      'Close a month',
     ],
   );
-  for (const { page, link } of found) assert.equal(currentHref(page.href, allLinks(navFor(PEOPLE.owner))), link.href);
+  for (const { page, link } of found) assert.equal(currentHref(page.href, links), link.href);
+  assert.match(LAYOUT, /data-found=\{child\.found && JSON\.stringify\(child\.found\)\}/);
   assert.match(LAYOUT, /data-found=\{link\.found && JSON\.stringify\(link\.found\)\}/);
 });
 
-test('Products lives under Purchase orders, Customers under Customers, and the sidebar stays at 30px rows within budget', () => {
+test('manager rail has 7 top-level hubs with spacious 38px rows and stays well within budget', () => {
   const nav = navFor(PEOPLE.owner);
-  assert.equal(SIDEBAR.row, 30);
-  const stockSection = nav.sections.find((s) => s.heading === 'Stock');
-  const buying = stockSection?.links.find((l) => l.href === '/admin/buying/');
-  assert.ok(buying?.found?.some((f) => f.href === '/admin/buying/products/' && f.label === 'Products'));
-  assert.equal(currentHref('/admin/buying/products/prod_123/', allLinks(nav)), '/admin/buying/');
-  const customersSection = nav.sections.find((s) => s.heading === 'Customers');
-  assert.ok(customersSection?.links.some((l) => l.href === '/admin/customers/'));
+  const topLevel = nav.sections.flatMap((s) => s.links);
+  assert.deepEqual(
+    topLevel.map((l) => l.label),
+    ['Today', 'Reports', 'Team', 'Buying', 'Receiving', 'Customers', 'Finance'],
+  );
+  assert.equal(SIDEBAR.row, 38);
+  assert.equal(currentHref('/admin/buying/products/prod_123/', allLinks(nav)), '/admin/buying/products/');
   assert.equal(currentHref('/admin/customers/cus_123/', allLinks(nav)), '/admin/customers/');
+  assert.equal(currentHref('/admin/receiving/pickups/', allLinks(nav)), '/admin/receiving/pickups/');
   assert.ok(sidebarHeight(nav) <= SIDEBAR.budget);
 });
 
 test('the old flat sidebar fails the budget, which is how it grew a scrollbar', () => {
   const nav = navFor(PEOPLE.owner);
-  const flat = { ...nav, sections: nav.sections.map((s) => ({ ...s, links: s.links.flatMap((l) => [{ ...l, children: undefined }, ...(l.children ?? [])]) })) };
+  const flat = { ...nav, sections: [{ heading: '', links: allLinks(nav).map((l) => ({ ...l, children: undefined })) }] };
   assert.ok(sidebarHeight(flat) > SIDEBAR.budget);
 });
 
@@ -157,27 +167,33 @@ test('the current page is the deepest link the path starts with', () => {
   const links = allLinks(navFor(PEOPLE.owner));
   assert.equal(currentHref('/admin/', links), '/admin/');
   assert.equal(currentHref('/admin', links), '/admin/');
+  assert.equal(currentHref('/admin/search/', links), '/admin/');
   assert.equal(currentHref('/admin/buying/', links), '/admin/buying/');
   assert.equal(currentHref('/admin/buying/po_123', links), '/admin/buying/');
-  assert.equal(currentHref('/admin/buying/costs/', links), '/admin/buying/costs/');
+  assert.equal(currentHref('/admin/buying/products/', links), '/admin/buying/products/');
+  assert.equal(currentHref('/admin/buying/costs/', links), '/admin/buying/');
+  assert.equal(currentHref('/admin/receiving/pickups/', links), '/admin/receiving/pickups/');
+  assert.equal(currentHref('/admin/receiving/printers/', links), '/admin/receiving/');
+  assert.equal(currentHref('/admin/sales-tax/books/reports/', links), '/admin/sales-tax/books/reports/');
+  assert.equal(currentHref('/admin/sales-tax/books/cases/', links), '/admin/sales-tax/books/');
   assert.equal(currentHref('/admin/hours/send', links), '/admin/hours/');
-  assert.equal(currentHref('/admin/hours/history/', links), '/admin/hours/history/');
+  assert.equal(currentHref('/admin/hours/history/', links), '/admin/hours/');
   assert.equal(currentHref('/admin/payroll/', links), '/admin/payroll/');
   assert.equal(currentHref('/admin/payroll/gusto/', links), '/admin/payroll/gusto/');
   assert.equal(currentHref('/admin/staff/abc', links), '/admin/staff/');
   assert.equal(currentHref('/admin/nowhere/', links), undefined);
 });
 
-test('Today is first, with no heading: home, and the list of what needs you', () => {
+test('Today and Reports sit first, with no heading: daily command and store pulse', () => {
   const [top] = navFor(PEOPLE.manager).sections;
   assert.equal(top.heading, '');
-  assert.deepEqual(top.links.map((link) => link.href), ['/admin/']);
+  assert.deepEqual(top.links.map((link) => link.href), ['/admin/', '/admin/sales-tax/books/reports/']);
 });
 
-test('Gusto’s connection is under Payroll, the owner’s alone, not pinned to the foot', () => {
-  const under = (signIn) => allLinks(navFor(signIn)).find((link) => link.href === '/admin/payroll/')?.children?.map((child) => child.href);
-  assert.deepEqual(under(PEOPLE.owner), ['/admin/payroll/gusto/']);
-  assert.equal(under(PEOPLE.manager), undefined);
+test('Gusto’s connection lives inside Finance for the owner alone, never pinned to the foot', () => {
+  const hasGusto = (signIn) => allLinks(navFor(signIn)).some((link) => link.href === '/admin/payroll/gusto/');
+  assert.equal(hasGusto(PEOPLE.owner), true);
+  assert.equal(hasGusto(PEOPLE.manager), false);
   assert.ok(!LAYOUT.includes('settingsLink'), 'the layout still draws a pinned settings link');
   // The old address still lands there, for bookmarks and Gusto's sign-in coming back.
   assert.match(readFileSync(new URL('admin/gusto.astro', PAGES), 'utf8'), /Astro\.redirect\(`\/admin\/payroll\/gusto\/\$\{Astro\.url\.search\}`, 301\)/);

@@ -113,6 +113,117 @@ export function navStatus({ entries, week, send, taxMonths, now, myEmail }) {
 }
 
 /**
+ * Live Medusa operational work waiting, turned into the same NavMark shape so
+ * Receiving, Purchase orders, and Books / Sales tax carry badges where the work lives.
+ * @param {object} input
+ * @param {{ needs_call?: number, damaged?: number } | null} [input.pickups]
+ * @param {{ needs_review?: number, missing_po?: number, item_mismatches?: number } | null} [input.orderEmails]
+ * @param {number | null} [input.openCases]
+ * @param {number | null} [input.stuckSales]
+ * @returns {NavStatus}
+ */
+export function medusaNavMarks({ pickups, orderEmails, openCases, stuckSales }) {
+  /** @type {NavStatus} */
+  const marks = {};
+
+  if (pickups) {
+    const needsCall = pickups.needs_call ?? 0;
+    const damaged = pickups.damaged ?? 0;
+    const count = needsCall + damaged;
+    if (count > 0) {
+      const parts = [
+        needsCall && `${plural(needsCall, 'pickup', 'pickups')} to call`,
+        damaged && `${plural(damaged, 'damaged special order', 'damaged special orders')}`,
+      ].filter(Boolean);
+      marks['/admin/receiving/pickups/'] = {
+        text: count > MAX_COUNT ? `${MAX_COUNT}+` : String(count),
+        spoken: parts.join(', '),
+        tone: 'alert',
+        count,
+      };
+    }
+  }
+
+  if (orderEmails) {
+    const review = orderEmails.needs_review ?? 0;
+    const missingPo = orderEmails.missing_po ?? 0;
+    const mismatches = orderEmails.item_mismatches ?? 0;
+    const count = review + missingPo + mismatches;
+    if (count > 0) {
+      const parts = [
+        mismatches && `${plural(mismatches, 'order mismatch', 'order mismatches')}`,
+        review && `${plural(review, 'order email', 'order emails')} to review`,
+        missingPo && `${plural(missingPo, 'email', 'emails')} missing a PO`,
+      ].filter(Boolean);
+      marks['/admin/buying/order-emails/'] = {
+        text: count > MAX_COUNT ? `${MAX_COUNT}+` : String(count),
+        spoken: parts.join(', '),
+        tone: mismatches > 0 || review > 0 ? 'alert' : 'plain',
+        count,
+      };
+    }
+  }
+
+  if (openCases != null || stuckSales != null) {
+    const cases = openCases ?? 0;
+    const stuck = stuckSales ?? 0;
+    const count = cases + stuck;
+    if (count > 0) {
+      const parts = [
+        cases && `${plural(cases, 'open ledger case', 'open ledger cases')}`,
+        stuck && `${plural(stuck, 'stuck sale', 'stuck sales')}`,
+      ].filter(Boolean);
+      marks['/admin/sales-tax/books/'] = {
+        text: count > MAX_COUNT ? `${MAX_COUNT}+` : String(count),
+        spoken: parts.join(', '),
+        tone: 'alert',
+        count,
+      };
+    }
+  }
+
+  return marks;
+}
+
+/**
+ * Rolls up child marks inside a collapsed domain hub into one compact numeric
+ * badge so parent labels (like "Customers" or "Receiving") never truncate while
+ * still preserving the full spoken summary in tooltips and screen readers.
+ * @param {Array<Pick<NavMark, 'text' | 'spoken' | 'tone'> & { count?: number }>} list
+ * @returns {NavMark | undefined}
+ */
+export function rollupGroupMark(list) {
+  if (!list?.length) return undefined;
+  let total = 0;
+  let tone = 'plain';
+  const alertSpoken = [];
+  const plainSpoken = [];
+  for (const mark of list) {
+    if (!mark) continue;
+    const numeric =
+      typeof mark.count === 'number' && Number.isFinite(mark.count) && mark.count > 0
+        ? mark.count
+        : /^\d+\+?$/.test(mark.text)
+          ? Number.parseInt(mark.text, 10)
+          : 1;
+    total += numeric;
+    if (mark.tone === 'alert') {
+      tone = 'alert';
+      if (mark.spoken) alertSpoken.push(mark.spoken);
+    } else if (mark.spoken) {
+      plainSpoken.push(mark.spoken);
+    }
+  }
+  if (total <= 0) return undefined;
+  return {
+    text: total > MAX_COUNT ? `${MAX_COUNT}+` : String(total),
+    spoken: [...alertSpoken, ...plainSpoken].join('; '),
+    tone,
+    count: total,
+  };
+}
+
+/**
  * Open shifts and finished ones not yet approved, from as far back as Today
  * looks: the part of Today's read that hoursToReview uses.
  */
