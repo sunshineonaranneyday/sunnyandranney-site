@@ -201,8 +201,6 @@ const productSchema = {
       '@type': 'MerchantReturnPolicy',
       applicableCountry: 'US',
       returnPolicyCategory: 'https://schema.org/MerchantReturnNotPermitted',
-      returnMethod: 'https://schema.org/ReturnInStore',
-      returnFees: 'https://schema.org/FreeReturn',
       returnPolicyUrl: 'https://sunnyandranney.com/return-policy/',
     },
   },
@@ -212,7 +210,7 @@ const breadcrumbSchema = {
   '@context': 'https://schema.org',
   '@type': 'BreadcrumbList',
   itemListElement: [
-    { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://sunnyandranney.com' },
+    { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://sunnyandranney.com/' },
     { '@type': 'ListItem', position: 2, name: 'Shop', item: 'https://sunnyandranney.com/shop/' },
     ...(product.productType ? [
       { '@type': 'ListItem', position: 3, name: product.productType.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' '), item: `https://sunnyandranney.com/shop/?type=${encodeURIComponent(product.productType)}` },

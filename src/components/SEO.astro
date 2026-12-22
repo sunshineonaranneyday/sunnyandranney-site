@@ -1,5 +1,6 @@
 ---
 import { getHoursStatic, toOpeningHoursSpecification } from '@/lib/settings';
+import { STORE_GEO, STORE_NAME, STORE_SCHEMA_ID } from '@/lib/store-location.mjs';
 
 interface Props {
   title?: string;
@@ -48,9 +49,10 @@ const openingHoursSpecification = storeHours ? toOpeningHoursSpecification(store
 const localBusinessSchema = {
   '@context': 'https://schema.org',
   '@type': 'FurnitureStore',
-  name: 'Sunny & Ranney',
+  '@id': STORE_SCHEMA_ID,
+  name: STORE_NAME,
   description: 'Designer furniture, home decor & gifts. 100% of profits support Sunshine on a Ranney Day charity.',
-  url: 'https://sunnyandranney.com',
+  url: 'https://sunnyandranney.com/',
   logo: 'https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ/logo-tagline-light-bg/full',
   image: 'https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ/logo-tagline-light-bg/og',
   telephone: '+16788885140',
@@ -64,8 +66,7 @@ const localBusinessSchema = {
   },
   geo: {
     '@type': 'GeoCoordinates',
-    latitude: 34.0234,
-    longitude: -84.3616,
+    ...STORE_GEO,
   },
   openingHoursSpecification,
   sameAs: [
@@ -112,11 +113,11 @@ const productSchema = product ? {
 const organizationSchema = {
   '@context': 'https://schema.org',
   '@type': 'Organization',
-  name: 'Sunny & Ranney',
-  url: 'https://sunnyandranney.com',
+  name: STORE_NAME,
+  url: 'https://sunnyandranney.com/',
   logo: 'https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ/logo-tagline-light-bg/full',
   description: 'Designer furniture store in Roswell, GA where 100% of profits support kids with special needs through Sunshine on a Ranney Day.',
-  foundingDate: '2012',
+  foundingDate: '2020',
   knowsAbout: ['Furniture', 'Home Decor', 'Interior Design', 'Charity', 'Children with Special Needs'],
 };
 ---
@@ -139,11 +140,11 @@ const organizationSchema = {
 <meta property="og:locale" content="en_US" />
 
 <!-- Twitter -->
-<meta property="twitter:card" content="summary_large_image" />
-<meta property="twitter:url" content={url} />
-<meta property="twitter:title" content={fullTitle} />
-<meta property="twitter:description" content={description} />
-<meta property="twitter:image" content={image} />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:url" content={url} />
+<meta name="twitter:title" content={fullTitle} />
+<meta name="twitter:description" content={description} />
+<meta name="twitter:image" content={image} />
 
 <!-- Structured Data -->
 {localBusiness && (

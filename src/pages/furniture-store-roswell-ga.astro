@@ -1,8 +1,10 @@
 ---
 import Base from '@/layouts/Base.astro';
+import StoreMap from '@/components/StoreMap.astro';
 import { getContactStatic, getHoursStatic, getReviewsStatic, formatHoursShort, formatHoursLines, toOpeningHoursSpecification } from '@/lib/settings';
 import { fetchGooglePlaceData } from '@/lib/google-places';
 import { cfImage, cfSrcset } from '@/lib/images';
+import { STORE_GEO, STORE_MAP_URL, STORE_NAME, STORE_OG_IMAGE, STORE_SCHEMA_ID } from '@/lib/store-location.mjs';
 
 const [contact, hours, reviewsSetting, livePlace] = await Promise.all([
   getContactStatic(),
@@ -34,7 +36,7 @@ const heroImageSrcset = cfSrcset(heroImageBase, [480, 720, 880, 1200], 80);
 const heroImageSizes = '(max-width: 767px) 100vw, 50vw';
 
 const title = 'Furniture Store in Roswell, GA | Sunny & Ranney';
-const description = 'Family-owned designer furniture store in Historic Roswell, GA. Sofas, dining, bedroom, rugs, art & gifts. 100% of profits fund bedroom makeovers for kids with special needs.';
+const description = 'Family-owned designer furniture store in Historic Roswell, GA. Sofas, dining, rugs & gifts. 100% of profits fund bedrooms for kids with special needs.';
 const pageUrl = 'https://sunnyandranney.com/furniture-store-roswell-ga/';
 
 // Hyper-local FAQ — targeted at Roswell furniture shoppers
@@ -69,18 +71,17 @@ const faqs = [
   },
 ];
 
-// Dedicated LocalBusiness schema for this page (unique, page-specific)
+// Canonical FurnitureStore schema + WebPage entry for Roswell
 const localSchema = {
   '@context': 'https://schema.org',
   '@type': 'FurnitureStore',
-  '@id': 'https://sunnyandranney.com/#furniturestore-roswell',
-  name: 'Sunny & Ranney — Furniture Store Roswell GA',
+  '@id': STORE_SCHEMA_ID,
+  name: STORE_NAME,
   alternateName: 'Sunny and Ranney',
   description,
-  url: pageUrl,
-  mainEntityOfPage: pageUrl,
+  url: 'https://sunnyandranney.com/',
   image: [
-    'https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ/about/sunny-ranney-storefront/og',
+    STORE_OG_IMAGE,
     'https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ/sunny-ranney-interior/og',
   ],
   logo: 'https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ/logo-tagline-light-bg/full',
@@ -96,8 +97,8 @@ const localSchema = {
     postalCode: zip,
     addressCountry: 'US',
   },
-  geo: { '@type': 'GeoCoordinates', latitude: 34.0234, longitude: -84.3616 },
-  hasMap: 'https://maps.app.goo.gl/QXwgPyiX93HkwjwDA',
+  geo: { '@type': 'GeoCoordinates', ...STORE_GEO },
+  hasMap: STORE_MAP_URL,
   openingHoursSpecification: hours ? toOpeningHoursSpecification(hours) : [],
   areaServed: [
     { '@type': 'City', name: 'Roswell, GA' },
@@ -133,15 +134,25 @@ const localSchema = {
       author: { '@type': 'Person', name: r.name },
       reviewRating: { '@type': 'Rating', ratingValue: r.rating, bestRating: 5 },
       reviewBody: r.text,
-      itemReviewed: { '@id': 'https://sunnyandranney.com/#furniturestore-roswell' },
+      itemReviewed: { '@id': STORE_SCHEMA_ID },
     })),
   }),
+};
+
+const webPageSchema = {
+  '@context': 'https://schema.org',
+  '@type': 'WebPage',
+  '@id': `${pageUrl}#webpage`,
+  url: pageUrl,
+  name: title,
+  description,
+  about: { '@id': STORE_SCHEMA_ID },
 };
 
 // Service schemas — each service offered with geographic reach
 const serviceArea = {
   '@type': 'GeoCircle',
-  geoMidpoint: { '@type': 'GeoCoordinates', latitude: 34.0234, longitude: -84.3616 },
+  geoMidpoint: { '@type': 'GeoCoordinates', ...STORE_GEO },
   geoRadius: 40000, // 40 km ~ covers metro North Atlanta
 };
 
@@ -153,7 +164,7 @@ const services = [
     name: 'Interior Designer Trade Program',
     serviceType: 'Design Trade Services',
     description: 'Trade pricing and sourcing support for local Atlanta-area interior designers. We work with designers on custom orders, project bids, and in-showroom consultations.',
-    provider: { '@id': 'https://sunnyandranney.com/#furniturestore-roswell' },
+    provider: { '@id': STORE_SCHEMA_ID },
     areaServed: serviceArea,
     audience: { '@type': 'BusinessAudience', audienceType: 'Interior Designers' },
   },
@@ -164,7 +175,7 @@ const services = [
     name: 'Custom Furniture Orders & In-Home Design Consultation',
     serviceType: 'Custom Furniture & Design Consultation',
     description: 'Special-order furniture in your choice of fabric, finish, and dimensions, plus in-home design consultations throughout Roswell and North Atlanta.',
-    provider: { '@id': 'https://sunnyandranney.com/#furniturestore-roswell' },
+    provider: { '@id': STORE_SCHEMA_ID },
     areaServed: serviceArea,
   },
 ];
@@ -197,6 +208,7 @@ const neighborhoods = [
 <Base
   title={title}
   description={description}
+  image={STORE_OG_IMAGE}
   lcpImage={heroImageSrc}
   lcpImageSrcset={heroImageSrcset}
   lcpImageSizes={heroImageSizes}
@@ -204,6 +216,7 @@ const neighborhoods = [
 >
   <!-- Page-specific schema: overrides/augments Base schema -->
   <script type="application/ld+json" set:html={JSON.stringify(localSchema)}/>
+  <script type="application/ld+json" set:html={JSON.stringify(webPageSchema)}/>
   <script type="application/ld+json" set:html={JSON.stringify(breadcrumbSchema)}/>
   <script type="application/ld+json" set:html={JSON.stringify(faqSchema)}/>
   {services.map(s => (
@@ -349,15 +362,7 @@ const neighborhoods = [
           <a class="roswell__btn roswell__btn--primary" href="https://maps.app.goo.gl/QXwgPyiX93HkwjwDA" target="_blank" rel="noopener noreferrer">Open in Google Maps</a>
         </div>
         <div class="roswell__map">
-          <iframe
-            src="https://www.google.com/maps?q=109A+Oak+Street+Roswell+GA+30075&output=embed"
-            width="100%"
-            height="420"
-            style="border:0;border-radius:12px;"
-            loading="lazy"
-            referrerpolicy="no-referrer-when-downgrade"
-            title="Map of Sunny & Ranney furniture store at 109A Oak Street, Roswell, GA 30075"
-          ></iframe>
+          <StoreMap title="Map of Sunny & Ranney furniture store at 109A Oak Street, Roswell, GA 30075" />
         </div>
       </div>
     </section>
