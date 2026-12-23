@@ -6,7 +6,8 @@ import { svg } from '@/lib/admin-ui';
 import { nameFor, staffDirectory } from '@/lib/admin/staff-names.mjs';
 import { STATUS, day, money, whenLabel, type PurchaseOrder } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
-import { portalOrdering, readPortalOrder } from '@/lib/vendor-portals/orders.mjs';
+import { cartStatus, lineStates, portalOrdering, readPortalOrder } from '@/lib/vendor-portals/orders.mjs';
+import { linePo } from '@/lib/vendor-portals/best-order.mjs';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -47,11 +48,64 @@ const EMAIL_STATUS = { sending: 'Sending', sent: 'Sent', failed: "Didn't go", un
 const names = await staffDirectory(env.DB);
 // A vendor ordered in its dealer portal (Best): the PO goes into its cart, not an email.
 const ordering = po ? portalOrdering(po.vendor.code) : null;
-type CartRow = { status: string; quote_number: string | null; lines: { id: string; best_price_cents: number | null }[]; note: string | null; released_to: string | null; released_by: string | null; released_at: string | null; updated_at: string };
-const cart: CartRow | null = ordering && po ? await readPortalOrder(env.DB, po.id).catch(() => null) : null;
-const onQuote = new Map((cart?.lines ?? []).map((l) => [l.id, l.best_price_cents]));
-const notOnQuote = ordering ? lines.filter((l) => l.quantity_ordered - l.quantity_cancelled > 0 && !onQuote.has(l.id)).length : 0;
-const readyToSend = Boolean(cart?.quote_number && cart.status === 'in_cart' && notOnQuote === 0 && lines.length);
+type PortalLine = { id: string; position: number; cover: string | null; quantity: number };
+type PortalOrder = { purchase_order: { id: string; display_number: string; status: string; vendor: { id: string; name: string; code: string | null } }; lines: PortalLine[] };
+type CartRow = { status: string; quote_number: string | null; lines: { id: string }[]; rejected: { id: string }[]; note: string | null; released_to: string | null; released_by: string | null; released_at: string | null; updated_at: string };
+type LineState = { state: 'on' | 'changed' | 'add' | 'rejected' | 'problem'; error?: string; best_price_cents?: number | null; by_hand?: boolean };
+// The cart as the vendor has it, next to the PO as Medusa has it. If either can't be read, the
+// buyer is told so and gets no cart button: building blind could start a second quote.
+let portal: PortalOrder | null = null;
+let cart: CartRow | null = null;
+let cartProblem = '';
+if (ordering && po) {
+  const [order, row] = await Promise.allSettled([
+    medusaJson<PortalOrder>(env, `purchasing/orders/${encodeURIComponent(po.id)}/portal-order`),
+    readPortalOrder(env.DB, po.id) as Promise<CartRow | null>,
+  ]);
+  if (row.status === 'rejected') {
+    console.error('buying: reading the dealer cart row failed', row.reason);
+    cartProblem = `Couldn’t read ${ordering.cart} status. Reload to try again.`;
+  } else cart = row.value;
+  if (order.status === 'rejected') {
+    if (!(order.reason instanceof MedusaProblem)) throw order.reason;
+    cartProblem ||= `Couldn’t read what ${ordering.name} is sent for this PO (${order.reason.message}). Reload to try again.`;
+  } else portal = order.value;
+}
+const status = portal && !cartProblem ? cartStatus(portal, cart) : null;
+const states: Map<string, LineState> = portal && !cartProblem ? lineStates(portal, cart).states : new Map();
+const portalLines = new Map((portal?.lines ?? []).map((l) => [l.id, l]));
+const quoteWords = cart?.quote_number && !['released', 'deleted'].includes(cart.status) ? `quote ${cart.quote_number}` : null;
+/** What each PO line says about the cart: on the quote and at what price, waiting, or why it can't go, plus its buttons. */
+const cartLine = (id: string) => {
+  const state = states.get(id);
+  const line = lines.find((l) => l.id === id);
+  if (!ordering || !state || !line || !po) return null;
+  const price = state.best_price_cents ?? null;
+  const portalLine = portalLines.get(id);
+  return {
+    onQuote:
+      state.state !== 'on'
+        ? null
+        : state.by_hand
+          ? `Added to quote ${cart!.quote_number} by hand`
+          : price == null
+            ? `On quote ${cart!.quote_number}`
+            : price === line.unit_cost_cents
+              ? `On quote ${cart!.quote_number} at ${money(price)}`
+              : `On quote ${cart!.quote_number}: ${ordering.name} says ${money(price)}, this PO says ${money(line.unit_cost_cents)}`,
+    differs: state.state === 'on' && price != null && price !== line.unit_cost_cents,
+    waiting: state.state === 'changed' || (state.state === 'add' && cart?.quote_number) ? LINE_STATE[state.state] : null,
+    error: state.state === 'rejected' || state.state === 'problem' ? state.error : null,
+    // A cover to type: none came with the sale, or Best turned the line down and the cover may be why.
+    askCover: editable && Boolean(portalLine && (!portalLine.cover || state.state === 'rejected')) && state.state !== 'on',
+    cover: portalLine?.cover ?? '',
+    byHand:
+      editable && state.state === 'problem' && portalLine
+        ? `Did you add ${line.vendor_sku ?? line.title} in ${ordering.cart} yourself, on the quote named ${po.display_number}, with ${linePo(po.display_number, portalLine.position)} in its Cust P.O. box? The admin will count it as on the quote.`
+        : null,
+  };
+};
+const LINE_STATE = { on: '', changed: 'Changed since it went on the quote: it goes on again at the next update.', add: 'Not on the quote yet.' } as const;
 ---
 
 <AdminBase title={po ? `${po.display_number} · ${po.vendor.name}` : 'Purchase order'}>
@@ -80,26 +134,71 @@ const readyToSend = Boolean(cart?.quote_number && cart.status === 'in_cart' && n
           </button>
           {po.status === 'draft' && (
             <>
-              <button type="button" class="btn btn-danger" data-act="cancel" data-confirm="Cancel this draft? Nothing has been ordered.">
-                Cancel draft
-              </button>
-              <button type="button" class="btn" data-act="send" data-confirm={`Mark ${po.display_number} as ordered without emailing ${po.vendor.name}? Use this when you ordered by phone or on their website.`}>
-                Ordered another way
-              </button>
               {ordering ? (
-                readyToSend ? (
-                  <button type="button" class="btn btn-primary" data-cart="send" data-confirm={`Release quote ${cart!.quote_number} to ${ordering.name}’s sales rep? That places the order with ${ordering.name}.`}>
-                    {ordering.send}
+                <>
+                  <button
+                    type="button"
+                    class="btn btn-danger"
+                    data-cart="cancel"
+                    data-confirm={
+                      quoteWords
+                        ? `Cancel this draft? Nothing has been ordered. ${ordering.name}’s ${quoteWords} is deleted from ${ordering.cart} first, so nobody can release it.`
+                        : 'Cancel this draft? Nothing has been ordered.'
+                    }
+                    data-busy="Cancelling…"
+                    disabled={Boolean(cartProblem || status?.busy)}
+                  >
+                    Cancel draft
                   </button>
-                ) : (
-                  <button type="button" class="btn btn-primary" data-cart="build" data-busy={`Building in ${ordering.cart}…`}>
-                    {cart?.quote_number ? `Add to ${ordering.cart}` : `Build in ${ordering.cart}`}
+                  <button
+                    type="button"
+                    class="btn"
+                    data-cart="ordered"
+                    data-confirm={`Mark ${po.display_number} as ordered without sending it through ${ordering.cart}?${quoteWords ? ` ${quoteWords[0].toUpperCase()}${quoteWords.slice(1)} is deleted from ${ordering.cart} first, so it isn’t ordered twice.` : ''}`}
+                    data-busy="Marking it ordered…"
+                    disabled={Boolean(cartProblem || status?.busy)}
+                  >
+                    Ordered another way
                   </button>
-                )
+                  {status?.action === 'send' && (
+                    <button
+                      type="button"
+                      class="btn btn-primary"
+                      data-cart="send"
+                      data-busy={ordering.sending}
+                      data-confirm={`Release quote ${cart!.quote_number} to ${ordering.name}’s sales rep? That places the order with ${ordering.name}.${cart!.status === 'unsure' ? ` It checks ${ordering.cart} first, so it can’t go twice.` : ''}`}
+                    >
+                      {ordering.send}
+                    </button>
+                  )}
+                  {status?.action === 'mark' && (
+                    <button type="button" class="btn btn-primary" data-cart="mark" data-busy="Marking it ordered…">
+                      Mark it ordered
+                    </button>
+                  )}
+                  {(status?.action === 'build' || status?.action === 'update') && (
+                    <button type="button" class="btn btn-primary" data-cart="build" data-busy={ordering.building}>
+                      {status.action === 'update' ? `Update ${ordering.cart}` : `Build in ${ordering.cart}`}
+                    </button>
+                  )}
+                  {status?.busy && (
+                    <button type="button" class="btn btn-primary" disabled>
+                      {cart?.status === 'sending' ? ordering.sending : ordering.building}
+                    </button>
+                  )}
+                </>
               ) : (
-                <button type="button" class="btn btn-primary" data-open="email-dialog">
-                  Email to {po.vendor.name}
-                </button>
+                <>
+                  <button type="button" class="btn btn-danger" data-act="cancel" data-confirm="Cancel this draft? Nothing has been ordered.">
+                    Cancel draft
+                  </button>
+                  <button type="button" class="btn" data-act="send" data-confirm={`Mark ${po.display_number} as ordered without emailing ${po.vendor.name}? Use this when you ordered by phone or on their website.`}>
+                    Ordered another way
+                  </button>
+                  <button type="button" class="btn btn-primary" data-open="email-dialog">
+                    Email to {po.vendor.name}
+                  </button>
+                </>
               )}
             </>
           )}
@@ -140,21 +239,9 @@ const readyToSend = Boolean(cart?.quote_number && cart.status === 'in_cart' && n
   }
   {
     ordering && po && (
-      <div class:list={['cart-status', { problem: cart?.status === 'failed' || (cart?.note && cart.status !== 'in_cart') }]} role="status">
-        <strong>{ordering.cart}:</strong>{' '}
-        {cart?.status === 'released'
-          ? `quote ${cart.quote_number} went to ${cart.released_to} on ${day(cart.released_at!)}${cart.released_by ? `, sent by ${nameFor(cart.released_by, names)}` : ''}.`
-          : cart?.status === 'building'
-            ? `building quote ${cart.quote_number ?? ''} now. Reload in a minute.`
-            : cart?.status === 'failed'
-              ? `${cart.quote_number ? `quote ${cart.quote_number} is missing ${notOnQuote} line${notOnQuote === 1 ? '' : 's'}. ` : 'not built. '}${cart.note}`
-              : cart?.quote_number
-                ? notOnQuote
-                  ? `quote ${cart.quote_number} has ${onQuote.size} line${onQuote.size === 1 ? '' : 's'}; ${notOnQuote} more to add.`
-                  : `quote ${cart.quote_number} has every line, not yet sent. Check it, then press ${ordering.send}.`
-                : po.status === 'draft'
-                  ? 'not built yet.'
-                  : 'this PO was ordered another way.'}
+      <div class:list={['cart-status', { problem: cartProblem || status?.problem }]} role="status" id="cart-status" data-busy={status?.busy ? 'true' : undefined}>
+        <strong>{ordering.cart}:</strong> {cartProblem || status!.text}
+        {cart?.status === 'released' && cart.released_by && po.status !== 'draft' && <span class="muted"> Sent by {nameFor(cart.released_by, names)}.</span>}
       </div>
     )
   }
@@ -214,14 +301,28 @@ const readyToSend = Boolean(cart?.quote_number && cart.status === 'in_cart' && n
                           <div class="item-title">{l.title}</div>
                           <div class="item-sub">{[l.vendor_sku && `Their SKU ${l.vendor_sku}`, l.barcode].filter(Boolean).join(' · ')}</div>
                           {l.vendor_options && <div class="item-sub">{l.vendor_options}</div>}
-                          {ordering && onQuote.has(l.id) && (
-                            <div class:list={['item-sub', 'on-quote', { differs: onQuote.get(l.id) != null && onQuote.get(l.id) !== l.unit_cost_cents }]}>
-                              {onQuote.get(l.id) == null
-                                ? `On quote ${cart!.quote_number}`
-                                : onQuote.get(l.id) === l.unit_cost_cents
-                                  ? `On quote ${cart!.quote_number} at ${money(onQuote.get(l.id)!)}`
-                                  : `On quote ${cart!.quote_number}: ${ordering.name} says ${money(onQuote.get(l.id)!)}, this PO says ${money(l.unit_cost_cents)}`}
+                          {cartLine(l.id)?.onQuote && (
+                            <div class:list={['item-sub', 'on-quote', { differs: cartLine(l.id)!.differs }]}>{cartLine(l.id)!.onQuote}</div>
+                          )}
+                          {cartLine(l.id)?.waiting && <div class="item-sub waiting">{cartLine(l.id)!.waiting}</div>}
+                          {cartLine(l.id)?.error && (
+                            <div class="item-sub line-problem" role="note">
+                              {cartLine(l.id)!.error}
                             </div>
+                          )}
+                          {cartLine(l.id)?.askCover && (
+                            <div class="cover-row no-print">
+                              <label for={`cover-${l.id}`}>{ordering!.name} cover number</label>
+                              <input id={`cover-${l.id}`} class="cover" type="text" autocomplete="off" maxlength="8" placeholder="20222" value={cartLine(l.id)!.cover} data-cover={l.id} data-words={l.vendor_options ?? ''} />
+                              <button type="button" class="btn btn-small" data-save-cover={l.id}>
+                                Save cover
+                              </button>
+                            </div>
+                          )}
+                          {cartLine(l.id)?.byHand && (
+                            <button type="button" class="btn btn-small no-print by-hand" data-by-hand={l.id} data-confirm={cartLine(l.id)!.byHand}>
+                              Added by hand
+                            </button>
                           )}
                         </div>
                       </div>
@@ -402,6 +503,7 @@ const readyToSend = Boolean(cart?.quote_number && cart.status === 'in_cart' && n
 
 <script>
   import { draftChanges, money, type LineNow } from '@/lib/buying';
+  import { withCover } from '@/lib/vendor-portals/cover-words.mjs';
 
   const dataEl = document.getElementById('po-data');
   const error = document.getElementById('error')!;
@@ -434,16 +536,65 @@ const readyToSend = Boolean(cart?.quote_number && cart.status === 'in_cart' && n
       return true;
     };
 
-    // The dealer cart: building opens the vendor's portal in a browser, so it takes a minute.
+    // The dealer cart: each step opens the vendor's portal in a browser, so it takes a minute.
+    // While one runs every other order button is off; if it fails the button comes back as it
+    // was, and when the server saved why, the page reloads so the cart box says it.
+    const cartPath = `/api/admin/vendor-orders/${encodeURIComponent(data.id)}/`;
+    const orderButtons = () => [...document.querySelectorAll<HTMLButtonElement>('.page-actions button, [data-by-hand], [data-save-cover]')];
+    async function cartStep(button: HTMLButtonElement, body: Record<string, unknown>) {
+      if (button.dataset.confirm && !window.confirm(button.dataset.confirm)) return;
+      const label = button.textContent;
+      const others = orderButtons().filter((b) => !b.disabled);
+      others.forEach((b) => (b.disabled = true));
+      if (button.dataset.busy) button.textContent = button.dataset.busy;
+      error.textContent = '';
+      try {
+        const res = await fetch(cartPath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const json = (await res.json().catch(() => ({}))) as { error?: string; saved?: boolean };
+        if (res.ok || json.saved) return window.location.reload();
+        throw new Error(json.error ?? 'That didn’t work. Try again.');
+      } catch (err) {
+        error.textContent = err instanceof TypeError ? 'The connection dropped. Reload to see where it got to.' : (err as Error).message;
+        button.textContent = label;
+        others.forEach((b) => (b.disabled = false));
+      }
+    }
     document.querySelectorAll<HTMLButtonElement>('[data-cart]').forEach((button) =>
       button.addEventListener('click', () => {
-        if (button.dataset.cart === 'send' && unsaved('send it')) return;
-        if (button.dataset.cart === 'build' && unsaved('build it')) return;
-        if (button.dataset.confirm && !window.confirm(button.dataset.confirm)) return;
-        if (button.dataset.busy) button.textContent = button.dataset.busy;
-        post(`/api/admin/vendor-orders/${encodeURIComponent(data.id)}/`, { action: button.dataset.cart }, button);
+        const step = button.dataset.cart!;
+        if (step !== 'cancel' && unsaved(step === 'send' ? 'send it' : step === 'build' ? 'update the cart' : 'mark it ordered')) return;
+        if (step === 'ordered' && unsaved('mark it ordered')) return;
+        cartStep(button, { action: step });
       }),
     );
+    document.querySelectorAll<HTMLButtonElement>('[data-by-hand]').forEach((button) =>
+      button.addEventListener('click', () => cartStep(button, { action: 'by_hand', line_id: button.dataset.byHand })),
+    );
+    // A cover the sale didn't carry goes in the line's vendor words, where Medusa reads it back.
+    document.querySelectorAll<HTMLButtonElement>('[data-save-cover]').forEach((button) =>
+      button.addEventListener('click', () => {
+        const input = document.querySelector<HTMLInputElement>(`[data-cover="${button.dataset.saveCover}"]`)!;
+        const vendor_options = withCover(input.dataset.words ?? '', input.value);
+        if (!vendor_options) {
+          error.textContent = 'A cover number is 4 or 5 digits, sometimes with letters after, like 20222 or 20122B.';
+          input.focus();
+          return;
+        }
+        if (unsaved('save the cover')) return;
+        post(`${base}/`, { lines: [{ id: button.dataset.saveCover, vendor_options }] }, button);
+      }),
+    );
+    // A build or send running (started by a sale, or in another tab): check every few seconds, reload when it's done.
+    if (document.getElementById('cart-status')?.dataset.busy) {
+      const timer = window.setInterval(async () => {
+        const res = await fetch(cartPath).catch(() => null);
+        const json = res?.ok ? ((await res.json()) as { working: boolean }) : null;
+        if (json && !json.working) {
+          window.clearInterval(timer);
+          window.location.reload();
+        }
+      }, 4000);
+    }
 
     document.querySelectorAll<HTMLButtonElement>('[data-act]').forEach((button) =>
       button.addEventListener('click', () => {
@@ -600,6 +751,11 @@ const readyToSend = Boolean(cart?.quote_number && cart.status === 'in_cart' && n
   .item-sub { font-size: 0.8125rem; color: var(--ink-3); }
   .on-quote { color: var(--ink-2); }
   .on-quote.differs { color: var(--red); font-weight: 600; }
+  .waiting { color: var(--clay); font-weight: 600; }
+  .line-problem { color: var(--red); font-weight: 600; max-width: 34rem; }
+  .cover-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.5rem; margin-top: 0.375rem; font-size: 0.8125rem; }
+  .cover-row .cover { width: 6.5rem; min-height: 32px; }
+  .by-hand { margin-top: 0.375rem; }
   .cart-status { margin: 0 0 1rem; padding: 0.875rem 1rem; border-radius: var(--r-md); background: var(--bg-card); border: 1px solid var(--line); font-size: 0.9375rem; }
   .cart-status.problem { background: var(--red-soft); border-color: color-mix(in srgb, var(--red) 35%, var(--line)); }
   .cancelled { color: var(--ink-3); font-size: 0.8125rem; }

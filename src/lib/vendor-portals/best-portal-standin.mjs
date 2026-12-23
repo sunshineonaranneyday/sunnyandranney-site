@@ -14,7 +14,9 @@ const PRICES = { C10HB: '394.000', C10DW: '394.000', S45E: '899.000' };
 const COVERS = new Set(['20222', '22911', '23007']);
 
 export function startBestStandin({ username = 'DEALER', password = 'SECRET' } = {}) {
-  const state = { signedIn: false, nextQuote: 2970200, quotes: new Map(), released: [], pending: null, last: null };
+  // `drop` makes the stand-in do a step and then cut the connection, as a visit that dies would:
+  // 'add' (the new quote's Add) or 'release'. Each is used once.
+  const state = { signedIn: false, nextQuote: 2970200, quotes: new Map(), released: [], pending: null, last: null, drop: new Set() };
 
   const quoteRows = (open) =>
     [...state.quotes.values()]
@@ -51,6 +53,7 @@ export function startBestStandin({ username = 'DEALER', password = 'SECRET' } = 
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end(html);
     };
+    const cut = (step) => state.drop.delete(step) && (res.destroy(), true);
     const path = url.pathname.replace(/^\/bcservice\//, '');
     const option = url.searchParams.get('option');
 
@@ -79,13 +82,14 @@ export function startBestStandin({ username = 'DEALER', password = 'SECRET' } = 
       return send(
         page(
           'Web Quote Entry/Maintenance',
-          `<form method="post" action="webQuote.do?option=add">Quote Number/Desc: ${number} <input name="quoteDesc"><input name="customerPo"><textarea name="notes"></textarea><input type="button" value="Add" onclick="this.form.submit()"></form>`,
+          `<form method="post" action="webQuote.do?option=add">Quote Number/Desc: ${number} <input name="quoteDesc" maxlength="30"><input name="customerPo" maxlength="20"><textarea name="notes"></textarea><input type="button" value="Add" onclick="this.form.submit()"></form>`,
         ),
       );
     }
     if (path === 'webQuote.do' && option === 'add') {
       const q = { number: state.pending.number, desc: form.get('quoteDesc'), po: form.get('customerPo'), lines: [] };
       state.quotes.set(q.number, q);
+      if (cut('add')) return;
       return send(cart(q.number));
     }
     if (path === 'webQuote.do' && option === 'initial') {
@@ -103,25 +107,38 @@ export function startBestStandin({ username = 'DEALER', password = 'SECRET' } = 
     }
     if (path === 'viewCart.do' && option === 'release') {
       const number = form.get('selectQuote');
-      state.quotes.delete(number);
-      state.released.push(number);
-      return send(cart(null));
+      // A quote that isn't in the cart (one already released) can't be released again.
+      if (state.quotes.delete(number)) state.released.push(number);
+      if (cut('release')) return;
+      return send(cart(null, `Quote ${number} released`));
+    }
+    if (path === 'viewCart.do' && option === 'delete') {
+      const q = state.quotes.get(url.searchParams.get('quoteNumber'));
+      const at = Number(url.searchParams.get('line')) - 1;
+      if (q?.lines[at]?.sku === url.searchParams.get('item')) q.lines.splice(at, 1);
+      return send(cart(q?.number ?? null));
     }
     if (path === 'viewCart.do') return send(cart(url.searchParams.get('quoteNumber')));
 
     if (path === 'updateCart.do' && option === 'add') {
-      const options = [...state.quotes.values()].map((q) => `<option value="${q.number}">${q.number}-${q.desc}</option>`).join('');
+      // Like Best's, picking another quote loads the form again for it.
+      const picked = url.searchParams.get('quoteNumber');
+      state.productType = url.searchParams.get('productType');
+      const options = [...state.quotes.values()]
+        .map((q) => `<option value="${q.number}"${q.number === picked ? ' selected' : ''}>${q.number}-${q.desc}</option>`)
+        .join('');
+      const again = `location.href = 'updateCart.do?option=add&productType=${state.productType}&quoteNumber=' + this.value`;
       return send(
         page(
           'Update Shopping Cart',
-          `<form method="post" action="updateCart.do?option=item"><select name="quoteNumber">${options}</select><input name="itemQty"><input name="itemNumber"><input type="button" name="continueButton" value="Continue" onclick="this.form.submit()"></form>`,
+          `<form method="post" action="updateCart.do?option=item"><select name="quoteNumber" onchange="${again}">${options}</select><input name="itemQty"><input name="itemNumber"><input type="button" name="continueButton" value="Continue" onclick="this.form.submit()"></form>`,
         ),
       );
     }
     if (path === 'updateCart.do' && option === 'item') {
       const sku = form.get('itemNumber');
       if (!PRICES[sku]) return send(page('Update Shopping Cart', `<p>Item ${sku} is not valid</p>`));
-      state.last = { quote: form.get('quoteNumber'), qty: form.get('itemQty'), sku };
+      state.last = { quote: form.get('quoteNumber'), qty: form.get('itemQty'), sku, productType: state.productType };
       return send(
         page('Update Shopping Cart', `<p>Item#: ${sku}</p><form method="post" action="updateCart.do?option=fabric"><input name="fabricNumber"><input type="button" name="continueButton" value="Continue" onclick="this.form.submit()"></form>`),
       );
@@ -133,7 +150,7 @@ export function startBestStandin({ username = 'DEALER', password = 'SECRET' } = 
       return send(
         page(
           'Update Shopping Cart',
-          `<p>Item#: ${state.last.sku} Fabric: ${fabric}</p><form method="post" action="updateCart.do?option=update"><input name="tagFor"><input name="custPO"><input name="custSKU"><p>Price: ${PRICES[state.last.sku]}</p><textarea name="notes"></textarea><input type="button" name="updateButton" value="Update Cart" onclick="this.form.submit()"></form>`,
+          `<p>Item#: ${state.last.sku} Fabric: ${fabric}</p><form method="post" action="updateCart.do?option=update"><input name="tagFor" maxlength="30"><input name="custPO" maxlength="20"><input name="custSKU"><p>Price: ${PRICES[state.last.sku]}</p><textarea name="notes" maxlength="240"></textarea><input type="button" name="updateButton" value="Update Cart" onclick="this.form.submit()"></form>`,
         ),
       );
     }
@@ -149,7 +166,10 @@ export function startBestStandin({ username = 'DEALER', password = 'SECRET' } = 
   return new Promise((resolve) =>
     server.listen(0, '127.0.0.1', () => {
       const { port } = server.address();
-      resolve({ base: `http://127.0.0.1:${port}/bcservice/`, state, close: () => new Promise((r) => server.close(r)) });
+      resolve({ base: `http://127.0.0.1:${port}/bcservice/`, state, close: () => new Promise((r) => {
+          server.close(r);
+          server.closeAllConnections();
+        }) });
     }),
   );
 }
