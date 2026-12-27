@@ -1004,7 +1004,8 @@ const icon = (name: string) =>
   }
 
   @media (min-width: 1024px) {
-    .shell { display: grid; grid-template-columns: var(--sidebar) 1fr; transition: grid-template-columns 0.2s var(--ease); }
+    .shell { display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); transition: grid-template-columns 0.2s var(--ease); }
+    .main { min-width: 0; }
     .side-menu { display: contents; }
 
     .sidebar {
@@ -1045,7 +1046,7 @@ const icon = (name: string) =>
 
   /* Collapsed desktop icon rail (pointer: fine only so iPads keep full-width touch rows). */
   @media (min-width: 1024px) and (pointer: fine) {
-    html.rail-collapsed .shell { grid-template-columns: var(--sidebar-collapsed) 1fr; }
+    html.rail-collapsed .shell { grid-template-columns: var(--sidebar-collapsed) minmax(0, 1fr); }
     html.rail-collapsed body.has-nav .toasts { left: calc(50% + var(--sidebar-collapsed) / 2); }
     html.rail-collapsed .sidebar { padding: 0.75rem 0.5rem 0.625rem; align-items: center; }
     html.rail-collapsed .brand-row {
