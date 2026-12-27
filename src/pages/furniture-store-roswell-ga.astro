@@ -5,6 +5,7 @@ import { getContactStatic, getHoursStatic, getReviewsStatic, formatHoursShort, f
 import { fetchGooglePlaceData } from '@/lib/google-places';
 import { cfImage, cfSrcset } from '@/lib/images';
 import { STORE_GEO, STORE_MAP_URL, STORE_NAME, STORE_OG_IMAGE, STORE_SCHEMA_ID } from '@/lib/store-location.mjs';
+import { categoryHref } from '@/lib/shop-categories.mjs';
 
 const [contact, hours, reviewsSetting, livePlace] = await Promise.all([
   getContactStatic(),
@@ -43,7 +44,7 @@ const pageUrl = 'https://sunnyandranney.com/furniture-store-roswell-ga/';
 const faqs = [
   {
     q: 'Where is Sunny & Ranney located in Roswell, GA?',
-    a: `We're at ${address}, ${city}, ${state} ${zip} — in the heart of Historic Roswell's Canton Street district, one block from Roswell City Hall. Free street and lot parking.`,
+    a: `We're at ${address}, ${city}, ${state} ${zip}, in the heart of Historic Roswell's Canton Street district, one block from Roswell City Hall. Free street and lot parking.`,
   },
   {
     q: 'What are your showroom hours?',
@@ -51,11 +52,11 @@ const faqs = [
   },
   {
     q: 'Do you deliver furniture in the Roswell and Atlanta area?',
-    a: "We're a pickup-first showroom in Historic Roswell — most customers collect their pieces here. For sofas, beds and other large items, we'll connect you with a trusted local delivery service covering Roswell, Alpharetta, Milton, Johns Creek, Sandy Springs, East Cobb, Marietta and the North Atlanta area. Call 678.888.5140 to arrange it.",
+    a: "We're a pickup-first showroom in Historic Roswell, and most customers collect their pieces here. For sofas, beds and other large items, we'll connect you with a trusted local delivery service covering Roswell, Alpharetta, Milton, Johns Creek, Sandy Springs, East Cobb, Marietta and the North Atlanta area. Call 678.888.5140 to arrange it.",
   },
   {
     q: 'What kind of furniture do you sell?',
-    a: 'Curated designer sofas, sectionals, dining tables, beds, accent chairs, rugs, art, mirrors, lighting, and home gifts. Our buyers hand-pick every piece — no mass-market catalog items.',
+    a: 'Curated designer sofas, sectionals, dining tables, beds, accent chairs, area rugs, art, mirrors, table and floor lamps, and home decor. Our buyers hand-pick every piece with no mass-market catalog filler.',
   },
   {
     q: 'Is 100% of profits really donated to charity?',
@@ -237,7 +238,7 @@ const neighborhoods = [
         <h1 class="roswell__h1">Furniture Store in Roswell, GA</h1>
         <p class="roswell__lede">
           Sunny &amp; Ranney is a family-owned designer furniture showroom in the heart of Historic Roswell.
-          Sofas, dining, bedroom, rugs, art, and hand-picked gifts — and
+          Sofas, dining, bedroom, area rugs, art, and home decor, and
           <strong>100% of profits fund bedroom makeovers for children with special needs</strong>
           through <a href="/about/">Sunshine on a Ranney Day</a>.
         </p>
@@ -286,27 +287,27 @@ const neighborhoods = [
     <section class="roswell__section">
       <div class="container roswell__grid">
         <div>
-          <h2>Roswell's Designer Furniture Showroom — With a Purpose</h2>
+          <h2>Roswell's Designer Furniture Showroom With a Purpose</h2>
           <p>
             Step inside our Canton Street showroom and you'll find curated designer furniture you won't see
-            in big-box stores: American-made sofas and sectionals, solid-wood dining tables, statement beds,
-            hand-knotted rugs, original art, and thoughtful home gifts. Every piece is hand-selected by our
-            Roswell-based buying team — no catalog filler.
+            in big-box stores: sofas and sectionals, solid-wood dining tables, upholstered beds,
+            modern area rugs, wall art, and table and floor lamps. Every piece is hand-selected by our
+            Roswell-based buying team, with no catalog filler.
           </p>
           <p>
-            What makes us different isn't just the product. <strong>Every dollar of profit</strong> from your
+            What sets our showroom apart is the mission behind it. <strong>Every dollar of profit</strong> from your
             purchase funds <a href="https://sunshineonaranneyday.com" target="_blank" rel="noopener noreferrer">Sunshine on a Ranney Day</a>,
             a 501(c)(3) nonprofit that builds dream bedrooms for children with special needs. When you shop
-            local in Roswell at Sunny &amp; Ranney, you're furnishing your home <em>and</em> transforming a kid's life.
+            local in Roswell at Sunny &amp; Ranney, you're furnishing your home <em>and</em> helping fund a child's room.
           </p>
         </div>
         <ul class="roswell__why">
-          <li><strong>Family-owned &amp; local</strong> — born and operated in Roswell, GA.</li>
-          <li><strong>Designer-curated</strong> — quality pieces, no mass-market filler.</li>
-          <li><strong>100% of profits to charity</strong> — purchase = a child's bedroom makeover.</li>
-          <li><strong>Pickup + delivery referral</strong> — collect in Roswell, or we'll connect you with a local delivery service.</li>
-          <li><strong>Designer trade welcome</strong> — we work with local interior designers.</li>
-          <li><strong>Open {openDays === 7 ? 'every day' : `${openDays} days a week`}</strong> — {hoursLine}.</li>
+          <li><strong>Family-owned &amp; local:</strong> born and operated in Roswell, GA.</li>
+          <li><strong>Designer-curated:</strong> quality pieces, no mass-market filler.</li>
+          <li><strong>100% of profits to charity:</strong> every purchase helps fund a child's bedroom makeover.</li>
+          <li><strong>Pickup + delivery referral:</strong> collect in Roswell, or we'll connect you with a local delivery service.</li>
+          <li><strong>Designer trade welcome:</strong> we work with local interior designers.</li>
+          <li><strong>Open {openDays === 7 ? 'every day' : `${openDays} days a week`}:</strong> {hoursLine}.</li>
         </ul>
       </div>
     </section>
@@ -316,12 +317,12 @@ const neighborhoods = [
       <div class="container">
         <h2>What You'll Find in Our Roswell Showroom</h2>
         <div class="roswell__cats">
-          <a href="/shop/?collection=living"><span>Living Room</span><small>Sofas, sectionals, chairs</small></a>
-          <a href="/shop/?collection=dining"><span>Dining</span><small>Tables, chairs, buffets</small></a>
-          <a href="/shop/?collection=bedroom"><span>Bedroom</span><small>Beds, nightstands, dressers</small></a>
-          <a href="/shop/?collection=rugs-collection"><span>Rugs</span><small>Hand-knotted &amp; area rugs</small></a>
-          <a href="/shop/?collection=art-mirrors"><span>Art &amp; Mirrors</span><small>Original art, statement mirrors</small></a>
-          <a href="/shop/?collection=lighting-collection"><span>Lighting</span><small>Table &amp; floor lamps</small></a>
+          <a href={categoryHref('living')}><span>Living Room</span><small>Sofas, sectionals, chairs</small></a>
+          <a href={categoryHref('dining')}><span>Dining</span><small>Tables, chairs, cabinets</small></a>
+          <a href={categoryHref('bedroom')}><span>Bedroom</span><small>Beds, nightstands, dressers</small></a>
+          <a href={categoryHref('rugs-collection')}><span>Rugs</span><small>Modern &amp; textured area rugs</small></a>
+          <a href={categoryHref('art-mirrors')}><span>Art &amp; Mirrors</span><small>Wall art, mirrors, sculptures</small></a>
+          <a href={categoryHref('lighting-collection')}><span>Lighting</span><small>Table &amp; floor lamps</small></a>
         </div>
       </div>
     </section>
@@ -332,8 +333,8 @@ const neighborhoods = [
         <h2>Serving Roswell &amp; North Atlanta</h2>
         <p class="roswell__sub">
           We proudly serve furniture shoppers throughout Historic Roswell and the greater North Atlanta area.
-          Whether you're refreshing a bungalow off Canton Street, a new build in Milton, or a family home in
-          East Cobb, we'll help you find pieces that last.
+          From a bungalow off Canton Street to a new build in Milton or a family home in East Cobb, we'll help
+          you find pieces that last.
         </p>
         <ul class="roswell__neighborhoods">
           {neighborhoods.map(n => <li>{n}</li>)}

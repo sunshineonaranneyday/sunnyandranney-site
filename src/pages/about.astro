@@ -3,6 +3,7 @@ import Base from '@/layouts/Base.astro';
 import { getKidsStatic, getTeamStatic, getReviewsStatic } from '@/lib/settings';
 import { fetchGooglePlaceData } from '@/lib/google-places';
 import { getSoardStats, plus } from '@/lib/soard-stats.mjs';
+import { NONPROFIT_PARENT_ORG, STORE_NAME, STORE_SCHEMA_ID } from '@/lib/store-location.mjs';
 
 // SOARD's numbers, from SOARD's own site at build time (src/lib/soard-stats.mjs): left off if they can't be read
 const soard = await getSoardStats();
@@ -397,29 +398,27 @@ const team = teamSetting?.members?.length ? teamSetting.members : DEFAULT_TEAM;
     </div>
   </section>
 
+  <script type="application/ld+json" set:html={JSON.stringify({
+    "@context": "https://schema.org",
+    ...NONPROFIT_PARENT_ORG,
+    "alternateName": "SOARD",
+    "nonprofitStatus": "Nonprofit501c3",
+    "description": "501(c)(3) nonprofit creating wheelchair-accessible bathrooms, dream bedrooms, and in-home therapy spaces for children with special needs in the greater Atlanta area.",
+    "founder": [
+      { "@type": "Person", "name": "Peter Ranney" },
+      { "@type": "Person", "name": "Holly Ranney" }
+    ],
+    "foundingDate": "2012",
+    "areaServed": { "@type": "State", "name": "Georgia" },
+    "funder": {
+      "@type": "FurnitureStore",
+      "@id": STORE_SCHEMA_ID,
+      "name": STORE_NAME,
+      "url": "https://sunnyandranney.com/",
+      "foundingDate": "2020"
+    }
+  })} />
 </Base>
-
-<script type="application/ld+json" set:html={JSON.stringify({
-  "@context": "https://schema.org",
-  "@type": "Organization",
-  "name": "Sunshine on a Ranney Day",
-  "alternateName": "SOARD",
-  "url": "https://www.sunshineonaranneyday.com",
-  "nonprofitStatus": "Nonprofit501c3",
-  "description": "501(c)(3) nonprofit creating wheelchair-accessible bathrooms, dream bedrooms, and in-home therapy spaces for children with special needs in the greater Atlanta area.",
-  "founder": [
-    { "@type": "Person", "name": "Peter Ranney" },
-    { "@type": "Person", "name": "Holly Ranney" }
-  ],
-  "foundingDate": "2012",
-  "areaServed": { "@type": "State", "name": "Georgia" },
-  "funder": {
-    "@type": "FurnitureStore",
-    "name": "Sunny & Ranney",
-    "url": "https://www.sunnyandranney.com",
-    "foundingDate": "2020"
-  }
-})} />
 
 <style>
   /* ─── Hero ─── */

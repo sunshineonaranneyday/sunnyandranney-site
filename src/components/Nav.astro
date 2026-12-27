@@ -1,15 +1,13 @@
 ---
 import { getCollectionsStatic } from '@/lib/settings';
+import { activeCategoriesFrom, categoryPath } from '@/lib/shop-categories.mjs';
 
 const currentPath = Astro.url.pathname;
 
 const collectionSettings = await getCollectionsStatic();
 // The shop's categories, in the settings' order: every enabled collection with a navLabel.
 // Turning a collection off in collections.json takes its link away (Holiday is seasonal).
-const roomCollections = (collectionSettings ?? [])
-  .filter((c) => c.enabled && c.navLabel)
-  .sort((a, b) => a.order - b.order)
-  .map((c) => ({ handle: c.handle, label: c.navLabel as string }));
+const roomCollections = activeCategoriesFrom(collectionSettings);
 const enabledCollectionHandles = (collectionSettings ?? [])
   .filter((c) => c.enabled)
   .map((c) => c.handle);
@@ -147,17 +145,31 @@ const enabledCollectionHandles = (collectionSettings ?? [])
   <nav class="nav__categories" aria-label="Product categories">
     <div class="container nav__categories-inner">
       <span class="nav__cat-indicator" id="cat-indicator" aria-hidden="true"></span>
-      <a href="/shop/" data-astro-prefetch="hover" class:list={['nav__cat-link', { 'nav__cat-link--active': currentPath === '/shop' || currentPath === '/shop/' }]}>
+      <a
+        href="/shop/"
+        data-astro-prefetch="hover"
+        class:list={['nav__cat-link', { 'nav__cat-link--active': currentPath === '/shop' || currentPath === '/shop/' }]}
+        aria-current={currentPath === '/shop' || currentPath === '/shop/' ? 'page' : undefined}
+      >
         All
       </a>
       <a href="/shop/?collection=new-arrivals" data-astro-prefetch="hover" class="nav__cat-link nav__cat-link--new">
         New
       </a>
-      {roomCollections.map(col => (
-        <a href={`/shop/?collection=${col.handle}`} data-astro-prefetch="hover" class="nav__cat-link">
-          {col.label}
-        </a>
-      ))}
+      {roomCollections.map(col => {
+        const isCatActive = currentPath.replace(/\/$/, '') === `/shop/category/${col.handle}`;
+        return (
+          <a
+            href={categoryPath(col.handle)}
+            data-collection-handle={col.handle}
+            data-astro-prefetch="hover"
+            class:list={['nav__cat-link', { 'nav__cat-link--active': isCatActive }]}
+            aria-current={isCatActive ? 'page' : undefined}
+          >
+            {col.label}
+          </a>
+        );
+      })}
       <a href="/shop/?sale=true" data-astro-prefetch="hover" class="nav__cat-link nav__cat-link--sale">Sale</a>
     </div>
   </nav>
@@ -910,16 +922,25 @@ const enabledCollectionHandles = (collectionSettings ?? [])
   function updateActiveTab() {
     const path = window.location.pathname.replace(/\/$/, '') || '/';
     const search = window.location.search;
+    const params = new URLSearchParams(search);
+    const activeQueryCollection = params.get('collection');
     const links = document.querySelectorAll('.nav__cat-link');
 
     links.forEach((link) => {
       const href = link.getAttribute('href') || '';
+      const colHandle = link.getAttribute('data-collection-handle');
       const [linkPath, linkSearch] = href.split('?');
       const normalizedLinkPath = linkPath.replace(/\/$/, '') || '/';
 
       let isActive = false;
-      if (linkSearch) {
+      if (colHandle) {
+        isActive =
+          normalizedLinkPath === path ||
+          (path === '/shop' && activeQueryCollection === colHandle);
+      } else if (linkSearch) {
         isActive = normalizedLinkPath === path && search.includes(linkSearch);
+      } else if (normalizedLinkPath === '/shop') {
+        isActive = path === '/shop' && !activeQueryCollection && params.get('sale') !== 'true' && !params.get('q');
       } else {
         isActive = normalizedLinkPath === path && !search;
       }
@@ -933,7 +954,7 @@ const enabledCollectionHandles = (collectionSettings ?? [])
     });
   }
 
-  function setupCatIndicator() {
+  function setupCatIndicator(signal?: AbortSignal) {
     const indicator = document.getElementById('cat-indicator');
     const container = document.querySelector<HTMLElement>('.nav__categories-inner');
     const catLinks = document.querySelectorAll<HTMLElement>('.nav__cat-link');
@@ -960,9 +981,11 @@ const enabledCollectionHandles = (collectionSettings ?? [])
       }
     }
 
-    catLinks.forEach((link) => {
-      link.addEventListener('click', () => moveToLink(link));
-    });
+    if (signal) {
+      catLinks.forEach((link) => {
+        link.addEventListener('click', () => moveToLink(link), { signal });
+      });
+    }
 
     moveToActive();
   }
@@ -1161,7 +1184,7 @@ const enabledCollectionHandles = (collectionSettings ?? [])
 
     // ── Active tab + indicator + scroll-into-view ──
     updateActiveTab();
-    setupCatIndicator();
+    setupCatIndicator(signal);
     requestAnimationFrame(scrollActiveTabIntoView);
   }
 
