@@ -7,6 +7,7 @@ import { getHeroStatic, getReviewsStatic } from '@/lib/settings';
 import { fetchGooglePlaceData } from '@/lib/google-places';
 import { getSoardStats, plus } from '@/lib/soard-stats.mjs';
 import { loadHero } from '@/lib/hero.mjs';
+import { categoryHref } from '@/lib/shop-categories.mjs';
 
 // SOARD's numbers, from SOARD's own site at build time (src/lib/soard-stats.mjs): left off if they can't be read
 const soard = await getSoardStats();
@@ -40,7 +41,7 @@ const heroSrcset = cfSrcset(hero.imageUrl, [320, 560, 880], HERO_QUALITY);
 
 ---
 
-<Base lcpImage={heroSrc} lcpImageSrcset={heroSrcset} lcpImageSizes={HERO_SIZES}>
+<Base localBusiness={true} lcpImage={heroSrc} lcpImageSrcset={heroSrcset} lcpImageSizes={HERO_SIZES}>
   <!-- ═══ HERO ═══ -->
   <section class="hero">
     <div class="container hero__inner">
@@ -221,23 +222,23 @@ const heroSrcset = cfSrcset(hero.imageUrl, [320, 560, 880], HERO_QUALITY);
             loading="lazy"
             decoding="async"
           />
-          <a href="/shop/?collection=art-mirrors" class="shop-look__tag" style="top: 20%; left: 50%;" data-astro-prefetch>
+          <a href={categoryHref('art-mirrors')} class="shop-look__tag" style="top: 20%; left: 50%;" data-astro-prefetch>
             <span class="shop-look__dot"></span>
             <span class="shop-look__label">Art & Mirrors</span>
           </a>
-          <a href="/shop/?collection=living&type=Sofas" class="shop-look__tag" style="top: 45%; left: 10%;" data-astro-prefetch>
+          <a href={categoryHref('living', 'Sofas')} class="shop-look__tag" style="top: 45%; left: 10%;" data-astro-prefetch>
             <span class="shop-look__dot"></span>
             <span class="shop-look__label">Sofas</span>
           </a>
-          <a href="/shop/?collection=living&type=Armchairs" class="shop-look__tag" style="top: 58%; left: 82%;" data-astro-prefetch>
+          <a href={categoryHref('living', 'Armchairs')} class="shop-look__tag" style="top: 58%; left: 82%;" data-astro-prefetch>
             <span class="shop-look__dot"></span>
             <span class="shop-look__label">Accent Chairs</span>
           </a>
-          <a href="/shop/?collection=living&type=Coffee+Tables" class="shop-look__tag" style="top: 65%; left: 28%;" data-astro-prefetch>
+          <a href={categoryHref('living', 'Coffee Tables')} class="shop-look__tag" style="top: 65%; left: 28%;" data-astro-prefetch>
             <span class="shop-look__dot"></span>
             <span class="shop-look__label">Coffee Tables</span>
           </a>
-          <a href="/shop/?collection=rugs-collection" class="shop-look__tag" style="top: 88%; left: 72%;" data-astro-prefetch>
+          <a href={categoryHref('rugs-collection')} class="shop-look__tag" style="top: 88%; left: 72%;" data-astro-prefetch>
             <span class="shop-look__dot"></span>
             <span class="shop-look__label">Rugs</span>
           </a>

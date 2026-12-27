@@ -5,6 +5,7 @@ import { loadEnv } from 'vite';
 
 import preact from '@astrojs/preact';
 import { neverInlineScripts } from './src/lib/admin-csp.mjs';
+import { shouldIncludeInSitemap } from './src/lib/shop-categories.mjs';
 
 const env = loadEnv(process.env.NODE_ENV || 'production', process.cwd(), '');
 
@@ -90,15 +91,16 @@ export default defineConfig({
   adapter: cloudflare(),
   server: { port: 4322 },
   integrations: [sitemap({
-    filter: (page) => {
-      const url = new URL(page);
-      const path = url.pathname.replace(/\/$/, '');
-      if (path.startsWith('/admin') || path.startsWith('/receipts') || path.startsWith('/checkout') || path.startsWith('/account')) return false;
-      return !redirectPaths.some((r) => path.startsWith(r));
-    },
+    filter: (page) => shouldIncludeInSitemap(page, redirectPaths),
     serialize(item) {
       const url = new URL(item.url);
       const path = url.pathname;
+      // Category landing pages: high priority, updated with inventory
+      if (/^\/shop\/category\/[^/]+\/?$/.test(path)) {
+        item.changefreq = 'weekly';
+        item.priority = 0.9;
+        return item;
+      }
       // Product pages: use Shopify updatedAt so Google recrawls on real change
       const productMatch = path.match(/^\/shop\/([^/]+)\/?$/);
       if (productMatch) {
