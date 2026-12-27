@@ -52,7 +52,7 @@ const placeSchema = {
 };
 ---
 
-<Base title={title} description={description}>
+<Base title={title} description={description} localBusiness={true}>
   <script type="application/ld+json" set:html={JSON.stringify(breadcrumbSchema)} />
   <script type="application/ld+json" set:html={JSON.stringify(placeSchema)} />
 

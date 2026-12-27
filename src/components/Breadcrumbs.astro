@@ -1,0 +1,121 @@
+---
+export interface BreadcrumbItem {
+  name: string;
+  href?: string;
+}
+
+interface Props {
+  items: BreadcrumbItem[];
+  compact?: boolean;
+}
+
+const { items, compact = false } = Astro.props;
+---
+
+<nav class:list={['breadcrumbs', { 'breadcrumbs--compact': compact }]} aria-label="Breadcrumb">
+  <ol class="breadcrumbs__list" role="list">
+    {items.map((item, i) => {
+      const isLast = i === items.length - 1;
+      return (
+        <li>
+          {!isLast && item.href ? (
+            <a href={item.href}>{item.name}</a>
+          ) : (
+            <span aria-current="page" title={item.name}>{item.name}</span>
+          )}
+        </li>
+      );
+    })}
+  </ol>
+</nav>
+
+<style>
+  .breadcrumbs {
+    margin-bottom: var(--space-lg);
+  }
+
+  .breadcrumbs--compact {
+    margin-bottom: 0.4rem;
+  }
+
+  .breadcrumbs__list {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 0.8rem;
+    color: var(--color-stone);
+  }
+
+  .breadcrumbs__list li {
+    display: flex;
+    align-items: center;
+  }
+
+  /* Decorative chevron separator skipped by screen readers */
+  .breadcrumbs__list li + li::before {
+    content: '';
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    border-right: 1.5px solid var(--color-stone);
+    border-top: 1.5px solid var(--color-stone);
+    transform: rotate(45deg);
+    margin: 0 0.55rem;
+    opacity: 0.6;
+    flex-shrink: 0;
+  }
+
+  .breadcrumbs__list a,
+  .breadcrumbs__list span {
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    padding: 0.25rem 0.15rem;
+  }
+
+  .breadcrumbs__list a {
+    color: var(--color-slate);
+    text-decoration: none;
+    border-radius: 4px;
+    transition: color 0.2s;
+  }
+
+  .breadcrumbs__list a:hover {
+    color: var(--color-charcoal);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: var(--color-cream-dark);
+  }
+
+  .breadcrumbs__list a:focus-visible {
+    outline: 2px solid var(--color-gold);
+    outline-offset: 2px;
+    color: var(--color-charcoal);
+  }
+
+  .breadcrumbs__list li:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 280px;
+  }
+
+  .breadcrumbs__list span[aria-current="page"] {
+    color: var(--color-charcoal);
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: inline-block;
+    line-height: 28px;
+  }
+
+  @media (min-width: 768px) {
+    .breadcrumbs__list li:last-child {
+      max-width: 420px;
+    }
+  }
+</style>

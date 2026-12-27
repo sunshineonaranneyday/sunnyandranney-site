@@ -1,6 +1,7 @@
 ---
 import type { ContactInfo, StoreHours } from '@/lib/settings';
 import { getCollectionsStatic, getTodayHoliday, getUpcomingHolidays, formatHoursLines } from '@/lib/settings';
+import { activeCategoriesFrom, categoryPath } from '@/lib/shop-categories.mjs';
 
 interface Props {
   contact?: ContactInfo | null;
@@ -10,9 +11,7 @@ interface Props {
 const { contact, hours } = Astro.props;
 const currentYear = new Date().getFullYear();
 // The same categories as the nav: every enabled collection with a navLabel, in order.
-const shopCollections = ((await getCollectionsStatic()) ?? [])
-  .filter((c) => c.enabled && c.navLabel)
-  .sort((a, b) => a.order - b.order);
+const shopCollections = activeCategoriesFrom(await getCollectionsStatic());
 
 const phone = contact?.phone || '678.888.5140';
 const email = contact?.email || 'info@sunnyandranney.com';
@@ -84,8 +83,8 @@ if (todayHoliday) {
         <nav aria-label="Shop links">
           <ul class="footer__nav footer__nav--2col">
             <li><a href="/shop/">All Products</a></li>
-            <li><a href="/shop/?sort=newest">New Arrivals</a></li>
-            {shopCollections.map((c) => <li><a href={`/shop/?collection=${c.handle}`}>{c.navLabel}</a></li>)}
+            <li><a href="/shop/?collection=new-arrivals">New Arrivals</a></li>
+            {shopCollections.map((c) => <li><a href={categoryPath(c.handle)}>{c.label}</a></li>)}
             <li><a href="/shop/?sale=true">Sale</a></li>
           </ul>
         </nav>

@@ -9,6 +9,7 @@ import { getContactStatic, getHoursStatic, getReviewsStatic, formatHoursShort, f
 import { fetchGooglePlaceData } from '@/lib/google-places';
 import { cfImage, cfSrcset } from '@/lib/images';
 import { STORE_GEO, STORE_MAP_URL, STORE_NAME, STORE_OG_IMAGE, STORE_SCHEMA_ID } from '@/lib/store-location.mjs';
+import { categoryHref } from '@/lib/shop-categories.mjs';
 
 interface FAQ { q: string; a: string; }
 
@@ -16,7 +17,7 @@ export interface Props {
   slug: string;               // e.g. 'furniture-store-alpharetta-ga'
   cityName: string;           // 'Alpharetta'
   cityStateShort: string;     // 'Alpharetta, GA'
-  distanceLine: string;       // '15 minutes · 6 miles south of our Roswell showroom'
+  distanceLine: string;       // '10 Minutes · 6 Miles North of Our Roswell Showroom'
   h1: string;                 // 'Furniture Store Serving Alpharetta, GA'
   title: string;              // Full <title>
   description: string;        // meta description
@@ -216,7 +217,7 @@ const faqSchema = {
             src={heroImageSrc}
             srcset={heroImageSrcset}
             sizes={heroImageSizes}
-            alt={`Sunny & Ranney designer furniture showroom serving ${p.cityName}, GA — located on Oak Street in Historic Roswell`}
+            alt={`Sunny & Ranney designer furniture showroom serving ${p.cityName}, GA, located on Oak Street in Historic Roswell`}
             width="880"
             height="660"
             fetchpriority="high"
@@ -233,9 +234,9 @@ const faqSchema = {
           <h2>How We Serve {p.cityName} Homes</h2>
           <p>{p.designStyle}</p>
           <p>
-            Our Historic Roswell showroom is a short drive from {p.cityName} — most customers pick up their
+            Our Historic Roswell showroom is a short drive from {p.cityName}. Most customers pick up their
             pieces here, and for larger items we're glad to connect you with a trusted local delivery service.
-            Bring your floor plan, your designer, or just your questions — we'll help you find pieces that fit
+            Bring your floor plan, your designer, or just your questions, and we'll help you find pieces that fit
             your home and your taste.
           </p>
           <p>
@@ -290,12 +291,12 @@ const faqSchema = {
       <div class="container">
         <h2>What You'll Find in Our Showroom</h2>
         <div class="city__cats">
-          <a href="/shop/?collection=living"><span>Living Room</span><small>Sofas, sectionals, chairs</small></a>
-          <a href="/shop/?collection=dining"><span>Dining</span><small>Tables, chairs, buffets</small></a>
-          <a href="/shop/?collection=bedroom"><span>Bedroom</span><small>Beds, nightstands, dressers</small></a>
-          <a href="/shop/?collection=rugs-collection"><span>Rugs</span><small>Hand-knotted &amp; area rugs</small></a>
-          <a href="/shop/?collection=art-mirrors"><span>Art &amp; Mirrors</span><small>Original art, mirrors</small></a>
-          <a href="/shop/?collection=lighting-collection"><span>Lighting</span><small>Table &amp; floor lamps</small></a>
+          <a href={categoryHref('living')}><span>Living Room</span><small>Sofas, sectionals, chairs</small></a>
+          <a href={categoryHref('dining')}><span>Dining</span><small>Tables, chairs, cabinets</small></a>
+          <a href={categoryHref('bedroom')}><span>Bedroom</span><small>Beds, nightstands, dressers</small></a>
+          <a href={categoryHref('rugs-collection')}><span>Rugs</span><small>Modern &amp; textured area rugs</small></a>
+          <a href={categoryHref('art-mirrors')}><span>Art &amp; Mirrors</span><small>Wall art, mirrors, sculptures</small></a>
+          <a href={categoryHref('lighting-collection')}><span>Lighting</span><small>Table &amp; floor lamps</small></a>
         </div>
       </div>
     </section>

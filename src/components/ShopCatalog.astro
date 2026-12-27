@@ -1,0 +1,2920 @@
+---
+import Base from '@/layouts/Base.astro';
+import Breadcrumbs, { type BreadcrumbItem } from '@/components/Breadcrumbs.astro';
+import { cfImage, cfSrcset, SIZES } from '@/lib/images';
+import { formatPriceShort as fmt, type Product } from '@/lib/shopify';
+
+interface Props {
+  title: string;
+  description: string;
+  heading: string;
+  intro?: string;
+  canonicalUrl: string;
+  breadcrumbs: BreadcrumbItem[];
+  lockedCollection?: string;
+  noindex?: boolean;
+  products: Product[];
+  hasShopify: boolean;
+  productCollections: Record<string, string[]>;
+  collectionTitles: Record<string, string>;
+  collectionSubcategories: Record<string, string[]>;
+  staffPickHandles: Set<string>;
+}
+
+const {
+  title,
+  description,
+  heading,
+  intro,
+  canonicalUrl,
+  breadcrumbs,
+  lockedCollection = '',
+  noindex = false,
+  products: rawProducts,
+  hasShopify,
+  productCollections,
+  collectionTitles,
+  collectionSubcategories,
+  staffPickHandles,
+} = Astro.props;
+
+// Sort sold-out products to the bottom
+const products = [...rawProducts].sort((a: Product, b: Product) => {
+  if (a.availableForSale === b.availableForSale) return 0;
+  return a.availableForSale ? -1 : 1;
+});
+
+// Mission card sits at a fixed slot (5th position) so it never jumps around.
+const missionIdx = products.length >= 4 ? 4 : -1;
+
+// Preload the first product image as LCP candidate
+const firstImg = products[0]?.images?.edges[0]?.node;
+const lcpUrl = firstImg?.url;
+const lcpImage = lcpUrl ? cfImage(lcpUrl, { width: 400 }) : undefined;
+const lcpImageSrcset = lcpUrl ? cfSrcset(lcpUrl, [200, 300, 400]) : undefined;
+const lcpImageSizes = SIZES.gridCard;
+
+// Lightweight CollectionPage + ItemList structured data (full Product/Offer markup lives on PDPs)
+const itemListSchema = hasShopify && products.length > 0 ? {
+  '@type': 'ItemList',
+  name: heading,
+  numberOfItems: products.length,
+  itemListElement: products.slice(0, 50).map((p: Product, i: number) => ({
+    '@type': 'ListItem',
+    position: i + 1,
+    name: p.title,
+    url: `https://sunnyandranney.com/shop/${p.handle}/`,
+  })),
+} : null;
+
+const collectionPageSchema = {
+  '@context': 'https://schema.org',
+  '@type': 'CollectionPage',
+  '@id': `${canonicalUrl}#webpage`,
+  name: heading,
+  description,
+  url: canonicalUrl,
+  ...(itemListSchema && { mainEntity: itemListSchema }),
+};
+
+const breadcrumbSchema = {
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: breadcrumbs.map((b, i) => ({
+    '@type': 'ListItem',
+    position: i + 1,
+    name: b.name,
+    item: b.href ? `https://sunnyandranney.com${b.href}` : canonicalUrl,
+  })),
+};
+---
+
+<Base
+  title={title}
+  description={description}
+  image={lcpUrl}
+  imageWidth={firstImg?.width}
+  imageHeight={firstImg?.height}
+  lcpImage={lcpImage}
+  lcpImageSrcset={lcpImageSrcset}
+  lcpImageSizes={lcpImageSizes}
+  noindex={noindex}
+>
+  <script type="application/ld+json" set:html={JSON.stringify(collectionPageSchema)} />
+  <script type="application/ld+json" set:html={JSON.stringify(breadcrumbSchema)} />
+  <!-- ═══ SHOP HERO ═══ -->
+  <section class="shop-hero">
+    <div class="container shop-hero__inner">
+      <div class="shop-hero__row">
+        <div class="shop-hero__text">
+          {lockedCollection && breadcrumbs.length > 1 && (
+            <Breadcrumbs items={breadcrumbs} compact />
+          )}
+          <p class="shop-hero__eyebrow" id="shop-eyebrow" hidden>Search results</p>
+          <h1 class="shop-hero__title animate-fade-up" id="shop-title">{heading}</h1>
+          {intro && <p class="shop-hero__intro animate-fade-up delay-1">{intro}</p>}
+          <p class="shop-hero__notice" id="search-notice" hidden></p>
+          {!lockedCollection && (
+            <a href="/shop/" class="shop-hero__clear animate-fade-up delay-1" id="shop-clear-collection" style="display:none;">← All Products</a>
+          )}
+        </div>
+        <a href="/about/" class="shop-hero__mission">
+          <img src="https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ/soard-favicon/w=40,h=40,fit=cover,q=80,format=auto" alt="" aria-hidden="true" width="20" height="20" class="shop-hero__mission-icon" />
+          <span>100% of profits fund kids' room makeovers</span>
+          <span class="shop-hero__mission-arrow">→</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  {/* A search (/shop/?q=): its title before first paint, and the index on its way while the
+       page's script loads; the grid waits for the ranked results instead of flashing all products.
+       If someone lands on /shop/category/<handle>/?q=..., send them to /shop/?q=... so search runs across the full catalog. */}
+  <script is:inline define:vars={{ isLockedCategory: Boolean(lockedCollection) }}>
+    (function () {
+      var q = (new URLSearchParams(location.search).get('q') || '').trim();
+      var root = document.documentElement;
+      if (!q) { delete root.dataset.searching; return; }
+      if (isLockedCategory) {
+        location.replace('/shop/' + location.search);
+        return;
+      }
+      root.dataset.searching = '';
+      if (!window.__srIndexReady && !window.__srIndexLoading && !window.__srIndex) {
+        window.__srIndex = fetch('/shop/search-index.json', { credentials: 'omit', signal: AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined });
+      }
+      var title = document.getElementById('shop-title');
+      if (title) title.textContent = '\u201c' + q + '\u201d';
+      var eyebrow = document.getElementById('shop-eyebrow');
+      if (eyebrow) eyebrow.hidden = false;
+    })();
+  </script>
+
+  <!-- ═══ TOOLBAR ═══ -->
+  {hasShopify && products.length > 0 && (
+  <section class="filters-bar">
+    <div class="container">
+      <div class="toolbar__row">
+        <div class="toolbar__categories-wrap" id="category-nav-wrap" hidden>
+          <div class="toolbar__categories" id="category-nav">
+            <button class="filter-btn filter-btn--active" data-filter="all">All</button>
+          </div>
+          <div class="toolbar__more-slot" id="more-btn-slot"></div>
+        </div>
+        <div class="toolbar__actions">
+          <span class="toolbar__count" id="product-count" role="status" aria-live="polite">{products.length} product{products.length !== 1 ? 's' : ''}</span>
+          <button class="toolbar__filter-toggle" id="filter-toggle" aria-expanded="false" aria-controls="filter-panel" aria-label="Filter and sort products">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <line x1="1" y1="4" x2="15" y2="4"/><line x1="3" y1="8" x2="13" y2="8"/><line x1="5" y1="12" x2="11" y2="12"/>
+            </svg>
+            <span class="filter-toggle__text">Filter & Sort</span>
+            <span class="filter-toggle__badge" id="filter-badge" style="display:none;">0</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Expanded subcategory row (toggled by "+X more") -->
+      <div class="toolbar__subcats-expand" id="subcats-expand" hidden>
+        <div class="toolbar__category-list" id="panel-category-list"></div>
+      </div>
+
+      <!-- Panel: top-down dropdown -->
+      <div class="toolbar__panel" id="filter-panel" hidden>
+        <div class="toolbar__panel-inner">
+          <!-- Product count (mobile only, hidden on desktop) -->
+          <div class="toolbar__panel-count" id="panel-product-count">{products.length} product{products.length !== 1 ? 's' : ''}</div>
+          <!-- Sort -->
+          <div class="toolbar__panel-group">
+            <label class="toolbar__panel-label" for="sort-select">Sort by</label>
+            <select class="toolbar__sort" id="sort-select" aria-label="Sort products">
+              <option value="best-selling">Best Selling</option>
+              <option value="price-asc">Price: Low to High</option>
+              <option value="price-desc">Price: High to Low</option>
+              <option value="title-asc">A to Z</option>
+              <option value="newest">Newest</option>
+            </select>
+          </div>
+          <!-- Price -->
+          <div class="toolbar__panel-group">
+            <label class="toolbar__panel-label">Price range</label>
+            <div class="toolbar__price-inputs">
+              <input type="number" id="price-min" placeholder="Min" min="0" step="1" aria-label="Minimum price" />
+              <span class="toolbar__price-dash">–</span>
+              <input type="number" id="price-max" placeholder="Max" min="0" step="1" aria-label="Maximum price" />
+              <button class="toolbar__price-go" id="price-go" aria-label="Apply price filter">Go</button>
+            </div>
+          </div>
+          <!-- View -->
+          <div class="toolbar__panel-group">
+            <label class="toolbar__panel-label">View</label>
+            <div class="toolbar__views">
+              <button class="toolbar__view toolbar__view--active" data-view="grid" aria-label="Grid view">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="0" y="0" width="7" height="7" rx="1"/><rect x="9" y="0" width="7" height="7" rx="1"/><rect x="0" y="9" width="7" height="7" rx="1"/><rect x="9" y="9" width="7" height="7" rx="1"/></svg>
+              </button>
+              <button class="toolbar__view" data-view="list" aria-label="List view">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="0" y="0" width="16" height="3" rx="1"/><rect x="0" y="4.5" width="16" height="3" rx="1"/><rect x="0" y="9" width="16" height="3" rx="1"/><rect x="0" y="13" width="16" height="3" rx="1"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+
+    </div>
+  </section>
+  )}
+
+  <!-- ═══ PRODUCTS GRID ═══ -->
+  <section class="shop-grid-section section">
+    <div class="container">
+      {hasShopify ? (
+        <>
+          {/* A search's help pages ("hours" → Visit) and the kinds of piece it found, to narrow by */}
+          <div class="search-extras" id="search-extras" hidden>
+            <div class="search-pages" id="search-pages"></div>
+            <div class="search-kinds" id="search-kinds" role="group" aria-label="Narrow these results" hidden></div>
+          </div>
+          <div
+            class="product-grid"
+            id="shop-grid"
+            data-locked-collection={lockedCollection}
+            data-default-heading={heading}
+          >
+            {products.map((product, idx) => {
+              const image = product.images.edges[0]?.node;
+              const price = product.priceRange.minVariantPrice;
+              const compareAt = product.compareAtPriceRange?.minVariantPrice;
+              const isOnSale = compareAt && parseFloat(compareAt.amount) > parseFloat(price.amount);
+              const isNewArrival = product.createdAt && (Date.now() - new Date(product.createdAt).getTime()) < 30 * 24 * 60 * 60 * 1000;
+              const totalQty = product.variants.edges.reduce((sum: number, e: { node: { quantityAvailable: number | null } }) => sum + (e.node.quantityAvailable ?? 0), 0);
+
+              return (
+                <>
+                {idx === missionIdx && (
+                  <div class="grid-editorial" id="grid-editorial">
+                    <div class="grid-editorial__inner">
+                      <span class="grid-editorial__label">Our Mission</span>
+                      <p class="grid-editorial__text">
+                        Every purchase transforms a child's room. 100% of profits fund
+                        <strong> Sunshine on a Ranney Day</strong> home makeovers.
+                      </p>
+                      <a href="/about/" class="grid-editorial__link">Learn about our mission</a>
+                    </div>
+                  </div>
+                )}
+                <div
+                  class={`product-card${idx >= 12 ? ' product-card--paginated' : ''}`}
+                  data-type={product.productType.toLowerCase()}
+                  data-category={product.category?.name || ''}
+                  data-price={parseFloat(price.amount)}
+                  data-title={product.title}
+                  data-handle={product.handle}
+                  data-tags={product.tags?.join(',').toLowerCase() || ''}
+                  data-collections={(productCollections[product.handle] || []).join(',')}
+                  data-created={product.createdAt || ''}
+                  data-available={String(product.availableForSale)}
+                  data-on-sale={String(!!isOnSale)}
+                  data-total-qty={totalQty}
+                  data-idx={idx}
+                  data-page={Math.floor(idx / 12)}
+                >
+                  <div class="product-card__image-container">
+                    {!product.availableForSale && <span class="product-card__badge product-card__badge--sold">Sold Out</span>}
+                    {product.availableForSale && isOnSale && <span class="product-card__badge">Sale</span>}
+                    {product.availableForSale && !isOnSale && staffPickHandles.has(product.handle) && <span class="product-card__badge product-card__badge--pick">Staff Pick</span>}
+                    {product.availableForSale && !isOnSale && !staffPickHandles.has(product.handle) && isNewArrival && <span class="product-card__badge product-card__badge--new">New</span>}
+                    <a href={`/shop/${product.handle}/`} class="product-card__image" aria-hidden="true" tabindex="-1">
+                      {image ? (
+                        <>
+                          <img
+                            src={cfImage(image.url, { width: 400 })}
+                            srcset={cfSrcset(image.url, [200, 300, 400])}
+                            sizes={SIZES.gridCard}
+                            alt={image.altText || product.title}
+                            width={image.width}
+                            height={image.height}
+                            loading={idx < 2 ? 'eager' : 'lazy'}
+                            fetchpriority={idx === 0 ? 'high' : undefined}
+                            decoding={idx === 0 ? 'sync' : 'async'}
+                            class="product-card__img-primary"
+                          />
+                        </>
+                      ) : (
+                        <div class="product-card__image-ph">{product.productType || 'Product'}</div>
+                      )}
+                    </a>
+                  </div>
+                  <div class="product-card__info">
+                    <span class="product-card__type">{product.productType || '\u00A0'}</span>
+                    <a href={`/shop/${product.handle}/`} class="product-card__title">{product.title}</a>
+                    <div class="product-card__pricing">
+                      <span class={`product-card__price${isOnSale ? ' product-card__price--sale' : ''}`}>
+                        {fmt(parseFloat(price.amount))}
+                      </span>
+                      {isOnSale && (
+                        <span class="product-card__price--compare">
+                          {fmt(parseFloat(compareAt.amount))}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                </>
+              );
+            })}
+          </div>
+
+          {/* Infinite scroll sentinel + count */}
+          <div class="load-more-wrap" id="load-more-wrap">
+            <div class="load-more-sentinel" id="load-more-sentinel" aria-hidden="true"></div>
+            <p class="load-more-count" id="load-more-count"></p>
+          </div>
+          <div class="load-more-end" id="load-more-end" style="display:none;"></div>
+
+          {/* No results */}
+          <div class="no-results" id="no-results" style="display:none;">
+            <div class="no-results__illus" aria-hidden="true">
+              <svg class="no-results__svg" width="80" height="80" viewBox="0 0 80 80" fill="none">
+                <circle cx="34" cy="34" r="22" stroke="var(--color-stone)" stroke-width="2.5" opacity="0.35"/>
+                <line x1="50" y1="50" x2="66" y2="66" stroke="var(--color-stone)" stroke-width="2.5" stroke-linecap="round" opacity="0.35"/>
+                <line x1="26" y1="34" x2="42" y2="34" stroke="var(--color-stone)" stroke-width="2" stroke-linecap="round" opacity="0.25"/>
+              </svg>
+            </div>
+            <h2 class="no-results__heading">No results for <span id="no-results-query"></span></h2>
+            <p class="no-results__sub" id="no-results-sub">We couldn't find a match. Check the spelling or try a broader term.</p>
+            <div class="no-results__suggestions" id="no-results-suggestions" style="display:none;">
+              <p class="no-results__suggestions-label" id="no-results-suggestions-label">Popular categories</p>
+              <div class="no-results__suggestion-pills" id="no-results-pills"></div>
+            </div>
+            <div class="no-results__actions">
+              <button class="btn btn--primary" id="no-results-clear">Browse All Products</button>
+            </div>
+            <p class="no-results__help" id="no-results-help" hidden>
+              Looking for something special? Call us at <a href="tel:+16788885140">(678)&nbsp;888-5140</a> and we’ll check,
+              or <button type="button" class="no-results__chat" id="no-results-chat">ask Staci</button>.
+            </p>
+          </div>
+        </>
+      ) : (
+        <!-- Placeholder: shown when Shopify API is not connected -->
+        <div class="shop-placeholder reveal">
+          <div class="shop-placeholder__icon"></div>
+          <h3>Connect Your Shopify Store</h3>
+          <p>
+            Products will appear here once you connect your Shopify Storefront API.
+            Add your credentials to the <code>.env</code> file to get started.
+          </p>
+          <div class="shop-placeholder__steps">
+            <div class="shop-placeholder__step">
+              <span class="shop-placeholder__step-num">1</span>
+              <span>Go to Shopify Admin, Settings, Apps, Develop apps</span>
+            </div>
+            <div class="shop-placeholder__step">
+              <span class="shop-placeholder__step-num">2</span>
+              <span>Create an app with Storefront API access</span>
+            </div>
+            <div class="shop-placeholder__step">
+              <span class="shop-placeholder__step-num">3</span>
+              <span>Copy the Storefront API token to your <code>.env</code> file</span>
+            </div>
+          </div>
+          <p style="margin-top: 1.5rem;">
+            <a href="https://sunnyandranney.myshopify.com" target="_blank" rel="noopener noreferrer" class="btn btn--primary">
+              Visit Your Current Shopify Store
+            </a>
+          </p>
+        </div>
+      )}
+    </div>
+  </section>
+
+  {/* Collection titles/subcategories are small — inline them.
+       Product data (~100 KB) is loaded from a separate static JSON file to reduce HTML payload. */}
+  <script is:inline define:vars={{ collectionTitles, collectionSubcategories }}>
+    window.__collectionTitles = collectionTitles;
+    window.__collectionSubcategories = collectionSubcategories;
+  </script>
+  <script is:inline>
+    // Lazy-load product data (images, variants, descriptions) from external JSON.
+    // Keeps ~18 KiB (gzipped) out of the initial HTML for faster FCP/LCP.
+    (function() {
+      var _pd;
+      var _loading;
+      function load() {
+        if (_pd) return Promise.resolve(_pd);
+        if (_loading) return _loading;
+        _loading = fetch('/shop/data.json').then(function(r) { return r.json(); }).then(function(d) {
+          _pd = d.productDataMap;
+          window.__productData = _pd;
+          return _pd;
+        });
+        return _loading;
+      }
+      // Start prefetch after first paint
+      if (typeof requestIdleCallback !== 'undefined') {
+        requestIdleCallback(load);
+      } else {
+        setTimeout(load, 200);
+      }
+      // Expose a getter that waits for the data
+      Object.defineProperty(window, '__productData', {
+        configurable: true,
+        get: function() { return _pd; },
+        set: function(v) { _pd = v; }
+      });
+      window.__productDataReady = load;
+    })();
+  </script>
+
+
+  <!-- ═══ MISSION REMINDER ═══ -->
+  <section class="mission-reminder">
+    <div class="container">
+      <p class="mission-reminder__text reveal">
+        Every purchase directly supports <strong>Sunshine on a Ranney Day</strong>,
+        funding home makeovers for kids with special needs.
+        <a href="https://sunshineonaranneyday.com" target="_blank" rel="noopener noreferrer">Learn more about Sunshine on a Ranney Day</a>
+      </p>
+    </div>
+  </section>
+</Base>
+
+<style>
+  /* ─── Editorial Shop Hero ────────────── */
+  .shop-hero {
+    background: var(--color-cream);
+    border-bottom: 1px solid var(--color-cream-dark);
+  }
+
+  .shop-hero__inner {
+    padding-top: 2.5rem;
+    padding-bottom: 1.75rem;
+  }
+
+  .shop-hero__row {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .shop-hero__title {
+    font-size: clamp(2rem, 6vw, 3.25rem);
+    line-height: 1;
+    letter-spacing: -0.025em;
+    color: var(--color-charcoal);
+    margin: 0;
+  }
+
+  .shop-hero__intro {
+    margin: 0.65rem 0 0;
+    max-width: 62ch;
+    font-size: 0.95rem;
+    line-height: 1.55;
+    color: var(--color-slate);
+  }
+
+  .shop-hero__mission {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.85rem;
+    font-size: 0.72rem;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    color: var(--color-slate);
+    background: var(--color-warm-white);
+    border: 1px solid var(--color-cream-dark);
+    border-radius: 100px;
+    text-decoration: none;
+    transition: border-color 0.25s, color 0.25s;
+    align-self: flex-start;
+  }
+  .shop-hero__mission-icon {
+    flex-shrink: 0;
+    border-radius: 50%;
+    object-fit: cover;
+  }
+  .shop-hero__mission:hover {
+    border-color: var(--color-stone);
+    color: var(--color-charcoal);
+  }
+  .shop-hero__mission-arrow {
+    opacity: 0.4;
+    transition: opacity 0.2s, transform 0.2s;
+  }
+  .shop-hero__mission:hover .shop-hero__mission-arrow {
+    opacity: 0.8;
+    transform: translateX(2px);
+  }
+
+  .shop-hero__eyebrow {
+    margin: 0 0 0.6rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--color-slate);
+  }
+  .shop-hero__eyebrow[hidden], .shop-hero__notice[hidden] { display: none; }
+
+  /* What a search was understood as: a typo fixed, a word left out, the closest matches */
+  .shop-hero__notice {
+    margin: 0.85rem 0 0;
+    max-width: 60ch;
+    font-size: 0.95rem;
+    line-height: 1.5;
+    color: var(--color-slate);
+  }
+  .shop-hero__notice :global(strong) { color: var(--color-charcoal); font-weight: 600; }
+
+  .shop-hero__title { overflow-wrap: anywhere; }
+
+  /* Until a search's results are ranked, its page shows no products rather than all of them */
+  :global(:root[data-searching]) .product-grid,
+  :global(:root[data-searching]) .load-more-wrap,
+  :global(:root[data-searching]) .no-results,
+  :global(:root[data-searching]) .toolbar__count {
+    visibility: hidden;
+  }
+
+  .shop-hero__clear {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-top: 0.5rem;
+    padding: 0.25rem 0;
+    font-size: 0.8rem;
+    font-weight: 500;
+    color: var(--color-charcoal);
+    text-decoration: none;
+    letter-spacing: 0.02em;
+    transition: color 0.2s;
+  }
+  .shop-hero__clear:hover { color: var(--color-stone); }
+
+  @media (min-width: 768px) {
+    .shop-hero__inner {
+      padding-top: var(--space-2xl);
+      padding-bottom: var(--space-lg);
+    }
+
+    .shop-hero__row {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .shop-hero__title {
+      font-size: clamp(2.5rem, 4.5vw, 3.5rem);
+    }
+
+    .shop-hero__mission {
+      align-self: center;
+    }
+  }
+
+  /* ─── Toolbar ─────────────────────────── */
+  .filters-bar {
+    border-bottom: 1px solid var(--color-cream-dark);
+    padding: 0.6rem 0;
+    position: sticky;
+    top: calc(var(--nav-height) - 1px);
+    background: var(--color-cream);
+    z-index: 50;
+  }
+
+  /* ─── Single toolbar row ─────────────── */
+  .toolbar__row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .toolbar__categories {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 0.5rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    flex: 1;
+    min-width: 0;
+    scroll-snap-type: x mandatory;
+    scroll-padding-left: 0.5rem;
+    position: relative;
+  }
+  .toolbar__categories::-webkit-scrollbar { display: none; }
+
+  /* Scroll fade indicator */
+  .toolbar__categories-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    gap: 0;
+  }
+  .toolbar__categories-wrap::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 3rem;
+    background: linear-gradient(to left, var(--color-cream) 30%, transparent);
+    pointer-events: none;
+    z-index: 1;
+  }
+  /* Slot for "+X more" button - sits outside scroll container */
+  .toolbar__more-slot {
+    flex-shrink: 0;
+    position: relative;
+    z-index: 3;
+    background: var(--color-cream);
+    padding-left: 0.25rem;
+  }
+  .toolbar__more-slot:empty {
+    display: none;
+  }
+
+  .toolbar__actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+  }
+
+  /* Hide count on mobile, hide filter text */
+  .toolbar__count {
+    display: none;
+    font-size: 0.65rem;
+    color: var(--color-charcoal-70);
+    white-space: nowrap;
+    min-width: 4ch;
+  }
+  .filter-toggle__text { display: none; }
+
+  .filter-btn {
+    padding: 0.55rem 1rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-stone);
+    border: 1px solid transparent;
+    border-radius: 100px;
+    transition: color 0.18s, border-color 0.18s, background-color 0.18s, transform 0.1s;
+    background: transparent;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    scroll-snap-align: start;
+  }
+  .filter-btn:active {
+    transform: scale(0.97);
+  }
+
+  .filter-btn:hover { color: var(--color-charcoal); }
+  .filter-btn--active {
+    color: var(--color-charcoal);
+    border-color: var(--color-charcoal);
+    font-weight: 600;
+  }
+  .filter-btn--more {
+    color: var(--color-stone);
+    border: 1px dashed var(--color-cream-dark);
+    transition: color 0.18s, border-color 0.18s, background-color 0.18s;
+  }
+  .filter-btn--more:hover {
+    border-color: var(--color-stone);
+    color: var(--color-charcoal);
+  }
+  .filter-btn--more.filter-btn--active {
+    border-style: solid;
+    border-color: var(--color-charcoal);
+    color: var(--color-charcoal);
+  }
+  .filter-btn--more--open {
+    border-style: solid;
+    border-color: var(--color-charcoal);
+    color: var(--color-charcoal);
+    background: var(--color-cream-dark);
+  }
+
+  .toolbar__filter-toggle {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    width: 44px;
+    height: 44px;
+    font-family: var(--font-body);
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-charcoal);
+    border: 1.5px solid var(--color-cream-dark);
+    border-radius: 100px;
+    background: transparent;
+    cursor: pointer;
+    transition: background-color 0.18s, color 0.18s, border-color 0.18s;
+    flex-shrink: 0;
+  }
+  .toolbar__filter-toggle:hover,
+  .toolbar__filter-toggle[aria-expanded="true"] {
+    border-color: var(--color-charcoal);
+    background: transparent;
+    color: var(--color-charcoal);
+  }
+
+  /* ─── Expandable subcategory row ─────── */
+  .toolbar__subcats-expand {
+    max-height: 0;
+    overflow: hidden;
+    transition: max-height 0.3s ease, opacity 0.2s ease;
+    opacity: 0;
+  }
+  .toolbar__subcats-expand[hidden] {
+    display: block;
+    max-height: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .toolbar__subcats-expand.is-open {
+    max-height: 50vh; /* Flexible for mobile, won't overwhelm viewport */
+    opacity: 1;
+    pointer-events: auto;
+    padding-top: 0.75rem;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* ─── Filter panel (top-down dropdown) ─ */
+  .toolbar__panel {
+    max-height: 0;
+    overflow: hidden;
+    background: transparent;
+    transition: max-height 0.35s ease, opacity 0.2s ease;
+    opacity: 0;
+  }
+  .toolbar__panel[hidden] {
+    display: block;
+    max-height: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .toolbar__panel.is-open {
+    max-height: 600px;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .toolbar__panel-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    padding: 1rem 0 0.75rem;
+    border-top: 1px solid var(--color-cream-dark);
+    margin-top: 0.5rem;
+  }
+
+  .toolbar__panel-count {
+    font-size: 0.65rem;
+    color: var(--color-charcoal-70);
+    letter-spacing: 0.05em;
+  }
+
+  .toolbar__panel-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  .toolbar__panel-label {
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--color-stone);
+  }
+
+  /* ─── Category list in filter panel (global: buttons are JS-created) ──── */
+  :global(.toolbar__category-list) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  :global(.toolbar__category-btn) {
+    padding: 0.6rem 1rem;
+    min-height: 44px; /* iOS touch target minimum */
+    font-family: var(--font-body);
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: var(--color-stone);
+    border: 1px solid var(--color-cream-dark);
+    border-radius: 100px;
+    background: transparent;
+    cursor: pointer;
+    transition: color 0.18s, border-color 0.18s, background-color 0.18s;
+    white-space: nowrap;
+    -webkit-tap-highlight-color: transparent;
+  }
+  :global(.toolbar__category-btn:hover) {
+    color: var(--color-charcoal);
+    border-color: var(--color-charcoal);
+  }
+  :global(.toolbar__category-btn--active),
+  :global(.toolbar__category-btn--active:hover) {
+    color: #fff;
+    background: var(--color-charcoal);
+    border-color: var(--color-charcoal);
+  }
+
+  /* ─── Sort select ────────────────────── */
+  .toolbar__sort {
+    font-family: var(--font-body);
+    font-size: 0.9rem;
+    padding: 0.65rem 0.9rem;
+    border: 1.5px solid var(--color-cream-dark);
+    border-radius: 0;
+    background: var(--color-warm-white);
+    color: var(--color-charcoal);
+    cursor: pointer;
+    outline: none;
+    width: 100%;
+  }
+  .toolbar__sort:focus { border-color: var(--color-gold); }
+
+  /* ─── Price Range Filter ──────────────── */
+  .toolbar__price-inputs {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .toolbar__price-inputs input {
+    flex: 1;
+    padding: 0.65rem 0.75rem;
+    border: 1.5px solid var(--color-cream-dark);
+    border-radius: 0;
+    font-family: var(--font-body);
+    font-size: 1rem; /* ≥16px prevents iOS Safari auto-zoom on focus */
+    background: var(--color-warm-white);
+    color: var(--color-charcoal);
+    outline: none;
+    -moz-appearance: textfield;
+    min-width: 0;
+  }
+
+  .toolbar__price-inputs input::-webkit-inner-spin-button,
+  .toolbar__price-inputs input::-webkit-outer-spin-button { -webkit-appearance: none; }
+
+  .toolbar__price-inputs input:focus { border-color: var(--color-gold); }
+
+  .toolbar__price-dash {
+    color: var(--color-stone);
+    font-size: 0.9rem;
+    flex-shrink: 0;
+  }
+
+  .toolbar__price-go {
+    padding: 0.65rem 1.1rem;
+    background: var(--color-charcoal);
+    color: var(--color-cream);
+    font-family: var(--font-body);
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    border: none;
+    border-radius: 0;
+    cursor: pointer;
+    transition: background 0.18s;
+    flex-shrink: 0;
+  }
+
+  .toolbar__price-go:hover { background: var(--color-stone); }
+
+  /* ─── View Toggle ────────────────────── */
+  .toolbar__views {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .toolbar__view {
+    padding: 0.6rem 1.25rem;
+    color: var(--color-slate);
+    border-radius: 0;
+    transition: all 0.18s;
+    border: 1.5px solid var(--color-cream-dark);
+    cursor: pointer;
+    background: transparent;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .toolbar__view:hover { color: var(--color-charcoal); border-color: var(--color-gold); }
+  .toolbar__view--active {
+    color: var(--color-charcoal);
+    background: var(--color-cream-dark);
+    border-color: var(--color-charcoal);
+  }
+
+  /* ─── Desktop refinements ────────────── */
+  @media (min-width: 768px) {
+    /* Show count + text, hide sheet chrome */
+    .toolbar__count {
+      display: block;
+      font-size: 0.72rem;
+      color: var(--color-charcoal-70);
+      white-space: nowrap;
+    }
+    .filter-toggle__text { display: inline; }
+    .toolbar__sheet-header { display: none; }
+
+    .filters-bar {
+      border-bottom: 1px solid var(--color-cream-dark);
+      padding: 0.75rem 0;
+      background: var(--color-cream);
+      position: sticky;
+      top: calc(var(--nav-height) - 1px);
+    }
+
+    .toolbar__categories {
+      gap: 0.25rem;
+      scroll-snap-type: none;
+      padding-right: 0;
+      justify-content: flex-start;
+    }
+    .toolbar__categories-wrap::after {
+      display: none;
+    }
+
+    .filter-btn {
+      padding: 0.45rem 1rem;
+      font-size: 0.68rem;
+      border: 1px solid transparent;
+    }
+    .filter-btn:hover {
+      color: var(--color-charcoal);
+    }
+    .filter-btn--active {
+      color: var(--color-charcoal);
+      border-color: var(--color-charcoal);
+    }
+
+    /* Desktop: pill button with text */
+    .toolbar__filter-toggle {
+      width: auto;
+      height: auto;
+      padding: 0.45rem 1rem;
+    }
+
+    /* Desktop: dropdown panel */
+    .toolbar__panel {
+      position: static;
+      border-radius: 0;
+      padding: 0;
+      box-shadow: none;
+      max-height: 0;
+      overflow: hidden;
+      background: transparent;
+      transition: max-height 0.3s ease, opacity 0.2s ease;
+      opacity: 0;
+    }
+    .toolbar__panel[hidden] {
+      display: block;
+      max-height: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .toolbar__panel.is-open {
+      max-height: 300px;
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .toolbar__panel-inner {
+      flex-direction: row;
+      flex-wrap: nowrap;
+      gap: 2rem;
+      padding: 1rem 0 0.25rem;
+      border-top: 1px solid var(--color-cream-dark);
+      margin-top: 0.75rem;
+    }
+
+    .toolbar__panel-count { display: none; }
+    .toolbar__panel-group { gap: 0.35rem; }
+
+
+    .toolbar__sort {
+      font-size: 0.78rem;
+      padding: 0.4rem 0.75rem;
+      border-radius: 100px;
+      border-width: 1px;
+      width: auto;
+    }
+
+    .toolbar__price-inputs input {
+      flex: none;
+      width: 72px;
+      padding: 0.4rem 0.5rem;
+      font-size: 1rem;
+      border-radius: 0;
+      border-width: 1px;
+    }
+
+    .toolbar__price-go {
+      padding: 0.4rem 0.75rem;
+      font-size: 0.72rem;
+      border-radius: 0;
+    }
+
+    .toolbar__views { gap: 0.25rem; }
+
+    .toolbar__view {
+      padding: 0.4rem;
+      font-size: 0.7rem;
+      border-radius: 0;
+      border-width: 1px;
+      gap: 0;
+    }
+
+    .toolbar__subcats-expand.is-open {
+      max-height: 200px;
+      overflow-y: visible;
+    }
+  }
+
+  /* ─── Filter toggle badge ───────────── */
+  .filter-toggle__badge {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    width: 16px;
+    height: 16px;
+    background: var(--color-charcoal);
+    color: var(--color-cream);
+    font-size: 0.55rem;
+    font-weight: 700;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+  }
+
+  /* ─── Active filter chips ──────────── */
+  .filter-chips {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0 0;
+    flex-wrap: wrap;
+  }
+
+  .filter-chips__list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.3rem 0.6rem;
+    font-size: 0.72rem;
+    font-weight: 500;
+    letter-spacing: 0.03em;
+    color: var(--color-charcoal);
+    background: var(--color-warm-white);
+    border: 1px solid var(--color-cream-dark);
+    border-radius: 100px;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+    white-space: nowrap;
+  }
+
+  .filter-chip:hover {
+    border-color: var(--color-gold);
+    background: rgba(255, 212, 0, 0.08);
+  }
+
+  .filter-chip__x {
+    font-size: 0.85em;
+    line-height: 1;
+    opacity: 0.5;
+    transition: opacity 0.15s;
+  }
+
+  .filter-chip:hover .filter-chip__x {
+    opacity: 1;
+  }
+
+  .filter-chips__clear {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--color-slate);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+    background: none;
+    border: none;
+    padding: 0.3rem 0;
+    transition: color 0.15s;
+    white-space: nowrap;
+  }
+
+  .filter-chips__clear:hover {
+    color: var(--color-charcoal);
+  }
+
+  @media (min-width: 768px) {
+    .filter-chip {
+      padding: 0.35rem 0.75rem;
+      font-size: 0.72rem;
+    }
+    :global(.toolbar__category-btn) {
+      padding: 0.4rem 0.75rem;
+      min-height: auto;
+      font-size: 0.78rem;
+    }
+    :global(.toolbar__category-list) {
+      gap: 0.5rem;
+    }
+  }
+
+  /* ─── Search Banner ────────────────────── */
+  .search-banner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    padding: 0.6rem 0 0;
+    font-size: 0.85rem;
+    color: var(--color-slate);
+  }
+
+  .search-banner__clear {
+    color: var(--color-gold);
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  /* ─── Grid / List views ───────────────── */
+  .shop-grid-section {
+    min-height: 400px;
+    /* content-visibility:auto removed — it can delay LCP when the grid is near the fold boundary,
+       causing the browser to skip rendering the first product image until scroll. */
+    /* Override .section's 6rem top padding — products should start close to the toolbar */
+    padding-top: var(--space-md) !important;
+    background: linear-gradient(to bottom, var(--color-cream, #faf8f5) 0%, #fff 120px);
+    /* Scroll anchoring: browser adjusts scroll position when content changes to prevent visual jumps */
+    overflow-anchor: auto;
+  }
+
+  /* Ensure product cards participate in scroll anchoring */
+  .product-card {
+    overflow-anchor: auto;
+  }
+
+  /* The load-more sentinel should not be an anchor point */
+  .load-more-wrap,
+  .load-more-sentinel {
+    overflow-anchor: none;
+  }
+
+  #shop-grid.view-list {
+    grid-template-columns: 1fr !important;
+  }
+
+  #shop-grid.view-list .product-card {
+    flex-direction: row;
+    max-height: 220px;
+  }
+
+  /* Container wraps the image link + overlay so overlay stays scoped to image area */
+  .product-card__image-container {
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* The <a> tag must have a defined height for absolutely-positioned images to fill */
+  .product-card__image {
+    display: block;
+    position: relative;
+    aspect-ratio: 1 / 1;
+    overflow: hidden;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  #shop-grid.view-list .product-card__image-container {
+    max-width: 220px;
+    flex-shrink: 0;
+  }
+
+  #shop-grid.view-list .product-card__image {
+    aspect-ratio: 1 / 1;
+    max-width: 220px;
+    flex-shrink: 0;
+  }
+
+  #shop-grid.view-list .product-card__info {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: var(--space-md) var(--space-lg);
+  }
+
+  /* ─── Card entrance animation ────────── */
+  .product-card {
+    opacity: 0;
+    transform: translateY(16px);
+    transition: opacity 0.45s var(--ease-out),
+                transform 0.45s var(--ease-out);
+  }
+
+  /* First row visible immediately — no blank flash on load.
+     Use :nth-child(… of .product-card) so the .grid-editorial
+     card doesn't consume a slot and throw off the count. */
+  .product-card:nth-child(-n+2 of .product-card) {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  @media (min-width: 768px) {
+    .product-card:nth-child(-n+6 of .product-card) {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .product-card.card-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .product-card {
+      opacity: 1;
+      transform: none;
+      transition: none;
+    }
+  }
+
+  /* ─── Skeleton loading shimmer ─────── */
+  .skeleton-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 1rem;
+  }
+
+  @media (min-width: 768px) {
+    .skeleton-grid { grid-template-columns: repeat(3, 1fr); gap: 1.25rem; }
+  }
+  @media (min-width: 1200px) {
+    .skeleton-grid { grid-template-columns: repeat(4, 1fr); gap: 1.5rem; }
+  }
+
+  .skeleton-card {
+    background: transparent;
+    overflow: hidden;
+  }
+
+  .skeleton-card__image {
+    aspect-ratio: 1;
+    background: linear-gradient(90deg, var(--color-cream-dark) 25%, var(--color-warm-white) 50%, var(--color-cream-dark) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.5s ease-in-out infinite;
+  }
+
+  .skeleton-card__info {
+    padding: 1rem;
+  }
+
+  .skeleton-card__line {
+    height: 12px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--color-cream-dark) 25%, var(--color-warm-white) 50%, var(--color-cream-dark) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.5s ease-in-out infinite;
+    margin-bottom: 0.5rem;
+  }
+
+  .skeleton-card__line:nth-child(1) { width: 40%; height: 8px; }
+  .skeleton-card__line:nth-child(2) { width: 80%; }
+  .skeleton-card__line:nth-child(3) { width: 35%; }
+
+  @keyframes shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+
+  /* ─── Enhanced Product Card ───────────── */
+  .product-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    background: transparent;
+    overflow: hidden;
+    contain: layout style paint;
+  }
+
+  /* Paginated cards: display:none removes from layout + render tree
+     No !important needed - specificity is sufficient */
+  .product-card--paginated {
+    display: none;
+  }
+
+  /* content-visibility:auto for visible cards - browser skips rendering
+     of off-screen cards automatically while preserving scroll behavior */
+  .product-card:not(.product-card--paginated) {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 380px;
+  }
+
+  .product-card__img-primary,
+  .product-card__img-hover {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .product-card__img-hover {
+    display: none;
+  }
+
+
+  .product-card__type {
+    font-size: 0.65rem;
+    font-weight: 500;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--color-slate);
+    display: block;
+    margin-bottom: 0;
+    min-height: 0.65rem; /* reserve space even when empty via ::before */
+  }
+
+  .product-card__info {
+    padding: 0.75rem 0.1rem 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    flex: 1;
+    background: transparent;
+  }
+
+  .product-card__title {
+    font-family: var(--font-display);
+    font-size: 0.92rem;
+    font-weight: 400;
+    line-height: 1.35;
+    color: var(--color-charcoal);
+    text-decoration: none;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    margin: 0.1rem 0 0.15rem;
+    min-height: calc(2 * 0.92rem * 1.35); /* exactly 2 lines reserved */
+    transition: color 0.2s;
+    padding: 0.15rem 0;
+  }
+
+  .product-card__title:hover {
+    color: var(--color-stone);
+  }
+
+  .product-card__pricing {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-height: 1.1rem; /* consistent height whether or not compare price shown */
+    flex-wrap: wrap;
+    margin-top: auto;
+  }
+
+  .product-card__price {
+    font-size: 0.85rem;
+    font-weight: 500;
+    color: var(--color-charcoal);
+    letter-spacing: 0.01em;
+  }
+
+  .product-card__price--sale {
+    color: var(--color-charcoal);
+    font-weight: 600;
+  }
+
+  .product-card__price--compare {
+    font-size: 0.8rem;
+    color: var(--color-stone);
+    text-decoration: line-through;
+  }
+
+  /* No-image placeholder uses cream bg, not white */
+  .product-card__image-ph {
+    position: absolute;
+    inset: 0;
+    background: var(--color-cream-dark);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--color-stone);
+  }
+
+
+
+
+
+  /* ─── Infinite Scroll ──────────────────── */
+  .load-more-wrap {
+    text-align: center;
+    margin-top: var(--space-xl);
+  }
+
+  .load-more-sentinel {
+    height: 1px;
+  }
+
+  .load-more-count {
+    font-size: 0.78rem;
+    color: var(--color-slate);
+    margin-top: 0.75rem;
+  }
+
+  .load-more-end {
+    text-align: center;
+    font-size: 0.78rem;
+    color: var(--color-stone);
+    margin-top: var(--space-md);
+    padding-bottom: var(--space-sm);
+  }
+
+  /* ─── Search: help pages and narrowing by kind ─── */
+  .search-extras {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+  }
+  .search-extras[hidden], .search-kinds[hidden] { display: none; }
+
+  .search-pages { display: flex; flex-direction: column; gap: 0.6rem; }
+  .search-pages:empty { display: none; }
+  .search-pages :global(.search-page) {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    max-width: 560px;
+    padding: 0.95rem 1.15rem;
+    background: var(--color-warm-white);
+    border: 1px solid var(--color-cream-dark);
+    border-radius: 10px;
+    color: var(--color-charcoal);
+    text-decoration: none;
+    transition: border-color 0.15s;
+  }
+  .search-pages :global(.search-page:hover) { border-color: var(--color-stone); }
+  .search-pages :global(.search-page:focus-visible) { outline: 2px solid var(--color-charcoal); outline-offset: 2px; }
+  .search-pages :global(.search-page__body) { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
+  .search-pages :global(.search-page__title) { font-weight: 600; color: var(--color-link); }
+  .search-pages :global(.search-page__blurb) { font-size: 0.88rem; color: var(--color-slate); }
+  .search-pages :global(.search-page svg) { flex-shrink: 0; color: var(--color-link); }
+
+  .search-kinds { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .search-kinds :global(.search-kind) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-height: 40px;
+    padding: 0 1rem;
+    background: var(--color-warm-white);
+    border: 1px solid var(--color-cream-dark);
+    border-radius: 100px;
+    color: var(--color-charcoal);
+    font-family: inherit;
+    font-size: 0.86rem;
+    cursor: pointer;
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .search-kinds :global(.search-kind:hover) { border-color: var(--color-stone); }
+  .search-kinds :global(.search-kind:focus-visible) { outline: 2px solid var(--color-charcoal); outline-offset: 2px; }
+  .search-kinds :global(.search-kind[aria-pressed="true"]) {
+    background: var(--color-charcoal);
+    border-color: var(--color-charcoal);
+    color: #fff;
+  }
+  .search-kinds :global(.search-kind__n) { color: var(--color-stone); font-variant-numeric: tabular-nums; }
+  .search-kinds :global(.search-kind[aria-pressed="true"] .search-kind__n) { color: #dcd7cf; }
+  @media (pointer: coarse) {
+    .search-kinds :global(.search-kind) { min-height: 44px; }
+  }
+
+  /* ─── No Results ───────────────────────── */
+  .no-results {
+    text-align: center;
+    padding: var(--space-3xl) var(--space-md) var(--space-2xl);
+    max-width: 480px;
+    margin: 0 auto;
+    animation: noResultsFadeIn 0.4s ease-out both;
+  }
+  @keyframes noResultsFadeIn {
+    from { opacity: 0; transform: translateY(12px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .no-results__illus {
+    margin-bottom: 1.25rem;
+  }
+  .no-results__svg {
+    animation: noResultsPulse 2.5s ease-in-out infinite;
+  }
+  @keyframes noResultsPulse {
+    0%, 100% { opacity: 1; }
+    50%      { opacity: 0.55; }
+  }
+  .no-results__heading {
+    font-size: 1.25rem;
+    font-weight: 500;
+    color: var(--color-charcoal);
+    margin-bottom: 0.5rem;
+    line-height: 1.4;
+  }
+  .no-results__heading span {
+    font-style: italic;
+    color: var(--color-stone);
+  }
+  .no-results__sub {
+    color: var(--color-stone);
+    font-size: 0.92rem;
+    margin-bottom: 1.5rem;
+    line-height: 1.5;
+  }
+  .no-results__actions {
+    margin-bottom: 2rem;
+  }
+  .no-results__actions .btn--primary {
+    background: var(--color-charcoal);
+    color: #fff;
+    border: none;
+    padding: 0.7rem 2rem;
+    font-size: 0.88rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  .no-results__actions .btn--primary:hover {
+    background: var(--color-slate);
+  }
+  .no-results__suggestions {
+    margin-bottom: 1.75rem;
+  }
+  .no-results__help {
+    margin: 0;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--color-cream-dark);
+    font-size: 0.92rem;
+    line-height: 1.6;
+    color: var(--color-slate);
+  }
+  .no-results__help[hidden] { display: none; }
+  .no-results__help a,
+  .no-results__chat {
+    color: var(--color-link);
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .no-results__chat {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    cursor: pointer;
+  }
+  .no-results__suggestions-label {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--color-stone);
+    margin-bottom: 0.75rem;
+  }
+  .no-results__suggestion-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    justify-content: center;
+  }
+  .no-results__suggestion-pills :global(.no-results__pill) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 40px;
+    text-decoration: none;
+    font-family: inherit;
+    background: var(--color-cream);
+    border: 1px solid var(--color-cream-dark);
+    color: var(--color-charcoal);
+    padding: 0.4rem 1rem;
+    font-size: 0.82rem;
+    border-radius: 100px;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+    white-space: nowrap;
+  }
+  .no-results__suggestion-pills :global(.no-results__pill:hover) {
+    background: var(--color-cream-dark);
+    border-color: var(--color-stone);
+  }
+  .no-results__suggestion-pills :global(.no-results__pill-n) { color: var(--color-slate); font-variant-numeric: tabular-nums; }
+
+
+  /* ─── Placeholder ─────────────────────── */
+  .shop-placeholder {
+    text-align: center;
+    padding: var(--space-2xl) var(--space-md);
+    max-width: 600px;
+    margin: 0 auto;
+  }
+
+  .shop-placeholder__icon { font-size: 3rem; margin-bottom: var(--space-sm); }
+  .shop-placeholder h3 { margin-bottom: 0.75rem; }
+
+  .shop-placeholder code {
+    background: var(--color-cream-dark);
+    padding: 0.15rem 0.5rem;
+    font-size: 0.85em;
+    border-radius: 3px;
+  }
+
+  .shop-placeholder__steps {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-top: var(--space-md);
+    text-align: left;
+    max-width: 450px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .shop-placeholder__step {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 0.9rem;
+    color: var(--color-slate);
+  }
+
+  .shop-placeholder__step-num {
+    width: 28px;
+    height: 28px;
+    background: var(--color-gold);
+    color: var(--color-charcoal);
+    font-size: 0.75rem;
+    font-weight: 700;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  /* ─── Editorial Card in Grid ────────── */
+  .grid-editorial {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    background: #fff;
+    border: 1px solid var(--color-cream-dark);
+    border-radius: 0;
+    padding: 2rem 1.25rem;
+    aspect-ratio: auto;
+    min-height: 100%;
+  }
+
+  .grid-editorial__inner {
+    max-width: 280px;
+  }
+
+  .grid-editorial__label {
+    font-family: var(--font-body);
+    font-size: 0.6rem;
+    font-weight: 600;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--color-slate);
+    display: block;
+    margin-bottom: 0.6rem;
+  }
+
+  .grid-editorial__text {
+    font-family: var(--font-display);
+    font-size: 0.95rem;
+    font-weight: 400;
+    line-height: 1.5;
+    color: var(--color-charcoal);
+    max-width: none;
+    margin: 0;
+  }
+
+  .grid-editorial__text strong {
+    font-weight: 500;
+  }
+
+  .grid-editorial__link {
+    display: inline-block;
+    margin-top: 0.85rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--color-charcoal);
+    text-decoration: none;
+    border-bottom: 1px solid var(--color-charcoal);
+    padding-bottom: 2px;
+    transition: color 0.2s, border-color 0.2s;
+  }
+
+  .grid-editorial__link:hover {
+    color: var(--color-stone);
+    border-color: var(--color-stone);
+  }
+
+  /* ─── Mission reminder ────────────────── */
+  .mission-reminder {
+    padding: var(--space-xl) 0 var(--space-lg);
+  }
+
+  .mission-reminder .container {
+    border-top: 1px solid var(--color-cream-dark);
+    padding-top: var(--space-lg);
+  }
+
+  .mission-reminder__text {
+    text-align: center;
+    font-size: 0.85rem;
+    color: var(--color-stone);
+    max-width: 520px;
+    margin: 0 auto;
+    line-height: 1.6;
+  }
+
+  .mission-reminder__text strong {
+    color: var(--color-charcoal);
+    font-weight: 500;
+  }
+
+  .mission-reminder__text a {
+    color: var(--color-charcoal);
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: var(--color-cream-dark);
+    transition: text-decoration-color 0.2s;
+  }
+
+  .mission-reminder__text a:hover {
+    text-decoration-color: var(--color-charcoal);
+  }
+
+  .mission-reminder__sun { display: none; }
+
+  @media (max-width: 768px) {
+    #shop-grid.view-list .product-card { flex-direction: column; max-height: none; }
+    #shop-grid.view-list .product-card__image { max-width: none; }
+  }
+</style>
+
+<script>
+  import { navigate } from 'astro:transitions/client';
+  import { loadSearchIndex } from '@/lib/search/client';
+  import { popular, results as searchFor } from '@/lib/search/complete.mjs';
+  import { KINDS } from '@/lib/search/lexicon.mjs';
+  import { logSearch } from '@/lib/search/memory';
+
+  type Found = ReturnType<typeof searchFor>;
+
+  let _shopAc: AbortController | null = null;
+  document.addEventListener('astro:before-swap', () => {
+    _shopAc?.abort();
+    _shopAc = null;
+  });
+
+  document.addEventListener('astro:page-load', () => {
+  _shopAc?.abort();
+  _shopAc = null;
+  if (!document.getElementById('shop-grid')) return;
+
+  _shopAc = new AbortController();
+  const { signal } = _shopAc;
+
+  // ─── DOM refs ──────────────────────────────────
+  const grid = document.getElementById('shop-grid');
+  const sortSelect = (document.getElementById('sort-select') as HTMLSelectElement | null)!;
+  const viewBtns = document.querySelectorAll('.toolbar__view');
+  const countEl = document.getElementById('product-count');
+  const panelCountEl = document.getElementById('panel-product-count');
+  const loadMoreWrap = document.getElementById('load-more-wrap');
+  const loadMoreCount = document.getElementById('load-more-count');
+  const loadMoreEnd = document.getElementById('load-more-end');
+  const noResults = document.getElementById('no-results');
+  const noResultsClear = document.getElementById('no-results-clear');
+  const noResultsQuery = document.getElementById('no-results-query');
+  const noResultsSub = document.getElementById('no-results-sub');
+  const noResultsSuggestions = document.getElementById('no-results-suggestions');
+  const noResultsPills = document.getElementById('no-results-pills');
+  const searchBanner = document.getElementById('search-banner');
+  const searchBannerText = document.getElementById('search-banner-text');
+  const searchClear = document.getElementById('search-clear');
+  const filterChips = document.getElementById('filter-chips');
+  const filterChipsList = document.getElementById('filter-chips-list');
+  const filterChipsClear = document.getElementById('filter-chips-clear');
+  const filterBadge = document.getElementById('filter-badge');
+
+  // ─── Debounce helper ────────────────────────────
+  let _applyTimer: ReturnType<typeof setTimeout>;
+  let _isInitialRender = true;
+  let _needsEditorialReposition = true; // Set to false only for pagination-only calls
+  function applyAllDebounced() {
+    clearTimeout(_applyTimer);
+    _applyTimer = setTimeout(applyAll, 60);
+  }
+
+  // ─── Filter & Sort panel toggle ───────────────
+  const filterToggle = document.getElementById('filter-toggle');
+  const filterPanel = document.getElementById('filter-panel');
+
+  function openFilterPanel() {
+    filterPanel?.classList.add('is-open');
+    filterToggle?.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeFilterPanel() {
+    filterPanel?.classList.remove('is-open');
+    filterToggle?.setAttribute('aria-expanded', 'false');
+  }
+
+  filterToggle?.addEventListener('click', () => {
+    filterPanel?.classList.contains('is-open') ? closeFilterPanel() : openFilterPanel();
+  });
+
+
+  // Close on Escape (filter panel + subcats)
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (filterPanel?.classList.contains('is-open')) closeFilterPanel();
+      if (document.getElementById('subcats-expand')?.classList.contains('is-open')) {
+        closeSubcatsExpand();
+      }
+    }
+  }, { signal });
+
+  // Close subcats + filter panel on scroll (elite UX)
+  let scrollCloseRaf = 0;
+  window.addEventListener('scroll', () => {
+    if (scrollCloseRaf) return;
+    scrollCloseRaf = requestAnimationFrame(() => {
+      if (document.getElementById('subcats-expand')?.classList.contains('is-open')) {
+        closeSubcatsExpand();
+      }
+      if (filterPanel?.classList.contains('is-open')) closeFilterPanel();
+      scrollCloseRaf = 0;
+    });
+  }, { passive: true, signal });
+
+  // Close subcats on click outside
+  document.addEventListener('click', (e) => {
+    const subcatsEl = document.getElementById('subcats-expand');
+    if (!subcatsEl?.classList.contains('is-open')) return;
+    const target = e.target as HTMLElement;
+    const isInsideSubcats = subcatsEl.contains(target);
+    const isMoreBtn = target.closest('.filter-btn--more');
+    if (!isInsideSubcats && !isMoreBtn) {
+      closeSubcatsExpand();
+    }
+  }, { signal });
+
+  let activeSearch = '';
+  // A search's results, from the same engine as the search box (src/lib/search): each piece's
+  // place in the ranking, and the kinds it is, for the chips that narrow the results.
+  let searchRank: Map<string, number> | null = null;
+  let searchKinds = new Map<string, Set<string>>();
+  let searchFound: Found | null = null;
+  let popularSearches: Array<{ text: string; label: string; count: number }> = [];
+  let activeKind = '';
+  const lockedCollection = grid?.dataset.lockedCollection || '';
+  const defaultHeading = grid?.dataset.defaultHeading || 'The Collection';
+  let activeCollection = lockedCollection;
+  let activeSale = false;
+  let priceMin = 0;
+  let priceMax = Infinity;
+  let activeView = 'grid';
+  let visiblePage = 0;
+  const PAGE_SIZE = 12;
+
+  // ─── URL sync — encode all filter state ──────
+  function syncURL() {
+    const params = new URLSearchParams();
+    if (activeCollection && !lockedCollection) params.set('collection', activeCollection);
+    if (activeProductType) params.set('type', activeProductType);
+    if (activeSearch) params.set('q', activeSearch);
+    if (priceMin > 0) params.set('pmin', String(priceMin));
+    if (priceMax < Infinity) params.set('pmax', String(priceMax));
+    if (sortSelect?.value && sortSelect.value !== 'best-selling' && sortSelect.value !== 'relevance') params.set('sort', sortSelect.value);
+    if (activeSale) params.set('sale', 'true');
+    if (activeView !== 'grid') params.set('view', activeView);
+    const qs = params.toString();
+    const basePath = lockedCollection ? window.location.pathname : '/shop/';
+    const url = qs ? `${basePath}?${qs}` : basePath;
+    window.history.replaceState({}, '', url);
+  }
+
+  // ─── Filter chips — show active filters as removable pills ──
+  function renderChips() {
+    if (!filterChipsList || !filterChips) return;
+    filterChipsList.innerHTML = '';
+    const chips: { label: string; action: () => void }[] = [];
+
+    if (activeCollection && !lockedCollection) {
+      const titles = (window as any).__collectionTitles || {};
+      const name = activeCollection === 'new-arrivals' ? 'New Arrivals' : (titles[activeCollection] || activeCollection.split('-').map((w: string) => w.charAt(0).toUpperCase() + w.slice(1)).join(' '));
+      chips.push({ label: name, action: () => {
+        activeCollection = '';
+        const shopTitle = document.getElementById('shop-title');
+        const clearLink = document.getElementById('shop-clear-collection');
+        if (shopTitle) shopTitle.textContent = defaultHeading;
+        if (clearLink) clearLink.style.display = 'none';
+        if (searchBanner) searchBanner.style.display = 'none';
+        visiblePage = 0;
+        applyAll();
+      }});
+    }
+
+    if (activeProductType) {
+      chips.push({ label: activeProductType, action: () => {
+        activeProductType = '';
+        syncPillBarState();
+        syncPanelCategoryState();
+        if (searchBanner && !activeCollection) searchBanner.style.display = 'none';
+        visiblePage = 0;
+        applyAll();
+      }});
+    }
+
+    if (priceMin > 0 || priceMax < Infinity) {
+      const minStr = priceMin > 0 ? `$${priceMin}` : '$0';
+      const maxStr = priceMax < Infinity ? `$${priceMax}` : '+';
+      chips.push({ label: `${minStr}–${maxStr}`, action: () => {
+        priceMin = 0;
+        priceMax = Infinity;
+        if (priceMinInput) priceMinInput.value = '';
+        if (priceMaxInput) priceMaxInput.value = '';
+        visiblePage = 0;
+        applyAll();
+      }});
+    }
+
+    if (sortSelect?.value && sortSelect.value !== 'best-selling' && sortSelect.value !== 'relevance') {
+      const sortLabels: Record<string, string> = {
+        'price-asc': 'Price: Low → High',
+        'price-desc': 'Price: High → Low',
+        'title-asc': 'A to Z',
+        'newest': 'Newest',
+      };
+      chips.push({ label: sortLabels[sortSelect.value] || sortSelect.value, action: () => {
+        sortSelect.value = 'best-selling';
+        sortSelect.dispatchEvent(new Event('change'));
+      }});
+    }
+
+    if (activeSale) {
+      chips.push({ label: 'On Sale', action: () => {
+        activeSale = false;
+        visiblePage = 0;
+        applyAll();
+      }});
+    }
+
+    if (activeSearch) {
+      chips.push({ label: `"${activeSearch}"`, action: () => {
+        clearSearch();
+        visiblePage = 0;
+        applyAll();
+      }});
+    }
+
+    for (const chip of chips) {
+      const btn = document.createElement('button');
+      btn.className = 'filter-chip';
+      // Labels come from the URL (a search, a collection): text, never HTML.
+      btn.textContent = `${chip.label} `;
+      const x = document.createElement('span');
+      x.className = 'filter-chip__x';
+      x.setAttribute('aria-hidden', 'true');
+      x.textContent = '×';
+      btn.appendChild(x);
+      btn.addEventListener('click', chip.action);
+      filterChipsList.appendChild(btn);
+    }
+
+    filterChips.style.display = chips.length > 0 ? '' : 'none';
+
+    // Update badge count on Filter & Sort toggle
+    const activeCount = chips.length;
+    if (filterBadge) {
+      filterBadge.textContent = String(activeCount);
+      filterBadge.style.display = activeCount > 0 ? 'flex' : 'none';
+    }
+  }
+
+  // ─── Update counts on category pills ─────────
+
+  // ─── Collection + Product Type filter from URL ─────────────
+  const urlParams = new URLSearchParams(window.location.search);
+  const collectionParam = urlParams.get('collection') || '';
+  const productTypeParam = urlParams.get('type') || '';
+  let activeProductType = productTypeParam;
+  const shopTitle = document.getElementById('shop-title');
+  const clearCollectionLink = document.getElementById('shop-clear-collection');
+  const titles = (window as any).__collectionTitles || {};
+  const enabledCollections: string[] = (window as any).__ENABLED_COLLECTIONS || [];
+  const isKnownCollection = (handle: string) =>
+    handle === 'new-arrivals' || enabledCollections.includes(handle);
+
+  if (!lockedCollection && collectionParam && isKnownCollection(collectionParam)) {
+    activeCollection = collectionParam;
+    const collectionTitle = collectionParam === 'new-arrivals' ? 'New Arrivals' : (titles[collectionParam] || collectionParam.split('-').map((w: string) => w.charAt(0).toUpperCase() + w.slice(1)).join(' '));
+    if (shopTitle) shopTitle.textContent = collectionTitle;
+    if (clearCollectionLink) clearCollectionLink.style.display = '';
+    // Show collection context in the toolbar
+    if (searchBanner) searchBanner.style.display = '';
+    const viewingText = productTypeParam ? `${collectionTitle} > ${productTypeParam}` : collectionTitle;
+    if (searchBannerText) searchBannerText.textContent = `Viewing: ${viewingText}`;
+    if (searchClear) searchClear.textContent = 'View all products';
+  } else if (!lockedCollection && productTypeParam) {
+    // Product type without collection — title-case it
+    const typeTitle = productTypeParam.split(' ').map((w: string) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+    if (shopTitle) shopTitle.textContent = typeTitle;
+    if (clearCollectionLink) clearCollectionLink.style.display = '';
+  }
+
+  // ─── Build subcategory pills from taxonomy ─────────────
+  const subcatMap: Record<string, string[]> = (window as any).__collectionSubcategories || {};
+  const categoryNavWrap = document.getElementById('category-nav-wrap');
+  const categoryNav = document.getElementById('category-nav');
+
+  function buildSubcategoryPills() {
+    if (!categoryNav) return;
+    // Clear existing pills except the "All" button, and always clear "+X more" slot first
+    const allBtn = categoryNav.querySelector('.filter-btn[data-filter="all"]');
+    categoryNav.innerHTML = '';
+    if (allBtn) categoryNav.appendChild(allBtn);
+    const moreBtnSlot = document.getElementById('more-btn-slot');
+    if (moreBtnSlot) moreBtnSlot.innerHTML = '';
+
+    // Get subcategories for the active collection — only show if more than 1
+    const allSubcats = activeCollection ? (subcatMap[activeCollection] || []) : [];
+    if (allSubcats.length <= 1) {
+      if (categoryNavWrap) categoryNavWrap.hidden = true;
+      return;
+    }
+    if (categoryNavWrap) categoryNavWrap.hidden = false;
+
+    // Count products per subcategory to pick the top 5 for pills
+    const cards = getCards();
+    const subcatCounts: Record<string, number> = {};
+    for (const card of cards) {
+      const collections = card.dataset.collections || '';
+      if (activeCollection && !collections.split(',').includes(activeCollection)) continue;
+      const category = card.getAttribute('data-category') || '';
+      if (category) subcatCounts[category] = (subcatCounts[category] || 0) + 1;
+    }
+    const topSubcats = [...allSubcats]
+      .sort((a, b) => (subcatCounts[b] || 0) - (subcatCounts[a] || 0))
+      .slice(0, 5);
+
+    // Copy Astro scoped attributes from existing button so scoped CSS applies
+    const scopeAttrs: string[] = [];
+    if (allBtn) {
+      for (const attr of Array.from(allBtn.attributes)) {
+        if (attr.name.startsWith('data-astro-cid-')) scopeAttrs.push(attr.name);
+      }
+    }
+
+    for (const subcat of topSubcats) {
+      const btn = document.createElement('button');
+      btn.className = 'filter-btn';
+      btn.dataset.subcat = subcat;
+      btn.textContent = subcat;
+      // Apply Astro scoped attributes
+      for (const attr of scopeAttrs) btn.setAttribute(attr, '');
+
+      btn.addEventListener('click', () => {
+        activeProductType = activeProductType === subcat ? '' : subcat;
+        visiblePage = 0;
+        // Sync active states
+        syncPillBarState();
+        syncPanelCategoryState();
+        applyAll();
+        // Scroll so product grid starts just below the sticky nav + toolbar
+        const grid = document.getElementById('shop-grid');
+        const bar = document.querySelector<HTMLElement>('.filters-bar');
+        if (grid && bar) {
+          const offset = grid.getBoundingClientRect().top + window.scrollY - bar.offsetHeight - parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--nav-height') || '0');
+          window.scrollTo({ top: offset, behavior: 'smooth' });
+        }
+      });
+
+      categoryNav.appendChild(btn);
+    }
+
+    // Add "+X more" pill if there are more subcats than shown
+    const remainingCount = allSubcats.length - topSubcats.length;
+    if (remainingCount > 0 && moreBtnSlot) {
+      const moreBtn = document.createElement('button');
+      moreBtn.className = 'filter-btn filter-btn--more';
+      moreBtn.textContent = `+${remainingCount} more`;
+      moreBtn.setAttribute('aria-expanded', 'false');
+      moreBtn.setAttribute('aria-controls', 'subcats-expand');
+      moreBtn.setAttribute('aria-label', `Show ${remainingCount} more categories`);
+      for (const attr of scopeAttrs) moreBtn.setAttribute(attr, '');
+      moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleSubcatsExpand();
+      });
+      moreBtnSlot.appendChild(moreBtn);
+    }
+
+    // Update "All" button click
+    const newAllBtn = categoryNav.querySelector('.filter-btn[data-filter="all"]');
+    newAllBtn?.addEventListener('click', () => {
+      activeProductType = '';
+      visiblePage = 0;
+      syncPillBarState();
+      syncPanelCategoryState();
+      applyAll();
+    });
+
+    // Set active state from URL
+    syncPillBarState();
+  }
+
+  // ─── Expandable subcategory row ─────────
+  const subcatsExpand = document.getElementById('subcats-expand');
+  const panelCategoryList = document.getElementById('panel-category-list');
+
+  function openSubcatsExpand() {
+    if (!subcatsExpand) return;
+    subcatsExpand.classList.add('is-open');
+    const moreBtn = document.getElementById('more-btn-slot')?.querySelector('.filter-btn--more');
+    if (moreBtn) {
+      moreBtn.setAttribute('aria-expanded', 'true');
+      moreBtn.classList.add('filter-btn--more--open');
+    }
+  }
+
+  function closeSubcatsExpand() {
+    if (!subcatsExpand) return;
+    subcatsExpand.classList.remove('is-open');
+    const moreBtn = document.getElementById('more-btn-slot')?.querySelector('.filter-btn--more');
+    if (moreBtn) {
+      moreBtn.setAttribute('aria-expanded', 'false');
+      moreBtn.classList.remove('filter-btn--more--open');
+    }
+  }
+
+  function toggleSubcatsExpand() {
+    if (!subcatsExpand) return;
+    subcatsExpand.classList.contains('is-open') ? closeSubcatsExpand() : openSubcatsExpand();
+  }
+
+  function syncPillBarState() {
+    if (!categoryNav) return;
+    categoryNav.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('filter-btn--active'));
+    // Also clear moreBtn active state (it's outside categoryNav now)
+    const moreBtn = document.getElementById('more-btn-slot')?.querySelector('.filter-btn--more');
+    moreBtn?.classList.remove('filter-btn--active');
+
+    if (!activeProductType) {
+      categoryNav.querySelector('.filter-btn[data-filter="all"]')?.classList.add('filter-btn--active');
+      return;
+    }
+    // Try to highlight matching pill
+    const pillMatch = categoryNav.querySelector(`.filter-btn[data-subcat="${CSS.escape(activeProductType)}"]`);
+    if (pillMatch) {
+      pillMatch.classList.add('filter-btn--active');
+    } else {
+      // Non-top-5 subcat: highlight the "+X more" pill
+      if (moreBtn) moreBtn.classList.add('filter-btn--active');
+    }
+  }
+
+  function syncPanelCategoryState() {
+    if (!panelCategoryList) return;
+    panelCategoryList.querySelectorAll('.toolbar__category-btn').forEach(b => {
+      const isActive = b.textContent === activeProductType;
+      b.classList.toggle('toolbar__category-btn--active', isActive);
+    });
+  }
+
+  function buildPanelCategories() {
+    if (!panelCategoryList) return;
+    panelCategoryList.innerHTML = '';
+    // Close the expand row when rebuilding
+    closeSubcatsExpand();
+
+    const allSubcats = activeCollection ? (subcatMap[activeCollection] || []) : [];
+    if (allSubcats.length <= 1) return;
+
+    // Sort alphabetically for the full list
+    const sorted = [...allSubcats].sort((a, b) => a.localeCompare(b));
+
+    for (const subcat of sorted) {
+      const btn = document.createElement('button');
+      btn.className = 'toolbar__category-btn' + (activeProductType === subcat ? ' toolbar__category-btn--active' : '');
+      btn.textContent = subcat;
+      btn.addEventListener('click', () => {
+        activeProductType = activeProductType === subcat ? '' : subcat;
+        visiblePage = 0;
+        // Sync pill bar active state
+        syncPillBarState();
+        // Sync panel button active states
+        panelCategoryList.querySelectorAll('.toolbar__category-btn').forEach(b => b.classList.remove('toolbar__category-btn--active'));
+        if (activeProductType) btn.classList.add('toolbar__category-btn--active');
+        // Close expand row and scroll to products
+        closeSubcatsExpand();
+        applyAll();
+        const gridEl = document.getElementById('shop-grid');
+        const barEl = document.querySelector<HTMLElement>('.filters-bar');
+        if (gridEl && barEl) {
+          const top = gridEl.getBoundingClientRect().top + window.scrollY - barEl.offsetHeight - parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--nav-height') || '0');
+          window.scrollTo({ top, behavior: 'smooth' });
+        }
+      });
+      panelCategoryList.appendChild(btn);
+    }
+  }
+
+  buildSubcategoryPills();
+  buildPanelCategories();
+
+  const priceMinInput = document.getElementById('price-min') as HTMLInputElement;
+  const priceMaxInput = document.getElementById('price-max') as HTMLInputElement;
+  const priceGoBtn = document.getElementById('price-go');
+
+  function getCards() {
+    return Array.from(grid?.querySelectorAll('.product-card') || []) as HTMLElement[];
+  }
+
+  // ─── Filtering + Search + Pagination ────────
+  function applyAll() {
+    const cards = getCards();
+    let matchCount = 0;
+    const matchingCards: HTMLElement[] = [];
+
+    cards.forEach(card => {
+      const type = card.getAttribute('data-type') || '';
+      const category = card.getAttribute('data-category') || '';
+      const title = (card.dataset.title || '').toLowerCase();
+      const tags = card.dataset.tags || '';
+      const handle = card.dataset.handle || '';
+      const desc = ((window as any).__productData?.[handle]?.d || '').toLowerCase().slice(0, 200);
+
+      const cardPrice = parseFloat(card.dataset.price || '0');
+      const collections = card.dataset.collections || '';
+      const isNewArrival = card.dataset.created ? (Date.now() - new Date(card.dataset.created).getTime()) < 30 * 24 * 60 * 60 * 1000 : false;
+      const matchesCollection = !activeCollection || (activeCollection === 'new-arrivals'
+        ? (isNewArrival && card.dataset.available !== 'false' && card.dataset.onSale !== 'true')
+        : collections.split(',').includes(activeCollection));
+      const matchesProductType = !activeProductType || category === activeProductType || type.toLowerCase() === activeProductType.toLowerCase();
+      const plain = activeSearch.toLowerCase();
+      const matchesSearch = !activeSearch || (searchRank
+        ? searchRank.has(handle) && (!activeKind || !!searchKinds.get(handle)?.has(activeKind))
+        // The index didn't load: the words, as the page found them before the search engine.
+        : title.includes(plain) || type.includes(plain) || category.toLowerCase().includes(plain) || tags.includes(plain) || desc.includes(plain));
+      const matchesPrice = cardPrice >= priceMin && cardPrice <= priceMax;
+      const matchesSale = !activeSale || (card.dataset.onSale === 'true' && parseInt(card.dataset.totalQty || '0') > 0);
+
+      if (matchesCollection && matchesProductType && matchesSearch && matchesPrice && matchesSale) {
+        matchingCards.push(card);
+        matchCount++;
+      } else {
+        // Filtered-out cards: remove from layout
+        card.classList.add('product-card--paginated');
+      }
+    });
+
+    // Paginate: show cards up to (visiblePage + 1) * PAGE_SIZE
+    const showCount = (visiblePage + 1) * PAGE_SIZE;
+    matchingCards.forEach((card, i) => {
+      if (i < showCount) {
+        card.classList.remove('product-card--paginated');
+      } else {
+        card.classList.add('product-card--paginated');
+      }
+    });
+
+    const shownCount = Math.min(showCount, matchCount);
+    const hasMore = matchCount > showCount;
+
+    // Update count
+    const countText = `${matchCount} product${matchCount !== 1 ? 's' : ''}`;
+    if (countEl) countEl.textContent = countText;
+    if (panelCountEl) panelCountEl.textContent = countText;
+
+    // Infinite scroll visibility
+    if (loadMoreWrap) {
+      loadMoreWrap.style.display = hasMore ? '' : 'none';
+    }
+    if (loadMoreCount) {
+      loadMoreCount.textContent = `Showing ${shownCount} of ${matchCount}`;
+    }
+    if (loadMoreEnd) {
+      loadMoreEnd.style.display = (!hasMore && matchCount > 0) ? '' : 'none';
+    }
+
+    // No results
+    if (noResults) {
+      const showEmpty = matchCount === 0;
+      noResults.style.display = showEmpty ? '' : 'none';
+      if (showEmpty) {
+        renderNoResults();
+      }
+    }
+    if (grid) grid.style.display = matchCount === 0 ? 'none' : '';
+
+    // Position editorial card among visible products
+    // Only reposition when filters change, NOT during pagination (infinite scroll)
+    const editorial = document.getElementById('grid-editorial') as HTMLElement;
+    if (editorial) {
+      const hideEditorial = activeSearch || activeSale;
+      if (hideEditorial) {
+        editorial.style.display = 'none';
+      } else if (_needsEditorialReposition) {
+        // Only reposition when filters changed, not on pagination
+        const visibleCards = matchingCards.filter(c => !c.classList.contains('product-card--paginated'));
+        if (visibleCards.length < 4) {
+          editorial.style.display = 'none';
+        } else {
+          // Fixed slot (5th position) so the card doesn't teleport on every
+          // filter change — a moving grid item reads as broken.
+          const slot = Math.min(4, visibleCards.length - 1);
+          grid!.insertBefore(editorial, visibleCards[slot]);
+          editorial.style.display = '';
+        }
+        _needsEditorialReposition = false;
+      } else {
+        // Pagination only: keep editorial visible but don't move it
+        editorial.style.display = '';
+      }
+    }
+    _isInitialRender = false;
+
+    // Update chips, badge, and URL
+    renderChips();
+    syncURL();
+
+    // Re-observe cards so newly-visible ones get the card-visible animation class
+    requestAnimationFrame(() => observeCards());
+  }
+
+  // ─── Search (/shop/?q=) ─────────────────────
+  const ARROW = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="13 6 19 12 13 18"/></svg>';
+
+  /** Adds text and nodes (Element.append's type clashes with the Workers types in this project). */
+  function put(parent: Node, ...parts: Array<Node | string>) {
+    for (const part of parts) parent.appendChild(typeof part === 'string' ? document.createTextNode(part) : part);
+  }
+  function strong(text: string) {
+    const b = document.createElement('strong');
+    b.textContent = text;
+    return b;
+  }
+
+  /** "Best match" is the order while searching; it goes away with the search. */
+  function relevanceSort(on: boolean) {
+    if (!sortSelect) return;
+    const existing = sortSelect.querySelector('option[value="relevance"]');
+    if (on && !existing) sortSelect.insertBefore(new Option('Best match', 'relevance'), sortSelect.firstChild);
+    if (!on && existing) {
+      if (sortSelect.value === 'relevance') sortSelect.value = 'best-selling';
+      existing.remove();
+    }
+  }
+
+  function orderByRank() {
+    if (!searchRank || !grid) return;
+    const rank = searchRank;
+    const place = (c: HTMLElement) => rank.get(c.dataset.handle || '') ?? Number.MAX_SAFE_INTEGER;
+    const cards = getCards();
+    cards.sort((a, b) => place(a) - place(b) || parseInt(a.dataset.idx || '0') - parseInt(b.dataset.idx || '0'));
+    cards.forEach((card) => grid.appendChild(card));
+  }
+
+  /** What the search was understood as, its help pages, and chips to narrow it by kind. */
+  function renderSearchContext(found: Found) {
+    const n = found.items.length;
+    const notice = document.getElementById('search-notice');
+    if (notice) {
+      notice.replaceChildren();
+      if (n && found.completed) put(notice, 'Showing results for ', strong(`“${found.completed}”`), '. ');
+      else if (n && found.query.corrected) put(notice, 'Showing results for ', strong(`“${found.query.corrected}”`), '. ');
+      if (n && found.relaxed.length) put(notice, 'Showing results without ', strong(found.relaxed.map((w) => `“${w}”`).join(', ')), '. ');
+      if (n && found.partial) put(notice, 'Nothing has everything you searched for, so these are the closest matches.');
+      notice.hidden = !notice.childNodes.length;
+    }
+
+    const pagesEl = document.getElementById('search-pages');
+    pagesEl?.replaceChildren();
+    for (const page of found.query.pages) {
+      const a = document.createElement('a');
+      a.className = 'search-page';
+      a.href = page.href;
+      const body = document.createElement('span');
+      body.className = 'search-page__body';
+      const title = document.createElement('span');
+      title.className = 'search-page__title';
+      title.textContent = page.title;
+      const blurb = document.createElement('span');
+      blurb.className = 'search-page__blurb';
+      blurb.textContent = page.blurb;
+      put(body, title, blurb);
+      put(a, body);
+      a.insertAdjacentHTML('beforeend', ARROW);
+      pagesEl?.appendChild(a);
+    }
+
+    // Kinds that narrow: found on two pieces or more, and not on every one.
+    const kindsEl = document.getElementById('search-kinds');
+    const counts = new Map<string, number>();
+    for (const { item } of found.items) for (const id of item.kinds.keys()) counts.set(id, (counts.get(id) ?? 0) + 1);
+    const chips = KINDS
+      .filter((k) => k.id !== 'chair' && (counts.get(k.id) ?? 0) >= 2 && (counts.get(k.id) ?? 0) < n)
+      .sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0))
+      .slice(0, 6);
+    kindsEl?.replaceChildren();
+    const showChips = !!kindsEl && chips.length >= 2 && n >= 8;
+    if (kindsEl && showChips) {
+      for (const k of chips) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'search-kind';
+        b.dataset.kind = k.id;
+        b.setAttribute('aria-pressed', String(activeKind === k.id));
+        const count = document.createElement('span');
+        count.className = 'search-kind__n';
+        count.textContent = String(counts.get(k.id));
+        put(b, k.label, count);
+        b.addEventListener('click', () => {
+          activeKind = activeKind === k.id ? '' : k.id;
+          kindsEl.querySelectorAll('.search-kind').forEach((x) => x.setAttribute('aria-pressed', String((x as HTMLElement).dataset.kind === activeKind)));
+          visiblePage = 0;
+          applyAll();
+        });
+        kindsEl.appendChild(b);
+      }
+    }
+    if (kindsEl) kindsEl.hidden = !showChips;
+    const extras = document.getElementById('search-extras');
+    if (extras) extras.hidden = !found.query.pages.length && !showChips;
+  }
+
+  /** The empty page: never a dead end (Baymard): what the store has now, and people to ask. */
+  function renderNoResults() {
+    const heading = noResults?.querySelector('.no-results__heading') as HTMLElement | null;
+    const help = document.getElementById('no-results-help');
+    const label = document.getElementById('no-results-suggestions-label');
+    if (help) help.hidden = !activeSearch;
+    if (noResultsPills) noResultsPills.replaceChildren();
+    if (!activeSearch) {
+      const hasExtraFilters = Boolean(
+        activeProductType ||
+        activeSale ||
+        priceMin > 0 ||
+        priceMax < Infinity ||
+        (!lockedCollection && activeCollection),
+      );
+      if (noResultsClear) {
+        if (lockedCollection && !hasExtraFilters) {
+          noResultsClear.textContent = 'Browse all products';
+          noResultsClear.dataset.mode = 'shop-all';
+        } else {
+          noResultsClear.textContent = lockedCollection ? 'Clear filters' : 'Browse all products';
+          noResultsClear.dataset.mode = 'all';
+        }
+      }
+      if (heading) heading.textContent = 'No products found';
+      if (noResultsSub) {
+        noResultsSub.textContent = hasExtraFilters
+          ? 'No products match your current filters.'
+          : 'No pieces are listed in this category right now. Browse all showroom pieces or call 678.888.5140.';
+      }
+      if (noResultsSuggestions) noResultsSuggestions.style.display = 'none';
+      return;
+    }
+    const filtered = !!searchRank?.size; // the search found pieces; the filters hid them all
+    const hasPages = !!searchFound?.query.pages.length;
+    if (heading) {
+      heading.replaceChildren();
+      const quoted = document.createElement('span');
+      quoted.textContent = `“${activeSearch}”`;
+      if (filtered) put(heading, 'No ', quoted, ' results match these filters');
+      else put(heading, hasPages ? 'No pieces match ' : 'Nothing on the website matches ', quoted);
+    }
+    if (noResultsClear) {
+      noResultsClear.textContent = filtered ? 'Clear filters' : 'Browse all products';
+      noResultsClear.dataset.mode = filtered ? 'filters' : 'all';
+    }
+    if (noResultsSub) {
+      noResultsSub.textContent = filtered
+        ? `Clear the filters to see all ${searchRank!.size} results.`
+        : hasPages
+          ? 'The page above should help. Or start from what’s in the showroom now:'
+          : 'Not everything in the showroom is on the website. Start from what’s here now:';
+    }
+    const showPills = !filtered && popularSearches.length > 0;
+    if (label) label.textContent = 'Popular right now';
+    if (noResultsSuggestions) noResultsSuggestions.style.display = showPills ? '' : 'none';
+    if (showPills && noResultsPills) {
+      for (const p of popularSearches) {
+        const a = document.createElement('a');
+        a.className = 'no-results__pill';
+        a.href = `/shop/?q=${encodeURIComponent(p.text)}`;
+        const count = document.createElement('span');
+        count.className = 'no-results__pill-n';
+        count.textContent = String(p.count);
+        put(a, p.label, count);
+        noResultsPills.appendChild(a);
+      }
+    }
+  }
+
+  /** n: pieces found. pg: help pages shown ("delivery" shows the Visit page). */
+  function logSearchOnce(q: string, n: number, pg: number) {
+    try {
+      const key = `sr_logged:${q.toLowerCase()}`;
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, '1');
+    } catch { /* storage off: count it anyway */ }
+    logSearch({ e: 'search', q, n, pg, src: 'page' });
+  }
+
+  async function runSearch(q: string) {
+    const page = grid;
+    try {
+      const index = await loadSearchIndex();
+      if (!page?.isConnected || activeSearch !== q) return; // the shopper has moved on
+      const found = searchFor(index, q);
+      searchFound = found;
+      searchRank = new Map(found.items.map(({ item }, i) => [item.doc.h, i]));
+      searchKinds = new Map(found.items.map(({ item }) => [item.doc.h, new Set(item.kinds.keys())]));
+      popularSearches = popular(index, 6);
+      renderSearchContext(found);
+      logSearchOnce(q, found.items.length, found.query.pages.length);
+    } catch {
+      if (!page?.isConnected) return;
+      searchRank = null; // no index: the words, matched the way the page did before
+    }
+    if (sortSelect?.value === 'relevance') orderByRank();
+    delete document.documentElement.dataset.searching;
+    visiblePage = 0;
+    _needsEditorialReposition = true;
+    applyAll();
+  }
+
+  function clearSearch() {
+    activeSearch = '';
+    searchRank = null;
+    searchFound = null;
+    activeKind = '';
+    delete document.documentElement.dataset.searching;
+    const notice = document.getElementById('search-notice');
+    if (notice) notice.hidden = true;
+    const extras = document.getElementById('search-extras');
+    if (extras) extras.hidden = true;
+    const eyebrow = document.getElementById('shop-eyebrow');
+    if (eyebrow) eyebrow.hidden = true;
+    if (shopTitle && (!activeCollection || lockedCollection) && !activeSale && !activeProductType) shopTitle.textContent = defaultHeading;
+    // The cards were in the search's order: back to the shop's own.
+    if (sortSelect?.value === 'relevance') {
+      relevanceSort(false);
+      const cards = getCards();
+      cards.sort((a, b) => parseInt(a.dataset.idx || '0') - parseInt(b.dataset.idx || '0'));
+      cards.forEach((card) => grid?.appendChild(card));
+    }
+    relevanceSort(false);
+    // The header's boxes held the search; it's gone now.
+    for (const [box, clear] of [['nav-search-input', 'nav-search-clear'], ['mobile-topbar-search', 'mobile-search-clear']]) {
+      const input = document.getElementById(box) as HTMLInputElement | null;
+      if (input && document.activeElement !== input) {
+        input.value = '';
+        const x = document.getElementById(clear);
+        if (x) x.hidden = true;
+      }
+    }
+  }
+
+  /** The search stays; everything narrowing it goes (the empty page's "Clear filters"). */
+  function clearFiltersKeepSearch() {
+    activeCollection = lockedCollection;
+    activeProductType = '';
+    activeSale = false;
+    activeKind = '';
+    priceMin = 0;
+    priceMax = Infinity;
+    if (priceMinInput) priceMinInput.value = '';
+    if (priceMaxInput) priceMaxInput.value = '';
+    document.querySelectorAll('#search-kinds .search-kind').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+    buildSubcategoryPills();
+    buildPanelCategories();
+    if (shopTitle) shopTitle.textContent = `“${activeSearch}”`;
+    visiblePage = 0;
+    _needsEditorialReposition = true;
+    applyAll();
+  }
+
+  // A click on a result, counted with its place, for the admin's Search page.
+  grid?.addEventListener('click', (e) => {
+    if (!activeSearch || !searchRank) return;
+    const target = e.target as HTMLElement;
+    const card = target.closest<HTMLElement>('.product-card');
+    if (!card || !target.closest('a')) return;
+    const shown = getCards().filter((c) => !c.classList.contains('product-card--paginated'));
+    logSearch({ e: 'click', q: activeSearch, h: card.dataset.handle, p: shown.indexOf(card) + 1, src: 'page' });
+  });
+
+  document.getElementById('no-results-chat')?.addEventListener('click', () => {
+    document.getElementById('staci-toggle')?.click();
+  });
+
+  // ─── Category Filter (now handled by subcategory pills) ────
+
+  // ─── Price Range Filter ─────────────────────
+  function applyPriceFilter() {
+    const min = parseFloat(priceMinInput?.value || '0') || 0;
+    const max = parseFloat(priceMaxInput?.value || '') || Infinity;
+    priceMin = min;
+    priceMax = max;
+    visiblePage = 0;
+    applyAllDebounced();
+  }
+
+  priceGoBtn?.addEventListener('click', applyPriceFilter);
+  priceMinInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyPriceFilter(); });
+  priceMaxInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyPriceFilter(); });
+
+  // ─── Sort ───────────────────────────────────
+  sortSelect?.addEventListener('change', () => {
+    const cards = getCards();
+    const sortBy = sortSelect.value;
+    if (sortBy === 'relevance') {
+      orderByRank();
+      applyAll();
+      return;
+    }
+
+    cards.sort((a, b) => {
+      // Always push sold-out items to the bottom
+      const availA = a.dataset.available !== 'false' ? 1 : 0;
+      const availB = b.dataset.available !== 'false' ? 1 : 0;
+      if (availA !== availB) return availB - availA;
+
+      const priceA = parseFloat(a.dataset.price || '0');
+      const priceB = parseFloat(b.dataset.price || '0');
+      const titleA = (a.dataset.title || '').toLowerCase();
+      const titleB = (b.dataset.title || '').toLowerCase();
+      const idxA = parseInt(a.dataset.idx || '0');
+      const idxB = parseInt(b.dataset.idx || '0');
+
+      switch (sortBy) {
+        case 'price-asc': return priceA - priceB;
+        case 'price-desc': return priceB - priceA;
+        case 'title-asc': return titleA.localeCompare(titleB);
+        case 'newest': {
+          const dateA = a.dataset.created || '';
+          const dateB = b.dataset.created || '';
+          // Newest first — reverse chronological
+          return dateB.localeCompare(dateA) || idxA - idxB;
+        }
+        default: return idxA - idxB;
+      }
+    });
+
+    cards.forEach(card => grid?.appendChild(card));
+    applyAll();
+  });
+
+  // ─── View Toggle ────────────────────────────
+  viewBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      viewBtns.forEach(b => b.classList.remove('toolbar__view--active'));
+      btn.classList.add('toolbar__view--active');
+      const view = (btn as HTMLElement).dataset.view || 'grid';
+      activeView = view;
+      if (view === 'list') {
+        grid?.classList.add('view-list');
+      } else {
+        grid?.classList.remove('view-list');
+      }
+      syncURL();
+    });
+  });
+
+  // ─── Infinite Scroll with scroll position compensation ──────────────────────────
+  // When new cards are revealed, content below them would shift down.
+  // We compensate by NOT shifting - the user's scroll position stays stable
+  // because we only add content at the bottom of what's currently visible.
+  const loadMoreSentinel = document.getElementById('load-more-sentinel');
+  if (loadMoreSentinel) {
+    let scrollLoading = false;
+    const io = new IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting && loadMoreWrap?.style.display !== 'none' && !scrollLoading) {
+        scrollLoading = true;
+        visiblePage++;
+        _needsEditorialReposition = false; // Don't move editorial during pagination
+        applyAll();
+        requestAnimationFrame(() => { scrollLoading = false; });
+      }
+    }, { rootMargin: '400px' });
+    io.observe(loadMoreSentinel);
+    signal.addEventListener('abort', () => io.disconnect());
+  }
+
+  // ─── Restore all filters from URL ────────────
+  const params = new URLSearchParams(window.location.search);
+
+  // Search: ranked by the search engine once its index is in (runSearch, below)
+  const searchQuery = (params.get('q') || '').trim();
+  if (searchQuery) {
+    activeSearch = searchQuery;
+    if (shopTitle) shopTitle.textContent = `“${searchQuery}”`;
+    const eyebrow = document.getElementById('shop-eyebrow');
+    if (eyebrow) eyebrow.hidden = false;
+    if (clearCollectionLink) clearCollectionLink.style.display = '';
+    relevanceSort(true);
+    if (sortSelect) sortSelect.value = 'relevance';
+  } else {
+    delete document.documentElement.dataset.searching;
+  }
+
+
+  // Price range
+  const pminParam = params.get('pmin');
+  const pmaxParam = params.get('pmax');
+  if (pminParam) { priceMin = parseFloat(pminParam) || 0; if (priceMinInput) priceMinInput.value = pminParam; }
+  if (pmaxParam) { priceMax = parseFloat(pmaxParam) || Infinity; if (priceMaxInput) priceMaxInput.value = pmaxParam; }
+
+  // Sort
+  const sortParam = params.get('sort');
+  if (sortParam && sortSelect) {
+    const validSorts = ['newest', 'price-asc', 'price-desc', 'title-asc'];
+    if (validSorts.includes(sortParam)) {
+      sortSelect.value = sortParam;
+      // Sort cards without triggering change event (we'll call applyAll once at end)
+      const cards = getCards();
+      cards.sort((a, b) => {
+        // Always push sold-out items to the bottom
+        const availA = a.dataset.available !== 'false' ? 1 : 0;
+        const availB = b.dataset.available !== 'false' ? 1 : 0;
+        if (availA !== availB) return availB - availA;
+
+        const priceA = parseFloat(a.dataset.price || '0');
+        const priceB = parseFloat(b.dataset.price || '0');
+        const titleA = (a.dataset.title || '').toLowerCase();
+        const titleB = (b.dataset.title || '').toLowerCase();
+        const idxA = parseInt(a.dataset.idx || '0');
+        const idxB = parseInt(b.dataset.idx || '0');
+        switch (sortParam) {
+          case 'price-asc': return priceA - priceB;
+          case 'price-desc': return priceB - priceA;
+          case 'title-asc': return titleA.localeCompare(titleB);
+          case 'newest': {
+            const dateA = a.dataset.created || '';
+            const dateB = b.dataset.created || '';
+            return dateB.localeCompare(dateA) || idxA - idxB;
+          }
+          default: return idxA - idxB;
+        }
+      });
+      cards.forEach(card => grid?.appendChild(card));
+    }
+  }
+
+  // Sale
+  const saleParam = params.get('sale');
+  if (saleParam === 'true') {
+    activeSale = true;
+    if (shopTitle) shopTitle.textContent = 'Sale';
+    if (clearCollectionLink) clearCollectionLink.style.display = '';
+  }
+
+  // View
+  const viewParam = params.get('view');
+  if (viewParam === 'list') {
+    activeView = 'list';
+    grid?.classList.add('view-list');
+    viewBtns.forEach(b => {
+      b.classList.toggle('toolbar__view--active', (b as HTMLElement).dataset.view === 'list');
+    });
+  }
+
+  // ─── Clear handlers ──────────────────────────
+  function clearAllFilters() {
+    clearSearch();
+    activeCollection = lockedCollection;
+    activeProductType = '';
+    activeSale = false;
+    priceMin = 0;
+    priceMax = Infinity;
+    if (priceMinInput) priceMinInput.value = '';
+    if (priceMaxInput) priceMaxInput.value = '';
+    if (sortSelect) sortSelect.value = 'best-selling';
+    buildSubcategoryPills();
+    buildPanelCategories();
+    if (searchBanner) searchBanner.style.display = 'none';
+    const shopTitle = document.getElementById('shop-title');
+    const clearLink = document.getElementById('shop-clear-collection');
+    if (shopTitle) shopTitle.textContent = defaultHeading;
+    if (clearLink && !lockedCollection) clearLink.style.display = 'none';
+    // Re-sort to default order
+    const cards = getCards();
+    cards.sort((a, b) => parseInt(a.dataset.idx || '0') - parseInt(b.dataset.idx || '0'));
+    cards.forEach(card => grid?.appendChild(card));
+    visiblePage = 0;
+    applyAll();
+  }
+
+  searchClear?.addEventListener('click', clearAllFilters);
+  noResultsClear?.addEventListener('click', () => {
+    if (noResultsClear.dataset.mode === 'shop-all') {
+      void navigate('/shop/');
+      return;
+    }
+    if (noResultsClear.dataset.mode === 'filters') clearFiltersKeepSearch();
+    else clearAllFilters();
+  });
+  filterChipsClear?.addEventListener('click', clearAllFilters);
+
+  // ─── Initial render — apply all URL-restored filters ────
+  // Run immediately (not debounced) so observeCards() fires on the first rAF
+  // and cards surrounding the editorial don't sit invisible for 60ms. A search
+  // renders once its results are ranked (a few milliseconds once the index is in).
+  if (activeSearch) void runSearch(activeSearch);
+  else applyAll();
+
+
+
+  // ─── Staggered card entrance animation ────────
+  let cardObserver: IntersectionObserver | null = null;
+  signal.addEventListener('abort', () => {
+    cardObserver?.disconnect();
+    cardObserver = null;
+  });
+
+  function observeCards() {
+    if (typeof IntersectionObserver === 'undefined') return;
+    cardObserver?.disconnect();
+    cardObserver = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          const card = entry.target as HTMLElement;
+          // Stagger based on visible position within viewport batch
+          const rect = card.getBoundingClientRect();
+          const col = Math.floor((rect.left / window.innerWidth) * 4);
+          card.style.transitionDelay = `${col * 60}ms`;
+          card.classList.add('card-visible');
+          cardObserver?.unobserve(card);
+        }
+      });
+    }, { threshold: 0.05, rootMargin: '50px' });
+
+    getCards().forEach(card => {
+      // Only observe visible cards that haven't been animated yet
+      if (card.style.display !== 'none' && !card.classList.contains('card-visible')) {
+        cardObserver?.observe(card);
+      }
+    });
+  }
+
+
+  }); // end astro:page-load
+</script>
