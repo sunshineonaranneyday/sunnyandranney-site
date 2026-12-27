@@ -4,6 +4,10 @@
  * `shop.sunnyandranney.com` Cloudflare Worker so there is one source of truth.
  */
 
+import { ACTIVE_CATEGORY_HANDLES, categoryPath } from './shop-categories.mjs';
+
+const DEFAULT_ACTIVE_CATEGORIES = new Set(ACTIVE_CATEGORY_HANDLES);
+
 const STATIC_PAGE_REDIRECTS: Record<string, string> = {
   '/pages/about': '/about/',
   '/pages/about-us': '/about/',
@@ -48,6 +52,8 @@ function safeHandleFallback(raw: string): string {
 export interface LegacyRedirectOptions {
   /** Only redirect /cart and /account/* to Medusa pages once Medusa catalog/checkout is enabled. */
   medusaMode?: boolean;
+  /** Override active indexable category handles (defaults to enabled nav collections in collections.json). */
+  activeCategoryHandles?: Iterable<string>;
 }
 
 /**
@@ -92,11 +98,16 @@ export function resolveLegacyRedirect(
     return mapped ? `/shop/${encodeURIComponent(mapped)}/` : '/shop/';
   }
 
-  // /collections/:handle -> /shop/?collection=:handle
+  // /collections/:handle -> /shop/category/:handle/ (only when active in collections.json)
+  // or /shop/?collection=:handle for legacy/disabled/dynamic collection slugs
   const collectionMatch = normalized.match(/^\/collections\/([^/]+)$/i);
   if (collectionMatch) {
     const col = collectionMatch[1].toLowerCase();
     if (col === 'all' || col === 'frontpage') return '/shop/';
+    const active = options.activeCategoryHandles
+      ? new Set(options.activeCategoryHandles)
+      : DEFAULT_ACTIVE_CATEGORIES;
+    if (active.has(col)) return categoryPath(col);
     return `/shop/?collection=${encodeURIComponent(col)}`;
   }
 
