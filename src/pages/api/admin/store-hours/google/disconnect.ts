@@ -11,7 +11,7 @@ export const POST: APIRoute = async (context) => {
   try {
     const updated = await medusaJson<unknown>(context.locals.runtime.env, 'store-hours/google/disconnect', {
       method: 'POST',
-      body: {},
+      body: { staff_id: admin.email },
     });
     return json(updated);
   } catch (err) {
