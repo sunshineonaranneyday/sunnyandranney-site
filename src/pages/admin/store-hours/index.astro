@@ -23,13 +23,18 @@ if (!problem) {
   }
 }
 
-const props: AppProps = { initial, problem, today };
+const props: AppProps = {
+  initial,
+  problem,
+  today,
+  isOwner: Astro.locals.admin?.owner === true,
+};
 const serialized = JSON.stringify(props).replace(/</g, '\\u003c');
 ---
 
 <AdminBase title="Store hours">
   <div id="store-hours-root"><StoreHoursApp {...props} /></div>
-  <script type="application/json" id="store-hours-data" set:html={serialized} />
+  <script type="application/json" is:inline id="store-hours-data" set:html={serialized} />
 </AdminBase>
 
 <script>

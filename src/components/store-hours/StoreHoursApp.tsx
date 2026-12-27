@@ -1,9 +1,11 @@
-import { useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { toast } from '@/lib/admin/shell';
 import {
   DAY_NAMES,
   appleBusinessLink,
   formatEasternWhen,
+  gbpErrorMessage,
+  googlePanel,
   isValidCalendarDate,
   timeError,
   upcomingHolidayPresets,
@@ -34,6 +36,12 @@ export interface GoogleConflict {
   remote: HoursSnapshot;
 }
 
+export interface GoogleLocationChoice {
+  name: string;
+  title: string;
+  address: string;
+}
+
 export interface HoursResponse {
   settings: {
     set: boolean;
@@ -48,6 +56,16 @@ export interface HoursResponse {
     configured: boolean;
     live: boolean;
     ready: boolean;
+    can_connect?: boolean;
+    source?: 'env' | 'oauth' | null;
+    needs_location?: boolean;
+    connection_error?: string | null;
+    account_email?: string | null;
+    location_title?: string | null;
+    location_address?: string | null;
+    connected_at?: string | null;
+    connected_by?: string | null;
+    available_locations?: GoogleLocationChoice[];
     missing: string[];
     synced: boolean;
     synced_at: string | null;
@@ -74,6 +92,7 @@ export interface AppProps {
   initial: HoursResponse | null;
   problem: string;
   today: string;
+  isOwner: boolean;
 }
 
 interface HolidayRow {
@@ -130,7 +149,7 @@ async function callApi<T>(path: string, body?: object): Promise<T> {
   return data as T;
 }
 
-export default function StoreHoursApp({ initial, problem, today }: AppProps) {
+export default function StoreHoursApp({ initial, problem, today, isOwner }: AppProps) {
   const initRegular = initial?.settings.regular ?? [];
   const initRows = initial ? toRows(initial.settings.holidays) : [];
   const initUrl = initial?.apple.url ?? '';
@@ -149,10 +168,51 @@ export default function StoreHoursApp({ initial, problem, today }: AppProps) {
   const [saving, setSaving] = useState(false);
   const [syncingGoogle, setSyncingGoogle] = useState(false);
   const [markingApple, setMarkingApple] = useState(false);
+  const [connectingGoogle, setConnectingGoogle] = useState(false);
+  const [disconnectingGoogle, setDisconnectingGoogle] = useState(false);
+  const [pickingLocationName, setPickingLocationName] = useState<string | null>(null);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [oauthBanner, setOauthBanner] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   const dateRefs = useRef<Map<string, HTMLInputElement>>(new Map());
   const addHolidayBtnRef = useRef<HTMLButtonElement | null>(null);
+  const disconnectBtnRef = useRef<HTMLButtonElement | null>(null);
+  const confirmDisconnectBtnRef = useRef<HTMLButtonElement | null>(null);
   const presets = useMemo(() => upcomingHolidayPresets(today), [today]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setConnectingGoogle(false);
+    };
+    window.addEventListener('pageshow', onPageShow);
+
+    const url = new URL(window.location.href);
+    const googleStatus = url.searchParams.get('google');
+    const googleErrCode = url.searchParams.get('google_error');
+    if (googleStatus || googleErrCode) {
+      const errText = gbpErrorMessage(googleErrCode);
+      if (errText) {
+        setOauthBanner({ kind: 'error', text: errText });
+      } else if (googleStatus === 'pick_location' && initial?.google.needs_location) {
+        setOauthBanner({ kind: 'ok', text: 'Google signed in. Choose the Sunny & Ranney listing below.' });
+      } else if (
+        (googleStatus === 'connected' ||
+          googleStatus === 'connected_conflict' ||
+          googleStatus === 'connected_sync_failed') &&
+        initial?.google.configured
+      ) {
+        const place = [initial.google.location_title, initial.google.location_address].filter(Boolean).join(' - ');
+        setOauthBanner({ kind: 'ok', text: place ? `Connected to ${place}.` : 'Connected to Google Business Profile.' });
+      }
+
+      url.searchParams.delete('google');
+      url.searchParams.delete('google_error');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, []);
 
   if (!data) {
     return (
@@ -250,7 +310,8 @@ export default function StoreHoursApp({ initial, problem, today }: AppProps) {
 
   const currentSig = serializeForm(regular, holidays, appleUrl);
   const dirty = currentSig !== savedSig;
-  const busy = saving || syncingGoogle || markingApple;
+  const busy =
+    saving || syncingGoogle || markingApple || connectingGoogle || disconnectingGoogle || pickingLocationName !== null;
 
   const save = async (confirmOverwriteGoogle = false) => {
     setAttemptedSave(true);
@@ -354,14 +415,79 @@ export default function StoreHoursApp({ initial, problem, today }: AppProps) {
     }
   };
 
-  const googleBadge = (() => {
-    if (data.google.conflict) return { cls: 'badge badge-warn', label: 'Google has other hours' };
-    if (data.google.error) return { cls: 'badge badge-alert', label: 'Google error' };
-    if (data.google.synced) return { cls: 'badge badge-approved', label: 'Google synced' };
-    if (!data.google.configured) return { cls: 'badge', label: 'Google not connected' };
-    if (!data.google.live) return { cls: 'badge badge-warn', label: 'Google off (test copy)' };
-    return { cls: 'badge badge-warn', label: 'Google needs push' };
-  })();
+  const connectGoogle = async () => {
+    if (!isOwner || dirty || busy) return;
+    setConnectingGoogle(true);
+    try {
+      const started = await callApi<{ authorize_url?: string }>('/api/admin/store-hours/google/connect/', {});
+      if (typeof started?.authorize_url === 'string' && started.authorize_url) {
+        window.location.assign(started.authorize_url);
+        return;
+      }
+      toast('Could not start Google sign-in. Try again.', 'error');
+      setConnectingGoogle(false);
+    } catch (err) {
+      toast((err as Error).message, 'error');
+      setConnectingGoogle(false);
+    }
+  };
+
+  const pickGoogleLocation = async (locationName: string) => {
+    if (!isOwner || busy) return;
+    setPickingLocationName(locationName);
+    try {
+      const answer = await callApi<HoursResponse>('/api/admin/store-hours/google/location/', {
+        location_name: locationName,
+      });
+      applyStatusOnly(answer);
+      const place = [answer.google.location_title, answer.google.location_address].filter(Boolean).join(' - ');
+      setOauthBanner(place ? { kind: 'ok', text: `Connected to ${place}.` } : null);
+      if (answer.google.conflict) {
+        toast('Connected, but Google has different hours. Review the differences below.', 'error');
+      } else if (answer.google_pushed) {
+        toast('Connected and pushed store hours to Google.');
+      } else if (answer.google.error) {
+        toast(`Connected, but Google did not update: ${answer.google.error}`, 'error');
+      }
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setPickingLocationName(null);
+    }
+  };
+
+  const openDisconnectConfirm = () => {
+    setConfirmDisconnect(true);
+    requestAnimationFrame(() => confirmDisconnectBtnRef.current?.focus());
+  };
+
+  const cancelDisconnectConfirm = () => {
+    setConfirmDisconnect(false);
+    requestAnimationFrame(() => disconnectBtnRef.current?.focus());
+  };
+
+  const disconnectGoogle = async () => {
+    if (!isOwner || busy) return;
+    setDisconnectingGoogle(true);
+    try {
+      const answer = await callApi<HoursResponse>('/api/admin/store-hours/google/disconnect/', {});
+      applyStatusOnly(answer);
+      setConfirmDisconnect(false);
+      setOauthBanner(null);
+      toast('Disconnected Google Business Profile.');
+    } catch (err) {
+      toast((err as Error).message, 'error');
+      setConfirmDisconnect(false);
+      requestAnimationFrame(() => disconnectBtnRef.current?.focus());
+    } finally {
+      setDisconnectingGoogle(false);
+    }
+  };
+
+  const gPanel = googlePanel(data.google, isOwner, data.settings.set);
+  const googleBadge = gPanel.badge;
+  const hasDirtyDisabledGoogleAction =
+    dirty && gPanel.actions.some((a) => a === 'connect' || a === 'reconnect' || a === 'retry' || a === 'send');
 
   const appleBadge = data.apple.synced
     ? { cls: 'badge badge-approved', label: 'Apple up to date' }
@@ -600,6 +726,39 @@ export default function StoreHoursApp({ initial, problem, today }: AppProps) {
           <h2>Google Business Profile</h2>
         </div>
 
+        {oauthBanner && (
+          <div
+            class={`sh-alert ${oauthBanner.kind === 'error' ? 'sh-alert-error' : 'sh-alert-ok'}`}
+            role={oauthBanner.kind === 'error' ? 'alert' : 'status'}
+          >
+            {oauthBanner.text}
+          </div>
+        )}
+
+        {data.google.needs_location && isOwner && (data.google.available_locations?.length ?? 0) > 0 && (
+          <div class="sh-alert sh-alert-warn">
+            <p class="sh-alert-title">Choose which Google Business Profile listing belongs to Sunny &amp; Ranney:</p>
+            <div class="sh-location-list">
+              {data.google.available_locations!.map((loc) => (
+                <div key={loc.name} class="sh-location-choice">
+                  <div class="sh-location-meta">
+                    <span class="sh-location-title">{loc.title}</span>
+                    {loc.address && <span class="muted">{loc.address}</span>}
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-small btn-dark"
+                    disabled={busy}
+                    onClick={() => pickGoogleLocation(loc.name)}
+                  >
+                    {pickingLocationName === loc.name ? 'Saving...' : 'Use this listing'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {data.google.conflict && (
           <div class="sh-alert sh-alert-warn" role="alert">
             <p class="sh-alert-title">Google currently has different hours. Nothing on Google was overwritten.</p>
@@ -630,37 +789,79 @@ export default function StoreHoursApp({ initial, problem, today }: AppProps) {
           </div>
         )}
 
-        {data.google.synced && data.google.synced_at && !data.google.conflict && (
-          <p class="muted">Synced automatically with Google ({formatEasternWhen(data.google.synced_at)}). Every save updates Google on its own.</p>
-        )}
+        <p class="muted">{gPanel.statusLine}</p>
 
-        {!data.google.configured && (
-          <p class="muted">
-            Google is not connected yet. Once connected, every save updates Google automatically.
-          </p>
-        )}
-
-        {data.google.configured && !data.google.live && (
-          <p class="muted">
-            This is a test copy, so Google is not changed. On the live server, every save updates Google automatically.
-          </p>
-        )}
-
-        {data.google.ready && !data.google.synced && !data.google.error && !data.google.conflict && (
-          <p class="muted">Connected to Google. Saving updates your Google listing automatically.</p>
-        )}
-
-        {data.google.ready && !data.google.synced && !data.google.conflict && (
+        {gPanel.actions.length > 0 && (
           <div class="sh-inline-actions">
-            <button
-              type="button"
-              class="btn btn-small"
-              disabled={!data.settings.set || dirty || busy}
-              onClick={() => pushGoogleNow(false)}
-            >
-              {syncingGoogle ? 'Retrying...' : 'Retry Google sync'}
-            </button>
-            {dirty && <span class="muted">Save your changes first.</span>}
+            {gPanel.actions.includes('retry') && (
+              <button
+                type="button"
+                class="btn btn-small"
+                disabled={!data.settings.set || dirty || busy}
+                onClick={() => pushGoogleNow(false)}
+              >
+                {syncingGoogle ? 'Retrying...' : 'Retry Google sync'}
+              </button>
+            )}
+
+            {gPanel.actions.includes('send') && (
+              <button
+                type="button"
+                class="btn btn-small"
+                disabled={!data.settings.set || dirty || busy}
+                onClick={() => pushGoogleNow(false)}
+              >
+                {syncingGoogle ? 'Sending...' : 'Send hours to Google'}
+              </button>
+            )}
+
+            {gPanel.actions.includes('connect') && (
+              <button type="button" class="btn btn-small btn-dark" disabled={dirty || busy} onClick={connectGoogle}>
+                {connectingGoogle ? 'Opening Google...' : 'Connect Google'}
+              </button>
+            )}
+
+            {gPanel.actions.includes('reconnect') && (
+              <button type="button" class="btn btn-small btn-ghost" disabled={dirty || busy} onClick={connectGoogle}>
+                {connectingGoogle ? 'Opening Google...' : 'Reconnect Google'}
+              </button>
+            )}
+
+            {gPanel.actions.includes('disconnect') &&
+              (confirmDisconnect ? (
+                <>
+                  <button
+                    ref={confirmDisconnectBtnRef}
+                    type="button"
+                    class="btn btn-small btn-danger"
+                    disabled={busy}
+                    onClick={disconnectGoogle}
+                  >
+                    {disconnectingGoogle ? 'Disconnecting...' : 'Confirm disconnect'}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-small btn-ghost"
+                    disabled={busy}
+                    onClick={cancelDisconnectConfirm}
+                  >
+                    Cancel
+                  </button>
+                  <span class="muted">Saves will stop updating Google until you connect again.</span>
+                </>
+              ) : (
+                <button
+                  ref={disconnectBtnRef}
+                  type="button"
+                  class="btn btn-small btn-ghost btn-danger"
+                  disabled={busy}
+                  onClick={openDisconnectConfirm}
+                >
+                  Disconnect
+                </button>
+              ))}
+
+            {hasDirtyDisabledGoogleAction && <span class="muted">Save your changes first.</span>}
           </div>
         )}
       </section>

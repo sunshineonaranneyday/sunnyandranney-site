@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MEDUSA_PATH, OWNER_MEDUSA_PATH, PORTAL_MEDUSA_PATH, PRICE_LIST_MEDUSA_PATH, patience } from './medusa-admin.ts';
+import { MEDUSA_PATH, OWNER_MEDUSA_PATH, PORTAL_MEDUSA_PATH, PRICE_LIST_MEDUSA_PATH, STORE_HOURS_MEDUSA_PATH, patience } from './medusa-admin.ts';
 
 test('the admin reaches only the parts of Medusa it works with, the printers and their setup files included', () => {
   for (const path of ['printers', 'printers/', 'printers/warehouse/setup', 'labels/runs/lrun_01ABC/print/', 'labels/runs/lrun_01ABC/zpl', 'purchasing/orders', 'purchasing/open-to-buy', 'purchasing/invoices/import', 'warehouse/pieces/unbox', 'reports/sales', 'reports/tie-out', 'reports/journal-files/2026-12-14/', 'operations/cases', 'operations/customers', 'operations/failed-refunds/lcase_1/payback', 'catalog/meta', 'catalog/products', 'catalog/products/prod_1/archive']) {
@@ -31,6 +31,30 @@ test('a vendor’s price list goes to its own Medusa route, which the general pr
   }
   for (const path of ['vendor-catalogs/BHF', 'vendor-catalogs/bhf/price-list', 'vendor-catalogs/../users/price-list', 'vendor-catalogs/BHF/price-list/x', 'vendor-catalogs/BHF/price-list/undo/x', 'vendor-catalogs/BHF/portal-lists']) {
     assert.doesNotMatch(path, PRICE_LIST_MEDUSA_PATH, path);
+  }
+});
+
+test('store hours and Google Business Profile routes stay off the general proxy and get 30s timeout', () => {
+  for (const path of [
+    'store-hours',
+    'store-hours/',
+    'store-hours/sync-google',
+    'store-hours/apple-synced',
+    'store-hours/google/start',
+    'store-hours/google/location',
+    'store-hours/google/disconnect',
+  ]) {
+    assert.match(path, STORE_HOURS_MEDUSA_PATH, path);
+    assert.doesNotMatch(path, MEDUSA_PATH, path);
+    assert.equal(patience(path), 30_000, path);
+  }
+  for (const path of [
+    'store-hours/other',
+    'store-hours/google',
+    'store-hours/google/other',
+    'store-hours/../users',
+  ]) {
+    assert.doesNotMatch(path, STORE_HOURS_MEDUSA_PATH, path);
   }
 });
 
