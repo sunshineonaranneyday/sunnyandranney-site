@@ -1198,7 +1198,14 @@ export default function ScheduleApp({ initial, feedOrigin }: AppProps) {
               <span class="eyebrow">Schedule</span>
               <span class="week-title-row">
                 <h1 key={state.weekStart} class={`week-label${navDir < 0 ? ' from-left' : navDir > 0 ? ' from-right' : ''}`}>
-                  {weekRangeLabel(state.weekStart)}
+                  {weekRangeLabel(state.weekStart).split(' – ').map((part, i, all) => (
+                    <>
+                      {i > 0 && ' '}
+                      <span key={i} class="week-label-part">
+                        {i < all.length - 1 ? `${part} –` : part}
+                      </span>
+                    </>
+                  ))}
                 </h1>
                 <svg class="caret" viewBox="0 0 20 20" aria-hidden="true">
                   <path d="M6 8l4 4 4-4" />
