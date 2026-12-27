@@ -88,8 +88,8 @@ export const PORTAL_MEDUSA_PATH = /^vendor-catalogs\/[A-Z0-9]{2,8}\/portal-lists
 /** Where Admin > Vendors sends a vendor's price list, through its own manager-checked route. */
 export const PRICE_LIST_MEDUSA_PATH = /^vendor-catalogs\/[A-Z0-9]{2,8}\/price-list(\/undo)?\/?$/;
 
-/** Where Admin > Customers > Store hours reads and updates store hours, through manager-checked routes. */
-export const STORE_HOURS_MEDUSA_PATH = /^store-hours(\/(sync-google|apple-synced))?\/?$/;
+/** Where Admin > Customers > Store hours reads and updates store hours (manager-checked) and Google OAuth (owner-checked). */
+export const STORE_HOURS_MEDUSA_PATH = /^store-hours(\/(sync-google|apple-synced|google\/(start|location|disconnect)))?\/?$/;
 
 /**
  * How long Medusa gets. A store buy hosts its photos and, until the flip, makes the product in
