@@ -631,36 +631,38 @@ export default function StoreHoursApp({ initial, problem, today }: AppProps) {
         )}
 
         {data.google.synced && data.google.synced_at && !data.google.conflict && (
-          <p class="muted">Last pushed to Google {formatEasternWhen(data.google.synced_at)}. Saving updates Google automatically.</p>
+          <p class="muted">Synced automatically with Google ({formatEasternWhen(data.google.synced_at)}). Every save updates Google on its own.</p>
         )}
 
         {!data.google.configured && (
           <p class="muted">
-            Google is not connected yet. Connect your Google Business Profile on Medusa Cloud to push hours automatically.
+            Google is not connected yet. Once connected, every save updates Google automatically.
           </p>
         )}
 
         {data.google.configured && !data.google.live && (
           <p class="muted">
-            This is a test copy, so Google is not changed. On the live server, saving pushes straight to Google.
+            This is a test copy, so Google is not changed. On the live server, every save updates Google automatically.
           </p>
         )}
 
         {data.google.ready && !data.google.synced && !data.google.error && !data.google.conflict && (
-          <p class="muted">Connected to Google. Save or push now to update your Google listing.</p>
+          <p class="muted">Connected to Google. Saving updates your Google listing automatically.</p>
         )}
 
-        <div class="sh-inline-actions">
-          <button
-            type="button"
-            class="btn btn-small"
-            disabled={!data.google.ready || !data.settings.set || dirty || busy}
-            onClick={() => pushGoogleNow(false)}
-          >
-            {syncingGoogle ? 'Pushing...' : 'Push to Google now'}
-          </button>
-          {dirty && data.google.ready && <span class="muted">Save your changes first.</span>}
-        </div>
+        {data.google.ready && !data.google.synced && !data.google.conflict && (
+          <div class="sh-inline-actions">
+            <button
+              type="button"
+              class="btn btn-small"
+              disabled={!data.settings.set || dirty || busy}
+              onClick={() => pushGoogleNow(false)}
+            >
+              {syncingGoogle ? 'Retrying...' : 'Retry Google sync'}
+            </button>
+            {dirty && <span class="muted">Save your changes first.</span>}
+          </div>
+        )}
       </section>
 
       {/* Single Apple Business Connect section */}
@@ -738,7 +740,11 @@ export default function StoreHoursApp({ initial, problem, today }: AppProps) {
 
       {/* Save bar: Save is the only primary button */}
       <div class="card sh-save-bar">
-        <p class="muted">Saving updates POS registers and pickup notices right away.</p>
+        <p class="muted">
+          {data.google.ready
+            ? 'Saving updates POS registers, pickup notices, and Google automatically.'
+            : 'Saving updates POS registers and pickup notices right away.'}
+        </p>
         <div class="sh-save-actions">
           {dirty && <span class="sh-unsaved">Unsaved changes</span>}
           <button
@@ -747,7 +753,7 @@ export default function StoreHoursApp({ initial, problem, today }: AppProps) {
             disabled={hasValidationErrors || busy}
             onClick={() => save(false)}
           >
-            {saving ? 'Saving...' : data.google.ready ? 'Save & push to Google' : 'Save hours'}
+            {saving ? 'Saving...' : 'Save'}
           </button>
         </div>
       </div>
