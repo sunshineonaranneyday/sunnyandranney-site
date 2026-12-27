@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   appleBusinessLink,
   gbpErrorMessage,
@@ -8,6 +11,8 @@ import {
   timeError,
   upcomingHolidayPresets,
 } from './helpers.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
 
 test('validates calendar dates and Apple Business links', () => {
   assert.equal(isValidCalendarDate('2026-11-26'), true);
@@ -160,4 +165,14 @@ test('googlePanel computes exact badge, status line, and actions for every state
   );
   assert.equal(unreadable.badge.label, 'Google error');
   assert.deepEqual(unreadable.actions, ['reconnect', 'disconnect']);
+});
+
+test('StoreHoursApp stays SSR-safe and never imports browser-only admin/shell', () => {
+  const src = readFileSync(resolve(HERE, '../../components/store-hours/StoreHoursApp.tsx'), 'utf8');
+  assert.doesNotMatch(src, /from\s+['"]@\/lib\/admin\/shell['"]/);
+  assert.match(src, /new CustomEvent\('admin:toast'/);
+
+  const mountSrc = readFileSync(resolve(HERE, '../../components/store-hours/mount.ts'), 'utf8');
+  assert.match(mountSrc, /from\s+['"]@\/lib\/admin\/shell['"]/);
+  assert.match(mountSrc, /addEventListener\('admin:toast'/);
 });
