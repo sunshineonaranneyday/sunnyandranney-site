@@ -88,6 +88,9 @@ export const PORTAL_MEDUSA_PATH = /^vendor-catalogs\/[A-Z0-9]{2,8}\/portal-lists
 /** Where Admin > Vendors sends a vendor's price list, through its own manager-checked route. */
 export const PRICE_LIST_MEDUSA_PATH = /^vendor-catalogs\/[A-Z0-9]{2,8}\/price-list(\/undo)?\/?$/;
 
+/** Where Admin > Customers > Store hours reads and updates store hours, through manager-checked routes. */
+export const STORE_HOURS_MEDUSA_PATH = /^store-hours(\/(sync-google|apple-synced))?\/?$/;
+
 /**
  * How long Medusa gets. A store buy hosts its photos and, until the flip, makes the product in
  * Shopify before it's received, so it gets longer. Emailing an order waits up to 15 seconds for the mail service, so
@@ -100,7 +103,7 @@ export const patience = (path: string, method: 'GET' | 'POST' = 'GET') =>
     ? 60_000
     : /^(catalog\/products(\/[^/]+)?|purchasing\/invoices\/import|vendor-catalogs\/[A-Z0-9]{2,8}\/price-list)\/?$/.test(path) || (method === 'POST' && /^reports\/tie-out\/?$/.test(path))
       ? 45_000
-      : /^purchasing\/orders\/[^/]+\/email\/?$/.test(path)
+      : /^purchasing\/orders\/[^/]+\/email\/?$/.test(path) || STORE_HOURS_MEDUSA_PATH.test(path)
         ? 30_000
         : 15_000;
 
@@ -112,7 +115,14 @@ export async function medusaFetch(
   if (!medusaConfigured(env)) {
     throw new MedusaProblem('The admin isn’t connected to Medusa yet. Set MEDUSA_BACKEND_URL and MEDUSA_ADMIN_KEY.', 503);
   }
-  if (!MEDUSA_PATH.test(path) && !OWNER_MEDUSA_PATH.test(path) && !PORTAL_MEDUSA_PATH.test(path) && !PRICE_LIST_MEDUSA_PATH.test(path) && !STAFF_MEDUSA_PATH.test(path)) {
+  if (
+    !MEDUSA_PATH.test(path) &&
+    !OWNER_MEDUSA_PATH.test(path) &&
+    !PORTAL_MEDUSA_PATH.test(path) &&
+    !PRICE_LIST_MEDUSA_PATH.test(path) &&
+    !STAFF_MEDUSA_PATH.test(path) &&
+    !STORE_HOURS_MEDUSA_PATH.test(path)
+  ) {
     throw new MedusaProblem(`Not an admin path the admin may use: ${path}`, 400);
   }
   const base = env.MEDUSA_BACKEND_URL!.replace(/\/+$/, '');

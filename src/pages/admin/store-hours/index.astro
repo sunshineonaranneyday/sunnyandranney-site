@@ -1,0 +1,39 @@
+---
+export const prerender = false;
+
+import StoreHoursApp, { type AppProps, type HoursResponse } from '@/components/store-hours/StoreHoursApp';
+import '@/components/store-hours/store-hours.css';
+import AdminBase from '@/layouts/AdminBase.astro';
+import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { localDate } from '@/lib/time-clock/hours.mjs';
+
+if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
+
+const env = Astro.locals.runtime.env;
+const today = localDate(new Date().toISOString());
+
+let initial: HoursResponse | null = null;
+let problem = medusaConfigured(env) ? '' : 'The admin is not connected to Medusa yet.';
+if (!problem) {
+  try {
+    initial = await medusaJson<HoursResponse>(env, 'store-hours');
+  } catch (err) {
+    if (!(err instanceof MedusaProblem)) throw err;
+    problem = err.message;
+  }
+}
+
+const props: AppProps = { initial, problem, today };
+const serialized = JSON.stringify(props).replace(/</g, '\\u003c');
+---
+
+<AdminBase title="Store hours">
+  <div id="store-hours-root"><StoreHoursApp {...props} /></div>
+  <script type="application/json" id="store-hours-data" set:html={serialized} />
+</AdminBase>
+
+<script>
+  import { mountStoreHours } from '@/components/store-hours/mount';
+
+  mountStoreHours();
+</script>

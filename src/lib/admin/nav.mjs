@@ -201,6 +201,7 @@ export function navFor({ role, owner }) {
                 label: 'Customer pickups',
                 found: [{ href: '/admin/receiving/sold-furniture/', label: 'Sold furniture' }],
               },
+              { href: '/admin/store-hours/', label: 'Store hours' },
               { href: '/admin/email/', label: 'Weekly email' },
               { href: '/admin/donations/', label: 'Donations' },
             ],
