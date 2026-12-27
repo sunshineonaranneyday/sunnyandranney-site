@@ -167,12 +167,18 @@ test('googlePanel computes exact badge, status line, and actions for every state
   assert.deepEqual(unreadable.actions, ['reconnect', 'disconnect']);
 });
 
-test('StoreHoursApp stays SSR-safe and never imports browser-only admin/shell', () => {
-  const src = readFileSync(resolve(HERE, '../../components/store-hours/StoreHoursApp.tsx'), 'utf8');
-  assert.doesNotMatch(src, /from\s+['"]@\/lib\/admin\/shell['"]/);
-  assert.match(src, /new CustomEvent\('admin:toast'/);
+test('StoreHoursApp and shared toast-event helper stay SSR-safe with one shell listener', () => {
+  const shellImport = /import[^;]*['"][^'"]*admin\/shell['"]/;
+  const appSrc = readFileSync(resolve(HERE, '../../components/store-hours/StoreHoursApp.tsx'), 'utf8');
+  const toastSrc = readFileSync(resolve(HERE, '../admin/toast-event.ts'), 'utf8');
+  const shellSrc = readFileSync(resolve(HERE, '../admin/shell.ts'), 'utf8');
+  const storeMountSrc = readFileSync(resolve(HERE, '../../components/store-hours/mount.ts'), 'utf8');
+  const emailMountSrc = readFileSync(resolve(HERE, '../../components/email/mount.ts'), 'utf8');
 
-  const mountSrc = readFileSync(resolve(HERE, '../../components/store-hours/mount.ts'), 'utf8');
-  assert.match(mountSrc, /from\s+['"]@\/lib\/admin\/shell['"]/);
-  assert.match(mountSrc, /addEventListener\('admin:toast'/);
+  assert.doesNotMatch(appSrc, shellImport);
+  assert.doesNotMatch(toastSrc, shellImport);
+  assert.match(appSrc, /from\s+['"]@\/lib\/admin\/toast-event['"]/);
+  assert.match(shellSrc, /addEventListener\(ADMIN_TOAST_EVENT/);
+  assert.doesNotMatch(storeMountSrc, /admin:toast|ADMIN_TOAST_EVENT/);
+  assert.doesNotMatch(emailMountSrc, /admin:toast|ADMIN_TOAST_EVENT/);
 });

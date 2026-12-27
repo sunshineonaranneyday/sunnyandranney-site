@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { toast } from '@/lib/admin/toast-event';
 import {
   DAY_NAMES,
   appleBusinessLink,
@@ -133,11 +134,6 @@ function serializeForm(regular: WeekdayHours[], holidays: HolidayRow[], appleUrl
     })),
     apple_url: appleUrl.trim(),
   });
-}
-
-function toast(message: string, tone: 'ok' | 'error' = 'ok'): void {
-  if (typeof document === 'undefined') return;
-  document.dispatchEvent(new CustomEvent('admin:toast', { detail: { message, tone } }));
 }
 
 async function callApi<T>(path: string, body?: object): Promise<T> {

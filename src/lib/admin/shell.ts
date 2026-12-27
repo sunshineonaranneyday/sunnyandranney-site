@@ -7,6 +7,7 @@
 import { avatarLoadFailed, shouldPendAvatar } from "./avatar-state.mjs";
 import { medusaNavMarks, rollupGroupMark } from "./nav-status.mjs";
 import { dedupeByHref } from "./pulse";
+import { ADMIN_TOAST_EVENT, type AdminToastDetail } from "./toast-event";
 
 // ─── Toasts ──────────────────────────────────────────────────
 
@@ -31,6 +32,11 @@ export function toast(message: string, tone: "ok" | "error" = "ok"): void {
   );
   setTimeout(() => item.remove(), tone === "error" ? 6400 : 3600);
 }
+
+document.addEventListener(ADMIN_TOAST_EVENT, (event) => {
+  const { message, tone } = (event as CustomEvent<AdminToastDetail>).detail;
+  toast(message, tone);
+});
 
 // ─── Refresh in place ────────────────────────────────────────
 
