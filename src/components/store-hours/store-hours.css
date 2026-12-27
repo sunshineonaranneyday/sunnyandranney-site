@@ -1,0 +1,236 @@
+.sh-page {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.sh-section-head {
+  margin-bottom: 0.875rem;
+}
+
+.sh-section-head h2 {
+  margin-bottom: 0.25rem;
+}
+
+.sh-days {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.sh-day-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.sh-day-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.sh-day-left {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.sh-day-name {
+  width: 6.5rem;
+  font-weight: 600;
+}
+
+.sh-closed-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: 0;
+  width: auto;
+  cursor: pointer;
+}
+
+.sh-closed-check input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--ink);
+}
+
+.sh-time-pair {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sh-time-pair input[type='time'] {
+  width: 8.25rem;
+}
+
+@media (min-width: 640px) {
+  .sh-day-row {
+    flex-direction: row;
+    align-items: center;
+    gap: 1rem;
+  }
+}
+
+.sh-empty {
+  margin-bottom: 0.75rem;
+}
+
+.sh-holidays {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-bottom: 0.875rem;
+}
+
+.sh-holiday-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--sunk);
+}
+
+.sh-holiday-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sh-date-input {
+  width: 10.5rem;
+}
+
+.sh-label-input {
+  width: 13rem;
+}
+
+.sh-mode-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.sh-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.sh-alert {
+  padding: 0.875rem 1rem;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  margin-bottom: 0.875rem;
+}
+
+.sh-alert-error {
+  background: var(--red-soft);
+  border-color: color-mix(in srgb, var(--red) 30%, var(--line));
+  color: var(--red);
+}
+
+.sh-alert-warn {
+  background: var(--clay-soft);
+  border-color: color-mix(in srgb, var(--clay) 30%, var(--line));
+  color: var(--ink);
+}
+
+.sh-alert-title {
+  font-weight: 600;
+  margin-bottom: 0.375rem;
+}
+
+.sh-diff-box {
+  padding: 0.875rem 1rem;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--sunk);
+  margin-bottom: 0.875rem;
+}
+
+.sh-diff-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.9375rem;
+}
+
+.sh-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.sh-steps {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  margin-bottom: 1rem;
+}
+
+.sh-steps li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sh-step-num {
+  width: 1.5rem;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+
+.sh-hours-pre {
+  white-space: pre-wrap;
+  padding: 0.875rem 1rem;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--sunk);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8125rem;
+  margin-bottom: 1rem;
+}
+
+.sh-apple-link-field {
+  max-width: 28rem;
+}
+
+.sh-error {
+  color: var(--red);
+  font-size: 0.875rem;
+  font-weight: 500;
+  margin-top: 0.25rem;
+}
+
+.sh-save-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
+.sh-save-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.sh-unsaved {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--clay);
+}
