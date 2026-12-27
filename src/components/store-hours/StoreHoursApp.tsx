@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { toast } from '@/lib/admin/shell';
+import { toast } from '@/lib/admin/toast-event';
 import {
   DAY_NAMES,
   appleBusinessLink,

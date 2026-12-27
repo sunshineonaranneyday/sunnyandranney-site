@@ -3,6 +3,7 @@ import StoreHoursApp, { type AppProps } from './StoreHoursApp';
 
 /**
  * Hydrates the server-rendered Store Hours editor without inline scripts (CSP-safe).
+ * Toasts flow through `@/lib/admin/toast-event` to the listener registered by `AdminBase`.
  */
 export function mountStoreHours(): void {
   const root = document.getElementById('store-hours-root');

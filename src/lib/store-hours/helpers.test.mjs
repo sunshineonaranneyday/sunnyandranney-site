@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   appleBusinessLink,
   gbpErrorMessage,
@@ -8,6 +11,8 @@ import {
   timeError,
   upcomingHolidayPresets,
 } from './helpers.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
 
 test('validates calendar dates and Apple Business links', () => {
   assert.equal(isValidCalendarDate('2026-11-26'), true);
@@ -160,4 +165,20 @@ test('googlePanel computes exact badge, status line, and actions for every state
   );
   assert.equal(unreadable.badge.label, 'Google error');
   assert.deepEqual(unreadable.actions, ['reconnect', 'disconnect']);
+});
+
+test('StoreHoursApp and shared toast-event helper stay SSR-safe with one shell listener', () => {
+  const shellImport = /import[^;]*['"][^'"]*admin\/shell['"]/;
+  const appSrc = readFileSync(resolve(HERE, '../../components/store-hours/StoreHoursApp.tsx'), 'utf8');
+  const toastSrc = readFileSync(resolve(HERE, '../admin/toast-event.ts'), 'utf8');
+  const shellSrc = readFileSync(resolve(HERE, '../admin/shell.ts'), 'utf8');
+  const storeMountSrc = readFileSync(resolve(HERE, '../../components/store-hours/mount.ts'), 'utf8');
+  const emailMountSrc = readFileSync(resolve(HERE, '../../components/email/mount.ts'), 'utf8');
+
+  assert.doesNotMatch(appSrc, shellImport);
+  assert.doesNotMatch(toastSrc, shellImport);
+  assert.match(appSrc, /from\s+['"]@\/lib\/admin\/toast-event['"]/);
+  assert.match(shellSrc, /addEventListener\(ADMIN_TOAST_EVENT/);
+  assert.doesNotMatch(storeMountSrc, /admin:toast|ADMIN_TOAST_EVENT/);
+  assert.doesNotMatch(emailMountSrc, /admin:toast|ADMIN_TOAST_EVENT/);
 });
