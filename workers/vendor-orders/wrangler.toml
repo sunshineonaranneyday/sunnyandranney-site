@@ -1,0 +1,16 @@
+name = "vendor-orders"
+main = "src/index.ts"
+compatibility_date = "2026-12-17"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+
+# Cloudflare's headless browser: the admin orders from vendors' dealer portals with it.
+[browser]
+binding = "BROWSER"
+
+[observability]
+enabled = true
+
+# Reached only from the admin (the sunny-and-ranney Pages project's VENDOR_ORDERS service
+# binding), which opens the saved dealer login and hands it over for one visit. No secrets here.

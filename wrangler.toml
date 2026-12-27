@@ -30,3 +30,9 @@ database_id = "a3fbfba9-569c-4dae-af1a-4a1f290963f7"
 binding = "SOARD_DB"
 database_name = "soard-db"
 database_id = "71ac037d-2682-4336-9cf7-234e97c5b462"
+
+# Orders in vendors' dealer portals (Best's cart) run in this Worker's headless browser
+# (workers/vendor-orders, deployed with npm run deploy:vendor-orders).
+[[services]]
+binding = "VENDOR_ORDERS"
+service = "vendor-orders"

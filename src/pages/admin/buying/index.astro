@@ -8,6 +8,7 @@ import { svg } from '@/lib/admin-ui';
 import { STATUS, money, whenLabel, daysUntil, type PurchaseOrderSummary, type Vendor } from '@/lib/buying';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
 import type { OrderEmailSummary } from '@/lib/order-emails';
+import { cartsNeedingABuyer } from '@/lib/vendor-portals/orders.mjs';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
 
@@ -54,6 +55,13 @@ const thisWeek = open.filter((o) => {
 });
 const late = open.filter((o) => (daysUntil(o.expected_on) ?? 1) < 0);
 const drafts = everything.filter((o) => o.status === 'draft');
+// Dealer carts a build started by a sale couldn't finish, or a send nobody can be sure of: a buyer
+// would otherwise only find out by opening that PO.
+const stuckCarts = problem
+  ? []
+  : (await cartsNeedingABuyer(env.DB).catch((err: unknown) => (console.error('buying: reading dealer carts failed', err), [])))
+      .map((c: { purchase_order_id: string; status: string }) => ({ ...c, po: everything.find((o) => o.id === c.purchase_order_id) }))
+      .filter((c: { po?: PurchaseOrderSummary }) => c.po && c.po.status === 'draft');
 const counts: Record<View, number> = {
   open: open.length,
   draft: drafts.length,
@@ -104,6 +112,25 @@ const counts: Record<View, number> = {
     )
   }
   {problem && problem !== 'not-connected' && <div class="notice"><span>Couldn't load purchase orders: {problem}</span></div>}
+  {
+    stuckCarts.length > 0 && (
+      <div class="notice" role="status">
+        <span>
+          {stuckCarts.length === 1 ? 'A vendor cart needs you: ' : `${stuckCarts.length} vendor carts need you: `}
+          {stuckCarts.map((c: { status: string; po?: PurchaseOrderSummary }, i: number) => (
+            <>
+              {i > 0 && ', '}
+              <a href={`/admin/buying/${c.po!.id}/`}>
+                {c.po!.display_number} · {c.po!.vendor_name}
+              </a>{' '}
+              ({c.status === 'unsure' ? 'may have been sent' : c.status === 'released' ? 'sent, not marked ordered' : 'didn’t build'})
+            </>
+          ))}
+          .
+        </span>
+      </div>
+    )
+  }
 
   {
     !problem && (
