@@ -114,6 +114,26 @@ test('googlePanel computes exact badge, status line, and actions for every state
   assert.match(syncedOauth.statusLine, /Sunny & Ranney/);
   assert.deepEqual(syncedOauth.actions, ['reconnect', 'disconnect']);
 
+  // Connected via OAuth & synced, but live Google drifted -> shows out of sync badge + send button
+  const driftedOauth = googlePanel(
+    {
+      ...base,
+      configured: true,
+      ready: true,
+      source: 'oauth',
+      synced: true,
+      synced_at: '2026-12-27T17:00:00.000Z',
+      location_title: 'Sunny & Ranney',
+      location_address: '109 Oak St, Roswell, GA',
+      account_email: 'owner@example.com',
+    },
+    true,
+    true,
+    true,
+  );
+  assert.equal(driftedOauth.badge.label, 'Google out of sync');
+  assert.deepEqual(driftedOauth.actions, ['send', 'reconnect', 'disconnect']);
+
   // Connected via OAuth, failed sync -> shows retry
   const failedOauth = googlePanel(
     { ...base, configured: true, ready: true, source: 'oauth', error: 'Quota exceeded' },

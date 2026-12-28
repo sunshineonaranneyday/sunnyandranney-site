@@ -454,4 +454,147 @@ test('compares built static website hours, allows rebuild when Google matches, a
   assert.equal(googleAlsoBehind.sources[1].status, 'out_of_sync');
   assert.equal(googleAlsoBehind.sources[1].canRebuild, false);
   assert.match(googleAlsoBehind.sources[1].note ?? '', /pulls from Google on rebuild/);
+
+  // Website built 8 days ago MUST still flag upcoming (and today's) holidays in [today, today+6]
+  const adminWithUpcomingHoliday = {
+    ...STANDARD_ADMIN,
+    holidays: [{ date: '2027-01-01', label: "New Year's Day", closed: true, open: '10:00', close: '17:00' }],
+  };
+  const googleWithHoliday = {
+    ...MATCHING_GOOGLE,
+    holidays: [{ date: '2027-01-01', label: "New Year's Day", closed: true, open: '00:00', close: '00:00' }],
+  };
+  const oldBuildMissingHoliday = { ...MATCHING_GOOGLE, holidays: [], builtAt: '2026-12-19T08:00:00.000Z' };
+  const holidayCheck = buildHoursSyncCheck(
+    { settings: adminWithUpcomingHoliday },
+    okRow(googleWithHoliday, '2026-12-27T11:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    {
+      now: NOW_MS,
+      websiteRow: okRow(oldBuildMissingHoliday, oldBuildMissingHoliday.builtAt),
+    },
+  );
+  assert.equal(holidayCheck.sources[1].status, 'out_of_sync');
+  assert.equal(holidayCheck.sources[1].canRebuild, true);
+  assert.deepEqual(holidayCheck.sources[1].diffs, ["New Year's Day, Fri, Jan 1: shows 10am–5pm (Admin has Closed)"]);
+
+  // Yesterday's Google snapshot missing today+6 cannot enable Rebuild website even if Google passed its capped window
+  const adminHolidayDay6 = {
+    ...STANDARD_ADMIN,
+    holidays: [{ date: '2027-01-02', label: 'Day After New Year', closed: true, open: '10:00', close: '17:00' }],
+  };
+  const cappedGoogle = buildHoursSyncCheck(
+    { settings: adminHolidayDay6 },
+    okRow(MATCHING_GOOGLE, '2026-12-26T14:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    {
+      now: Date.parse('2026-12-27T07:00:00.000Z'),
+      websiteRow: okRow({ ...MATCHING_GOOGLE, builtAt: '2026-12-26T08:00:00.000Z' }, '2026-12-26T08:00:00.000Z'),
+    },
+  );
+  assert.equal(cappedGoogle.sources[0].status, 'synced');
+  assert.equal(cappedGoogle.sources[1].status, 'out_of_sync');
+  assert.equal(cappedGoogle.sources[1].canRebuild, false);
+
+  // Expired (>60m) or superseded (queuedAt <= builtAt) rebuildRow falls back to out_of_sync
+  const expiredRebuild = buildHoursSyncCheck(
+    { settings: STANDARD_ADMIN },
+    okRow(MATCHING_GOOGLE, '2026-12-27T11:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    {
+      now: NOW_MS,
+      websiteRow: okRow(oldBuiltWebsite, oldBuiltWebsite.builtAt),
+      rebuildRow: okRow({ queuedAt: '2026-12-27T16:30:00.000Z' }, '2026-12-27T16:30:00.000Z'),
+    },
+  );
+  assert.equal(expiredRebuild.sources[1].status, 'out_of_sync');
+
+  const supersededRebuild = buildHoursSyncCheck(
+    { settings: STANDARD_ADMIN },
+    okRow(MATCHING_GOOGLE, '2026-12-27T11:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    {
+      now: NOW_MS,
+      websiteRow: okRow({ ...oldBuiltWebsite, builtAt: '2026-12-27T17:55:00.000Z' }, '2026-12-27T17:55:00.000Z'),
+      rebuildRow: okRow({ queuedAt: '2026-12-27T17:50:00.000Z' }, '2026-12-27T17:50:00.000Z'),
+    },
+  );
+  assert.equal(supersededRebuild.sources[1].status, 'out_of_sync');
+
+  // Missing, corrupt, or empty websiteRow handled cleanly
+  const missingSite = buildHoursSyncCheck(
+    { settings: STANDARD_ADMIN },
+    okRow(MATCHING_GOOGLE, '2026-12-27T11:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    { now: NOW_MS, websiteRow: missingRow() },
+  );
+  assert.equal(missingSite.sources[1].status, 'unknown');
+
+  const corruptSite = buildHoursSyncCheck(
+    { settings: STANDARD_ADMIN },
+    okRow(MATCHING_GOOGLE, '2026-12-27T11:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    { now: NOW_MS, websiteRow: { kind: 'corrupt', data: null, updatedAt: null } },
+  );
+  assert.equal(corruptSite.sources[1].status, 'error');
+
+  const emptyDaysSite = buildHoursSyncCheck(
+    { settings: STANDARD_ADMIN },
+    okRow(MATCHING_GOOGLE, '2026-12-27T11:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    { now: NOW_MS, websiteRow: okRow({ days: [], holidays: [], builtAt: '2026-12-27T08:00:00.000Z' }) },
+  );
+  assert.equal(emptyDaysSite.sources[1].status, 'error');
+});
+
+test('keeps Google pending during GBP propagation grace window and prevents unrelated saves from masking drift', () => {
+  const updatedAdmin = {
+    ...STANDARD_ADMIN,
+    set_at: '2026-12-27T17:50:00.000Z',
+    regular: STANDARD_ADMIN.regular.map((d) => (d.day === 1 ? { ...d, closed: false, open: '11:00', close: '14:00' } : d)),
+  };
+
+  // Check Google now ran 2 minutes after push (snapshotMs > googlePushMs), still within 30m propagation window
+  const duringPropagation = buildHoursSyncCheck(
+    {
+      settings: updatedAdmin,
+      google: { synced: true, synced_at: '2026-12-27T17:50:05.000Z' },
+      apple: { synced: true, marked_at: '2026-12-27T17:51:00.000Z' },
+    },
+    okRow(MATCHING_GOOGLE, '2026-12-27T17:52:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    {
+      now: Date.parse('2026-12-27T17:52:30.000Z'),
+      websiteRow: okRow({ ...MATCHING_GOOGLE, builtAt: '2026-12-27T08:00:00.000Z' }, '2026-12-27T08:00:00.000Z'),
+    },
+  );
+  assert.equal(duringPropagation.sources[0].status, 'pending');
+  assert.match(duringPropagation.sources[0].note ?? '', /30 minutes/);
+  assert.equal(duringPropagation.sources[1].status, 'pending');
+  assert.equal(duringPropagation.sources[1].pendingKind, 'waiting_on_google');
+  assert.equal(duringPropagation.outOfSyncCount, 0);
+
+  // Unrelated save (newer set_at) with OLD synced_at / marked_at MUST NOT mask real Google or Apple drift
+  const unrelatedSave = buildHoursSyncCheck(
+    {
+      settings: { ...updatedAdmin, set_at: '2026-12-27T17:55:00.000Z' },
+      google: { synced: true, synced_at: '2026-12-26T12:00:00.000Z' },
+      apple: { synced: true, marked_at: '2026-12-26T12:00:00.000Z' },
+    },
+    okRow(MATCHING_GOOGLE, '2026-12-27T11:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    { now: NOW_MS },
+  );
+  assert.equal(unrelatedSave.sources[0].status, 'out_of_sync');
+  assert.equal(unrelatedSave.sources[1].status, 'out_of_sync');
+  assert.equal(unrelatedSave.outOfSyncCount, 2);
 });
