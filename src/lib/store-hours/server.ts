@@ -1,60 +1,62 @@
-import { buildHoursSyncCheck } from './sync-check.mjs';
+import { loadHoursSyncCheckFromDb } from './sync-check.mjs';
+
+export type HoursSyncStatus =
+  | 'synced'
+  | 'out_of_sync'
+  | 'pending'
+  | 'stale'
+  | 'unknown'
+  | 'uncompared'
+  | 'error';
 
 export interface HoursSyncSource {
-  id: 'google_website' | 'apple_maps';
+  id: 'google_email' | 'apple_maps';
   label: string;
-  status: 'synced' | 'out_of_sync' | 'unknown' | 'error';
+  status: HoursSyncStatus;
   summary: string | null;
   checkedAt: string | null;
+  lastReadAt: string | null;
   note: string | null;
   diffs: string[];
 }
 
 export interface HoursSyncCheck {
   allSynced: boolean;
+  awaitingInitialSave: boolean;
   outOfSyncCount: number;
-  issueCount: number;
+  failedCount: number;
+  staleCount: number;
+  pendingCount: number;
+  loadError: string | null;
   adminSummary: string;
   sources: HoursSyncSource[];
 }
 
-function safeJson(raw: string | null | undefined): unknown {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
+export interface AdminHoursState {
+  settings: {
+    set: boolean;
+    set_at?: string | null;
+    regular: Array<{ day: number; closed: boolean; open: string; close: string }>;
+    holidays: Array<{ date: string; label?: string; closed: boolean; open: string; close: string }>;
+  };
+  google?: {
+    synced?: boolean;
+    synced_at?: string | null;
+  };
+  apple?: {
+    synced?: boolean;
+    marked_at?: string | null;
+  };
 }
 
 /**
- * Reads D1 `settings:hours` (Google/website/email) and `settings:apple-hours` (Apple Maps)
+ * Reads D1 `settings:hours` (Google & weekly email) and `settings:apple-hours` (Apple Maps)
  * in one query and compares them against the saved Admin/Medusa store hours.
  */
 export async function loadHoursSyncCheck(
   db: D1Database | undefined,
-  adminSettings: {
-    set: boolean;
-    regular: Array<{ day: number; closed: boolean; open: string; close: string }>;
-    holidays: Array<{ date: string; label?: string; closed: boolean; open: string; close: string }>;
-  } | null,
+  adminState: AdminHoursState | null,
   today: string,
 ): Promise<HoursSyncCheck | null> {
-  if (!db || !adminSettings) return null;
-  try {
-    const res = await db
-      .prepare("SELECT key, value, updated_at FROM settings WHERE key IN ('settings:hours', 'settings:apple-hours')")
-      .all<{ key: string; value: string; updated_at: string | null }>();
-    const rows = new Map((res.results ?? []).map((r) => [r.key, r]));
-    const hoursRow = rows.get('settings:hours');
-    const appleRow = rows.get('settings:apple-hours');
-    return buildHoursSyncCheck(
-      adminSettings,
-      hoursRow ? { data: safeJson(hoursRow.value), updatedAt: hoursRow.updated_at } : null,
-      appleRow ? { data: safeJson(appleRow.value), updatedAt: appleRow.updated_at } : null,
-      today,
-    );
-  } catch {
-    return null;
-  }
+  return loadHoursSyncCheckFromDb(db, adminState, today) as Promise<HoursSyncCheck | null>;
 }

@@ -24,7 +24,7 @@ if (!problem) {
   }
 }
 
-const syncCheck = initial ? await loadHoursSyncCheck(env.DB, initial.settings, today) : null;
+const syncCheck = initial ? await loadHoursSyncCheck(env.DB, initial, today) : null;
 
 const props: AppProps = {
   initial,

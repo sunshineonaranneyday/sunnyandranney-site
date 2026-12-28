@@ -1,19 +1,20 @@
 /**
- * Compares Admin/POS store hours against every live place customers see them:
- *  - Google, the website, and the weekly email (D1 `settings:hours`, synced each morning from Google Places)
+ * Compares Admin/POS store hours against the last morning checks stored in D1:
+ *  - Google & weekly email (D1 `settings:hours`, read each morning from Google Places;
+ *    powers the weekly email, StaciChat, and Schedule. Static website pages read at build time.)
  *  - Apple Maps (D1 `settings:apple-hours`, read each morning from maps.apple.com)
  *
  * Pure JS (no Node or browser APIs) so both the server and unit tests run it directly.
  */
 
-import { compareHours, dateText, fixLines, googleRanges, rangesText } from '../apple-hours.mjs';
+import { addDays, compareHours, dateText, googleRanges, localDate, rangesText } from '../apple-hours.mjs';
+import { STALE_AFTER_MS } from '../apple-hours-run.mjs';
 import { weekLines } from '../store-hours.mjs';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const WEEK_MON_FIRST = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-const BY_UTC_DAY = DAY_NAMES;
 
-const sameRanges = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+export const LOAD_ERROR_MESSAGE = 'Could not read the last check. Reload the page to try again.';
 
 /**
  * Normalizes SQLite `YYYY-MM-DD HH:MM:SS` (UTC) or ISO timestamps into valid ISO strings.
@@ -28,6 +29,24 @@ export function normalizeTimestamp(raw) {
     ? `${trimmed.replace(' ', 'T')}Z`
     : trimmed;
   return Number.isNaN(Date.parse(iso)) ? null : iso;
+}
+
+/** @param {string | null | undefined} raw */
+function parseMs(raw) {
+  const iso = normalizeTimestamp(raw);
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/** @param {...(string | null | undefined)} values */
+function maxValidMs(...values) {
+  let best = null;
+  for (const v of values) {
+    const ms = parseMs(v);
+    if (ms !== null && (best === null || ms > best)) best = ms;
+  }
+  return best;
 }
 
 /**
@@ -60,67 +79,19 @@ export function adminToPlaceHours(admin) {
   return { days, holidays };
 }
 
-/** 'YYYY-MM-DD' plus n days */
-function addDays(iso, n) {
-  const d = new Date(`${iso}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-}
-
-const weekdayOf = (iso) => BY_UTC_DAY[new Date(`${iso}T12:00:00Z`).getUTCDay()];
-
 /**
- * Compares Admin hours against the D1 `settings:hours` snapshot (which powers the website,
- * weekly email, StaciChat, and Schedule, synced each morning from Google Places).
- * Holiday overrides are compared across the next 7 days (`today` through `today + 6`)
- * because Google Places only exposes special days for the coming week.
- *
- * @param {{ days: any[], holidays: any[] }} adminHours
- * @param {{ days?: any[], holidays?: any[] } | null | undefined} googleHours
- * @param {string} today YYYY-MM-DD
- * @returns {{ status: 'synced' | 'out_of_sync' | 'unknown', summary: string | null, diffs: string[], note: string | null }}
+ * Converts a `{ days, holidays }` Google Places snapshot into the `AppleHours` shape
+ * so both Google and Apple go through `compareHours` from `apple-hours.mjs`.
+ * @param {{ days: any[], holidays?: any[] }} placeHours
  */
-export function compareAdminToGoogleSite(adminHours, googleHours, today) {
-  if (!googleHours || !Array.isArray(googleHours.days) || googleHours.days.length === 0) {
-    return {
-      status: 'unknown',
-      summary: null,
-      diffs: [],
-      note: 'Google and website hours have not synced into D1 yet.',
-    };
-  }
-
-  const aWeek = Object.fromEntries(WEEK_MON_FIRST.map((d) => [d, googleRanges(adminHours.days.find((x) => x.day === d))]));
-  const gWeek = Object.fromEntries(WEEK_MON_FIRST.map((d) => [d, googleRanges(googleHours.days.find((x) => x.day === d))]));
-  /** @type {string[]} */
-  const diffs = [];
-
-  for (const day of WEEK_MON_FIRST) {
-    if (!sameRanges(aWeek[day], gWeek[day])) {
-      diffs.push(`${day}: shows ${rangesText(gWeek[day])} (Admin has ${rangesText(aWeek[day])})`);
-    }
-  }
-
-  const aSpecial = new Map((adminHours.holidays ?? []).map((h) => [h.date, googleRanges(h)]));
-  const gSpecial = new Map((googleHours.holidays ?? []).map((h) => [h.date, googleRanges(h)]));
-  for (let i = 0; i < 7; i++) {
-    const date = addDays(today, i);
-    if (!aSpecial.has(date) && !gSpecial.has(date)) continue;
-    const day = weekdayOf(date);
-    const a = aSpecial.get(date) ?? aWeek[day];
-    const g = gSpecial.get(date) ?? gWeek[day];
-    if (sameRanges(a, g)) continue;
-    if (sameRanges(a, aWeek[day]) && !gSpecial.has(date)) continue;
-    if (sameRanges(g, gWeek[day]) && !aSpecial.has(date)) continue;
-    diffs.push(`${dateText(date)}: shows ${rangesText(g)} (Admin has ${rangesText(a)})`);
-  }
-
-  return {
-    status: diffs.length === 0 ? 'synced' : 'out_of_sync',
-    summary: weekLines(googleHours.days).join(' · '),
-    diffs,
-    note: null,
-  };
+function placeHoursToActual(placeHours) {
+  const week = Object.fromEntries(
+    WEEK_MON_FIRST.map((day) => [day, googleRanges(placeHours.days.find((x) => x.day === day))]),
+  );
+  const specials = (placeHours.holidays ?? [])
+    .filter((h) => h && typeof h.date === 'string')
+    .map((h) => ({ date: h.date, hours: googleRanges(h) }));
+  return { name: '', week, specials, closure: null, noHours: false };
 }
 
 /**
@@ -148,101 +119,296 @@ function appleWeekSummary(apple) {
 }
 
 /**
- * Compares Admin hours against the last Apple Maps read stored in D1 `settings:apple-hours`.
- * Reuses `compareHours` and `fixLines` from `apple-hours.mjs` so there is one comparison engine.
- *
- * @param {{ days: any[], holidays: any[] }} adminHours
- * @param {{ ok?: boolean, checkedAt?: string, readAt?: string, apple?: any, error?: string } | null | undefined} appleState
- * @param {string | null} updatedAt
- * @param {string} today YYYY-MM-DD
+ * One shared formatter for `compareHours` fixes across both Google and Apple.
+ * @param {import('../apple-hours.mjs').Fix[]} fixes
+ * @param {string} sourceName
+ * @returns {string[]}
  */
-export function compareAdminToAppleMaps(adminHours, appleState, updatedAt, today) {
-  if (!appleState) {
-    return {
-      status: /** @type {const} */ ('unknown'),
-      summary: null,
-      checkedAt: normalizeTimestamp(updatedAt),
-      diffs: /** @type {string[]} */ ([]),
-      note: 'Apple Maps has not been checked yet. The daily check runs every morning.',
-    };
+export function formatSyncDiffs(fixes, sourceName) {
+  return fixes.map((f) => {
+    if (f.kind === 'closure') {
+      return f.closure === 'permanent'
+        ? `${sourceName} says the store is permanently closed.`
+        : `${sourceName} says the store is temporarily closed.`;
+    }
+    if (f.kind === 'noHours') {
+      return `${sourceName} shows no store hours.`;
+    }
+    const when = f.kind === 'day' ? f.day : dateText(f.date);
+    return `${when}: shows ${rangesText(f.apple)} (Admin has ${rangesText(f.google)})`;
+  });
+}
+
+/**
+ * Parses a D1 settings row into an explicit `missing | corrupt | ok` envelope
+ * so corrupt JSON is reported as an error rather than "Not checked yet".
+ * @param {{ value?: string | null, updated_at?: string | null } | undefined | null} row
+ */
+export function parseSyncRow(row) {
+  if (!row) return { kind: 'missing', data: null, updatedAt: null };
+  const updatedAt = normalizeTimestamp(row.updated_at);
+  if (typeof row.value !== 'string' || !row.value.trim()) {
+    return { kind: 'corrupt', data: null, updatedAt };
   }
-  const checkedAt = normalizeTimestamp(appleState.readAt ?? appleState.checkedAt ?? updatedAt);
-  if (appleState.ok === false || !appleState.apple) {
+  try {
+    const parsed = JSON.parse(row.value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { kind: 'corrupt', data: null, updatedAt };
+    }
+    return { kind: 'ok', data: parsed, updatedAt };
+  } catch {
+    return { kind: 'corrupt', data: null, updatedAt };
+  }
+}
+
+/**
+ * Builds the Google & weekly email row from its parsed D1 snapshot.
+ */
+function buildGoogleSource(adminHours, adminState, googleRow, today, nowMs) {
+  const base = {
+    id: 'google_email',
+    label: 'Google & weekly email',
+    summary: null,
+    checkedAt: googleRow.updatedAt,
+    lastReadAt: null,
+    note: null,
+    diffs: [],
+  };
+
+  if (googleRow.kind === 'corrupt') {
+    return { ...base, status: 'error', note: 'Could not read the saved Google hours check.' };
+  }
+
+  const googlePushMs = adminState.google?.synced
+    ? maxValidMs(adminState.google.synced_at, adminState.settings.set_at)
+    : null;
+
+  const googleHours = googleRow.kind === 'ok' ? googleRow.data : null;
+  if (!googleHours || !Array.isArray(googleHours.days) || googleHours.days.length === 0) {
+    if (googleRow.kind === 'ok') {
+      return { ...base, status: 'error', note: 'Could not read the saved Google hours check.' };
+    }
+    if (adminState.settings.set && googlePushMs !== null) {
+      return { ...base, status: 'pending', note: 'Sent to Google. Next check tomorrow morning.' };
+    }
+    return { ...base, status: 'unknown', note: 'Google hours have not been read yet.' };
+  }
+
+  const summary = weekLines(googleHours.days).join(' · ');
+  if (!adminState.settings.set) {
+    return { ...base, status: 'uncompared', summary };
+  }
+
+  const snapshotMs = parseMs(googleRow.updatedAt);
+  if (snapshotMs !== null && nowMs - snapshotMs >= STALE_AFTER_MS) {
     return {
-      status: /** @type {const} */ ('error'),
-      summary: null,
-      checkedAt,
-      diffs: /** @type {string[]} */ ([]),
-      note: appleState.error || 'Could not read Apple Maps during the last check.',
+      ...base,
+      status: 'stale',
+      summary,
+      note: 'This morning check has not run for over 3 days.',
     };
   }
 
-  const compared = compareHours(adminHours, appleState.apple, { today });
-  const lines = fixLines(compared.fixes, adminHours);
-  const diffs = lines.map((line) => {
-    if (!line.now) return `${line.what}: ${line.set}`;
-    const cleanNow = line.now.replace(/^Apple Maps (?:says|shows)\s+/i, '');
-    const cleanSet = line.set.replace(/^Open\s+/i, '');
-    return `${line.what}: shows ${cleanNow} (Admin has ${cleanSet})`;
-  });
+  const windowEnd = snapshotMs !== null ? addDays(localDate(snapshotMs), 6) : undefined;
+  const compared = compareHours(adminHours, placeHoursToActual(googleHours), { today, windowEnd });
+  if (compared.matches) {
+    return { ...base, status: 'synced', summary };
+  }
+
+  if (googlePushMs !== null && (snapshotMs === null || googlePushMs > snapshotMs)) {
+    return {
+      ...base,
+      status: 'pending',
+      summary,
+      note: 'Sent to Google. Next check tomorrow morning.',
+    };
+  }
 
   return {
-    status: /** @type {'synced' | 'out_of_sync'} */ (compared.matches ? 'synced' : 'out_of_sync'),
-    summary: appleWeekSummary(appleState.apple),
-    checkedAt,
-    diffs,
-    note: null,
+    ...base,
+    status: 'out_of_sync',
+    summary,
+    diffs: formatSyncDiffs(compared.fixes, 'Google'),
   };
 }
 
 /**
- * Full cross-channel hours sync check shown on Admin > Customers > Store hours.
- *
- * @param {{
- *   set: boolean,
- *   regular: Array<{ day: number, closed: boolean, open: string, close: string }>,
- *   holidays: Array<{ date: string, label?: string, closed: boolean, open: string, close: string }>,
- * }} adminSettings
- * @param {{ data: any, updatedAt: string | null } | null} d1Hours
- * @param {{ data: any, updatedAt: string | null } | null} d1Apple
- * @param {string} today YYYY-MM-DD
+ * Builds the Apple Maps row from its parsed D1 snapshot.
  */
-export function buildHoursSyncCheck(adminSettings, d1Hours, d1Apple, today) {
-  const adminHours = adminToPlaceHours(adminSettings);
-  const adminSummary = weekLines(adminHours.days).join(' · ');
+function buildAppleSource(adminHours, adminState, appleRow, today, nowMs) {
+  const base = {
+    id: 'apple_maps',
+    label: 'Apple Maps',
+    summary: null,
+    checkedAt: appleRow.updatedAt,
+    lastReadAt: null,
+    note: null,
+    diffs: [],
+  };
 
-  const googleSite = compareAdminToGoogleSite(adminHours, d1Hours?.data ?? null, today);
-  const appleMaps = compareAdminToAppleMaps(adminHours, d1Apple?.data ?? null, d1Apple?.updatedAt ?? null, today);
+  if (appleRow.kind === 'corrupt') {
+    return { ...base, status: 'error', note: 'Could not read the saved Apple Maps check.' };
+  }
 
-  const sources = [
-    {
-      id: /** @type {const} */ ('google_website'),
-      label: 'Google, website & weekly email',
-      status: googleSite.status,
-      summary: googleSite.summary,
-      checkedAt: normalizeTimestamp(d1Hours?.updatedAt),
-      note: googleSite.note,
-      diffs: googleSite.diffs,
-    },
-    {
-      id: /** @type {const} */ ('apple_maps'),
-      label: 'Apple Maps',
-      status: appleMaps.status,
-      summary: appleMaps.summary,
-      checkedAt: appleMaps.checkedAt,
-      note: appleMaps.note,
-      diffs: appleMaps.diffs,
-    },
-  ];
+  const appleMarkedMs = adminState.apple?.synced
+    ? maxValidMs(adminState.apple.marked_at, adminState.settings.set_at)
+    : null;
 
-  const outOfSyncCount = sources.filter((s) => s.status === 'out_of_sync').length;
-  const issueCount = sources.filter((s) => s.status === 'error' || s.status === 'unknown').length;
+  if (appleRow.kind === 'missing') {
+    if (adminState.settings.set && appleMarkedMs !== null) {
+      return { ...base, status: 'pending', note: 'Marked updated in Apple Business. Next check tomorrow morning.' };
+    }
+    return { ...base, status: 'unknown', note: 'Apple Maps has not been checked yet.' };
+  }
+
+  const appleState = appleRow.data;
+  const summary = appleWeekSummary(appleState.apple);
+
+  if (appleState.ok === false) {
+    const attemptAt = normalizeTimestamp(appleState.checkedAt) ?? appleRow.updatedAt;
+    const readAt = normalizeTimestamp(appleState.readAt);
+    return {
+      ...base,
+      status: 'error',
+      summary,
+      checkedAt: attemptAt,
+      lastReadAt: readAt && readAt !== attemptAt ? readAt : null,
+      note: 'We could not read Apple Maps on the last morning check. We will try again tomorrow.',
+    };
+  }
+
+  if (!appleState.apple || typeof appleState.apple !== 'object') {
+    return { ...base, status: 'error', note: 'Could not read the saved Apple Maps check.' };
+  }
+
+  const checkedAt =
+    normalizeTimestamp(appleState.readAt) ?? normalizeTimestamp(appleState.checkedAt) ?? appleRow.updatedAt;
+
+  if (!adminState.settings.set) {
+    return { ...base, status: 'uncompared', summary, checkedAt };
+  }
+
+  const checkedMs = parseMs(checkedAt);
+  if (checkedMs !== null && nowMs - checkedMs >= STALE_AFTER_MS) {
+    return {
+      ...base,
+      status: 'stale',
+      summary,
+      checkedAt,
+      note: 'This morning check has not run for over 3 days.',
+    };
+  }
+
+  const compared = compareHours(adminHours, appleState.apple, { today });
+  if (compared.matches) {
+    return { ...base, status: 'synced', summary, checkedAt };
+  }
+
+  if (appleMarkedMs !== null && (checkedMs === null || appleMarkedMs > checkedMs)) {
+    return {
+      ...base,
+      status: 'pending',
+      summary,
+      checkedAt,
+      note: 'Marked updated in Apple Business. Next check tomorrow morning.',
+    };
+  }
 
   return {
-    allSynced: outOfSyncCount === 0 && issueCount === 0,
+    ...base,
+    status: 'out_of_sync',
+    summary,
+    checkedAt,
+    diffs: formatSyncDiffs(compared.fixes, 'Apple Maps'),
+  };
+}
+
+/**
+ * Builds the complete sync check payload returned by the Store Hours page and API.
+ * @param {{
+ *   settings: { set: boolean, set_at?: string | null, regular: any[], holidays: any[] },
+ *   google?: { synced?: boolean, synced_at?: string | null },
+ *   apple?: { synced?: boolean, marked_at?: string | null },
+ * }} adminState
+ * @param {{ kind: 'missing' | 'corrupt' | 'ok', data: any, updatedAt: string | null }} googleRow
+ * @param {{ kind: 'missing' | 'corrupt' | 'ok', data: any, updatedAt: string | null }} appleRow
+ * @param {string} today YYYY-MM-DD
+ * @param {{ now?: number }} [options]
+ */
+export function buildHoursSyncCheck(adminState, googleRow, appleRow, today, { now = Date.now() } = {}) {
+  const adminHours = adminToPlaceHours(adminState.settings);
+  const adminSummary = weekLines(adminHours.days).join(' · ');
+  const sources = [
+    buildGoogleSource(adminHours, adminState, googleRow, today, now),
+    buildAppleSource(adminHours, adminState, appleRow, today, now),
+  ];
+
+  const awaitingInitialSave = !adminState.settings.set;
+  const outOfSyncCount = sources.filter((s) => s.status === 'out_of_sync').length;
+  const failedCount = sources.filter((s) => s.status === 'error').length;
+  const staleCount = sources.filter((s) => s.status === 'stale').length;
+  const pendingCount = sources.filter((s) => s.status === 'pending').length;
+  const allSynced = !awaitingInitialSave && sources.every((s) => s.status === 'synced');
+
+  return {
+    allSynced,
+    awaitingInitialSave,
     outOfSyncCount,
-    issueCount,
+    failedCount,
+    staleCount,
+    pendingCount,
+    loadError: null,
     adminSummary,
     sources,
   };
+}
+
+/**
+ * Loads `settings:hours` and `settings:apple-hours` from D1 in one query,
+ * logs any D1/parse/check errors on the server, and returns an explicit failure
+ * object instead of silently hiding the card when D1 is unavailable.
+ */
+export async function loadHoursSyncCheckFromDb(db, adminState, today, { now = Date.now(), log = console } = {}) {
+  if (!adminState?.settings) return null;
+  const adminSummary = weekLines(adminToPlaceHours(adminState.settings).days).join(' · ');
+  const failedResult = {
+    allSynced: false,
+    awaitingInitialSave: !adminState.settings.set,
+    outOfSyncCount: 0,
+    failedCount: 1,
+    staleCount: 0,
+    pendingCount: 0,
+    loadError: LOAD_ERROR_MESSAGE,
+    adminSummary,
+    sources: [],
+  };
+
+  if (!db) {
+    log.error('[store-hours] D1 binding is missing; cannot read hours sync check.');
+    return failedResult;
+  }
+
+  try {
+    const res = await db
+      .prepare("SELECT key, value, updated_at FROM settings WHERE key IN ('settings:hours', 'settings:apple-hours')")
+      .all();
+    const rows = new Map((res.results ?? []).map((r) => [r.key, r]));
+    const googleRow = parseSyncRow(rows.get('settings:hours'));
+    const appleRow = parseSyncRow(rows.get('settings:apple-hours'));
+
+    if (googleRow.kind === 'corrupt') {
+      log.error('[store-hours] Corrupt JSON in D1 settings:hours');
+    }
+    if (appleRow.kind === 'corrupt') {
+      log.error('[store-hours] Corrupt JSON in D1 settings:apple-hours');
+    }
+    if (appleRow.kind === 'ok' && appleRow.data?.ok === false && appleRow.data?.error) {
+      log.warn('[store-hours] Apple Maps morning check error:', appleRow.data.error);
+    }
+
+    return buildHoursSyncCheck(adminState, googleRow, appleRow, today, { now });
+  } catch (err) {
+    log.error('[store-hours] Failed to read hours sync check from D1:', err);
+    return failedResult;
+  }
 }

@@ -171,7 +171,7 @@ export function googleRanges(d) {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /** 'YYYY-MM-DD' plus n days */
-function addDays(iso, n) {
+export function addDays(iso, n) {
   const d = new Date(`${iso}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
@@ -185,7 +185,7 @@ function addDays(iso, n) {
  * listed twice.
  * @param {{ days: { day: string, open: string, close: string, closed: boolean }[], holidays?: { date: string, open: string, close: string, closed: boolean }[] }} google
  * @param {AppleHours} apple
- * @param {{ today: string }} o
+ * @param {{ today: string, windowEnd?: string }} o
  * @returns {{ matches: boolean, fixes: Fix[] }}
  *
  * @typedef {{ kind: 'closure', closure: 'temporary' | 'permanent' }
@@ -193,7 +193,7 @@ function addDays(iso, n) {
  *   | { kind: 'day', day: string, google: Ranges, apple: Ranges }
  *   | { kind: 'date', date: string, google: Ranges, apple: Ranges }} Fix
  */
-export function compareHours(google, apple, { today }) {
+export function compareHours(google, apple, { today, windowEnd }) {
   const gWeek = Object.fromEntries(WEEK.map((d) => [d, googleRanges(google.days.find((x) => x.day === d))]));
   /** @type {Fix[]} */
   const fixes = [];
@@ -205,6 +205,7 @@ export function compareHours(google, apple, { today }) {
   const aSpecial = new Map(apple.specials.map((s) => [s.date, s.hours]));
   for (let i = 0; i < 7; i++) {
     const date = addDays(today, i);
+    if (windowEnd && date > windowEnd) break;
     if (!gSpecial.has(date) && !aSpecial.has(date)) continue;
     const day = weekdayOf(date);
     const g = gSpecial.get(date) ?? gWeek[day];
