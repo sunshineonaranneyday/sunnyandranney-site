@@ -891,10 +891,13 @@ async function hydrateLiveNavMarks(force = false): Promise<void> {
   }) as Record<string, LiveNavMark>;
 
   applyLiveNavMarks(marks);
-  try {
-    sessionStorage.setItem(OPS_MARKS_KEY, JSON.stringify({ at: Date.now(), marks }));
-  } catch {
-    // Ignore storage write errors.
+  const allLoaded = [pickupsRes, emailsRes, casesRes, stuckRes, hoursRes].every((r) => r !== null);
+  if (allLoaded) {
+    try {
+      sessionStorage.setItem(OPS_MARKS_KEY, JSON.stringify({ at: Date.now(), marks }));
+    } catch {
+      // Ignore storage write errors.
+    }
   }
 }
 void hydrateLiveNavMarks();

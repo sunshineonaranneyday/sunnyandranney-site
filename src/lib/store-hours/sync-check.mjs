@@ -18,6 +18,7 @@ const WEEK_MON_FIRST = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 
 export const LOAD_ERROR_MESSAGE = 'Could not read the last check. Reload the page to try again.';
 export const WEBSITE_REBUILD_KEY = 'settings:hours-rebuild';
+export const DEFAULT_HOURS_SYNC_URL = 'https://hours-sync.soard.workers.dev';
 /** Debounced Pages deploy takes 15-30m plus ~2m build; after 60m an un-deployed rebuild is no longer pending. */
 export const REBUILD_PENDING_WINDOW_MS = 60 * 60 * 1000;
 /** Google Business Profile edits routinely take 1-30m to appear in Google Places API reads. */
@@ -221,15 +222,20 @@ function buildGoogleSource(adminHours, adminState, googleRow, today, nowMs) {
     return { ...base, status: 'synced', summary };
   }
 
-  // Keep status pending when either the snapshot predates the push OR we are still within
-  // Google's GBP -> Places propagation grace window (up to 30m after pushing).
-  const inPropagationGrace =
-    googlePushMs !== null && nowMs >= googlePushMs && nowMs - googlePushMs < GOOGLE_PROPAGATION_WINDOW_MS;
-  if (googlePushMs !== null && (snapshotMs === null || googlePushMs > snapshotMs || inPropagationGrace)) {
-    const note =
-      snapshotMs !== null && snapshotMs >= googlePushMs
+  // Base propagation grace on when Google was read (snapshotMs), not nowMs, so a reading taken
+  // 2 minutes after pushing cannot flip to a false Out of sync 30 minutes later with no new check.
+  const readingInGrace =
+    googlePushMs !== null &&
+    snapshotMs !== null &&
+    snapshotMs >= googlePushMs &&
+    snapshotMs - googlePushMs < GOOGLE_PROPAGATION_WINDOW_MS;
+  if (googlePushMs !== null && (snapshotMs === null || googlePushMs > snapshotMs || readingInGrace)) {
+    const windowElapsed = nowMs - googlePushMs >= GOOGLE_PROPAGATION_WINDOW_MS;
+    const note = windowElapsed
+      ? 'Sent to Google over 30 minutes ago. Click Check Google now to confirm.'
+      : snapshotMs !== null && snapshotMs >= googlePushMs
         ? 'Sent to Google. Google Maps can take up to 30 minutes to show updates.'
-        : 'Sent to Google. Click Check Google now or wait for the morning check.';
+        : 'Sent to Google. Click Check Google now in a few minutes, or wait for the morning check.';
     return {
       ...base,
       status: 'pending',
@@ -252,7 +258,16 @@ function buildGoogleSource(adminHours, adminState, googleRow, today, nowMs) {
  * Compares against the FULL `{ today }` 7-day holiday window (never capped at `builtAt + 6`)
  * so an older static build missing today's or an upcoming holiday is always flagged.
  */
-function buildWebsiteSource(adminHours, adminState, websiteRow, rebuildRow, googleSource, googleRow, today, nowMs) {
+function buildWebsiteSource(
+  adminHours,
+  adminState,
+  websiteRow,
+  rebuildRow,
+  googleSource,
+  googleMatchesFullWeek,
+  today,
+  nowMs,
+) {
   const rawBuiltAt = websiteRow?.kind === 'ok' ? websiteRow.data?.builtAt ?? websiteRow.updatedAt : websiteRow?.updatedAt;
   const builtAt = normalizeTimestamp(rawBuiltAt);
   const base = {
@@ -318,19 +333,11 @@ function buildWebsiteSource(adminHours, adminState, websiteRow, rebuildRow, goog
       status: 'pending',
       pendingKind: 'waiting_on_google',
       summary,
-      note: 'Waiting for Google to show the new hours before rebuilding the website.',
+      note: 'To update the website today, click Check Google now once Google reflects the change. Otherwise it updates after the morning check.',
     };
   }
 
-  // Only allow Rebuild website when D1 settings:hours matches Admin across the FULL 7-day
-  // window (including today + 6), so rebuilding never bakes yesterday's incomplete holiday window.
-  const googleHours = googleRow?.kind === 'ok' ? googleRow.data : null;
-  const googleMatchesFullWindow =
-    googleSource.status === 'synced' &&
-    Boolean(googleHours && Array.isArray(googleHours.days) && googleHours.days.length > 0) &&
-    compareHours(adminHours, placeHoursToActual(googleHours), { today }).matches;
-
-  const note = googleMatchesFullWindow
+  const note = googleMatchesFullWeek
     ? null
     : googleSource.status === 'synced'
       ? 'Click Check Google now to pull the full upcoming week before rebuilding the website.'
@@ -341,7 +348,7 @@ function buildWebsiteSource(adminHours, adminState, websiteRow, rebuildRow, goog
     status: 'out_of_sync',
     summary,
     diffs: formatSyncDiffs(compared.fixes, 'Website'),
-    canRebuild: googleMatchesFullWindow,
+    canRebuild: googleMatchesFullWeek,
     note,
   };
 }
@@ -466,9 +473,18 @@ export function buildHoursSyncCheck(
   const adminHours = adminToPlaceHours(adminState.settings);
   const adminSummary = weekLines(adminHours.days).join(' · ');
   const googleSource = buildGoogleSource(adminHours, adminState, googleRow, today, now);
+  const googleHours = googleRow?.kind === 'ok' ? googleRow.data : null;
+  const googleMatchesFullWeek =
+    adminState.settings.set &&
+    googleSource.status === 'synced' &&
+    Boolean(googleHours && Array.isArray(googleHours.days) && googleHours.days.length > 0) &&
+    compareHours(adminHours, placeHoursToActual(googleHours), { today }).matches;
+
   const sources = [googleSource];
   if (websiteRow) {
-    sources.push(buildWebsiteSource(adminHours, adminState, websiteRow, rebuildRow, googleSource, googleRow, today, now));
+    sources.push(
+      buildWebsiteSource(adminHours, adminState, websiteRow, rebuildRow, googleSource, googleMatchesFullWeek, today, now),
+    );
   }
   sources.push(buildAppleSource(adminHours, adminState, appleRow, today, now));
 
@@ -482,6 +498,7 @@ export function buildHoursSyncCheck(
   return {
     allSynced,
     awaitingInitialSave,
+    googleMatchesFullWeek,
     outOfSyncCount,
     failedCount,
     staleCount,
@@ -490,6 +507,122 @@ export function buildHoursSyncCheck(
     adminSummary,
     sources,
   };
+}
+
+/**
+ * Validates whether a manual website rebuild may be queued. Fails closed unless Admin hours
+ * are saved, D1 loaded cleanly, and Google matches Admin across the full 7-day window.
+ * @param {{ settings?: { set?: boolean } } | null | undefined} adminData
+ * @param {any} syncCheck
+ * @returns {{ ok: true } | { ok: false, status: number, error: string }}
+ */
+export function validateWebsiteRebuild(adminData, syncCheck) {
+  if (!adminData?.settings?.set) {
+    return { ok: false, status: 409, error: 'Save your store hours first.' };
+  }
+  if (!syncCheck || syncCheck.loadError) {
+    return { ok: false, status: 503, error: syncCheck?.loadError ?? 'Could not verify Google hours right now.' };
+  }
+  const googleSrc = (syncCheck.sources ?? []).find((s) => s.id === 'google_email');
+  if (!googleSrc || googleSrc.status !== 'synced') {
+    return {
+      ok: false,
+      status: 409,
+      error: 'Google has not matched Admin yet. Update Google and click Check Google now first.',
+    };
+  }
+  if (!syncCheck.googleMatchesFullWeek) {
+    return {
+      ok: false,
+      status: 409,
+      error: 'Click Check Google now to pull the full upcoming week before rebuilding the website.',
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Reads `/hours.json` from the deployed Cloudflare Pages build (`env.ASSETS.fetch` or HTTP fallback).
+ * Returns `'missing'` ONLY for a real 404; fetch failures, non-OK responses, body read errors,
+ * and corrupt JSON all return `'corrupt'` so only the Website row shows `Check failed`. Never rejects.
+ * @param {any} env
+ * @param {URL | string | undefined} originUrl
+ * @param {{ fetchImpl?: typeof fetch, log?: { error: (...a: any[]) => void, warn: (...a: any[]) => void } }} [options]
+ */
+export async function readBuiltWebsiteHoursImpl(env, originUrl, { fetchImpl = fetch, log = console } = {}) {
+  if (!originUrl) return { kind: 'missing', data: null, updatedAt: null };
+  const url = new URL('/hours.json', originUrl);
+  let res;
+  try {
+    res = env?.ASSETS ? await env.ASSETS.fetch(url) : await fetchImpl(url, { signal: AbortSignal.timeout(4000) });
+  } catch (err) {
+    log.error('[store-hours] Failed to fetch built /hours.json:', err);
+    return { kind: 'corrupt', data: null, updatedAt: null };
+  }
+  if (res.status === 404) return { kind: 'missing', data: null, updatedAt: null };
+  if (!res.ok) {
+    log.error(`[store-hours] Built /hours.json returned ${res.status}`);
+    return { kind: 'corrupt', data: null, updatedAt: null };
+  }
+  let text;
+  try {
+    text = await res.text();
+  } catch (err) {
+    log.error('[store-hours] Failed to read body of built /hours.json:', err);
+    return { kind: 'corrupt', data: null, updatedAt: null };
+  }
+  try {
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      log.error('[store-hours] Corrupt JSON shape in built /hours.json');
+      return { kind: 'corrupt', data: null, updatedAt: null };
+    }
+    return {
+      kind: 'ok',
+      data: parsed,
+      updatedAt: normalizeTimestamp(parsed.builtAt ?? null),
+    };
+  } catch (err) {
+    log.error('[store-hours] Invalid JSON in built /hours.json:', err);
+    return { kind: 'corrupt', data: null, updatedAt: null };
+  }
+}
+
+/**
+ * Triggers a live Google Places read on `hours-sync` (`POST /sync`) using one shared
+ * timeout-bounded request init for both the `HOURS_SYNC` Service Binding and URL fallback.
+ * @param {any} env
+ * @param {{ fetchImpl?: typeof fetch, log?: { error: (...a: any[]) => void } }} [options]
+ */
+export async function triggerLiveGoogleRefreshImpl(env, { fetchImpl = fetch, log = console } = {}) {
+  if (!env?.SYNC_SECRET) {
+    log.error('[store-hours] SYNC_SECRET is missing; cannot trigger live Google check.');
+    return { ok: false, status: 503, message: 'Live Google check is not configured on this server yet.' };
+  }
+  const reqInit = {
+    method: 'POST',
+    headers: { 'X-Sync-Secret': env.SYNC_SECRET },
+    signal: AbortSignal.timeout(15_000),
+  };
+  try {
+    const res = env.HOURS_SYNC
+      ? await env.HOURS_SYNC.fetch(new Request('https://hours-sync/sync', reqInit))
+      : await fetchImpl(`${(env.HOURS_SYNC_URL || DEFAULT_HOURS_SYNC_URL).replace(/\/$/, '')}/sync`, reqInit);
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      log.error(`[store-hours] hours-sync POST /sync returned ${res.status}: ${detail.slice(0, 200)}`);
+      return { ok: false, status: 502, message: 'Could not read Google right now. Try again in a moment.' };
+    }
+    const body = await res.json().catch(() => ({}));
+    if (body.ok === false) {
+      log.error('[store-hours] hours-sync POST /sync returned ok:false');
+      return { ok: false, status: 502, message: 'Could not read Google right now. Try again in a moment.' };
+    }
+    return { ok: true, rebuildQueued: Boolean(body.rebuildQueued) };
+  } catch (err) {
+    log.error('[store-hours] Live Google check request failed:', err);
+    return { ok: false, status: 502, message: 'Could not reach Google right now. Try again in a moment.' };
+  }
 }
 
 /**
@@ -517,6 +650,7 @@ export async function loadHoursSyncCheckFromDb(
   const failedResult = {
     allSynced: false,
     awaitingInitialSave: !adminState.settings.set,
+    googleMatchesFullWeek: false,
     outOfSyncCount: 0,
     failedCount: 1,
     staleCount: 0,
