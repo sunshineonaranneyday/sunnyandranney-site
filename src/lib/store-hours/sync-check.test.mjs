@@ -6,6 +6,9 @@ import {
   loadHoursSyncCheckFromDb,
   normalizeTimestamp,
   parseSyncRow,
+  readBuiltWebsiteHoursImpl,
+  triggerLiveGoogleRefreshImpl,
+  validateWebsiteRebuild,
 } from './sync-check.mjs';
 
 const STANDARD_ADMIN = {
@@ -438,6 +441,8 @@ test('compares built static website hours, allows rebuild when Google matches, a
   assert.equal(rebuildQueued.outOfSyncCount, 0);
   assert.equal(rebuildQueued.pendingCount, 1);
   assert.equal(rebuildQueued.sources[1].status, 'pending');
+  assert.equal(rebuildQueued.sources[1].pendingKind, 'rebuild_queued');
+  assert.equal(rebuildQueued.sources[1].willDeployAt, '2026-12-27T18:05:00.000Z');
   assert.match(rebuildQueued.sources[1].note ?? '', /Website rebuild queued/);
 
   // Out-of-sync website when Google is ALSO out of sync -> canRebuild: false
@@ -582,6 +587,40 @@ test('keeps Google pending during GBP propagation grace window and prevents unre
   assert.equal(duringPropagation.sources[1].pendingKind, 'waiting_on_google');
   assert.equal(duringPropagation.outOfSyncCount, 0);
 
+  // Push at 17:50, reading at 17:52, now at 18:30 (>30m later with NO new check):
+  // MUST stay pending (not falsely flip to out_of_sync) and prompt to click Check Google now!
+  const afterWindowNoNewCheck = buildHoursSyncCheck(
+    {
+      settings: updatedAdmin,
+      google: { synced: true, synced_at: '2026-12-27T17:50:00.000Z' },
+      apple: { synced: true, marked_at: '2026-12-27T17:51:00.000Z' },
+    },
+    okRow(MATCHING_GOOGLE, '2026-12-27T17:52:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    {
+      now: Date.parse('2026-12-27T18:30:00.000Z'),
+      websiteRow: okRow({ ...MATCHING_GOOGLE, builtAt: '2026-12-27T08:00:00.000Z' }, '2026-12-27T08:00:00.000Z'),
+    },
+  );
+  assert.equal(afterWindowNoNewCheck.sources[0].status, 'pending');
+  assert.match(afterWindowNoNewCheck.sources[0].note ?? '', /Check Google now/);
+  assert.equal(afterWindowNoNewCheck.outOfSyncCount, 0);
+
+  // Reading taken AFTER the 30m window (at 18:25) still showing old hours -> genuine out_of_sync!
+  const afterWindowNewCheck = buildHoursSyncCheck(
+    {
+      settings: updatedAdmin,
+      google: { synced: true, synced_at: '2026-12-27T17:50:00.000Z' },
+      apple: { synced: true, marked_at: '2026-12-27T17:51:00.000Z' },
+    },
+    okRow(MATCHING_GOOGLE, '2026-12-27T18:25:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    { now: Date.parse('2026-12-27T18:30:00.000Z') },
+  );
+  assert.equal(afterWindowNewCheck.sources[0].status, 'out_of_sync');
+
   // Unrelated save (newer set_at) with OLD synced_at / marked_at MUST NOT mask real Google or Apple drift
   const unrelatedSave = buildHoursSyncCheck(
     {
@@ -597,4 +636,163 @@ test('keeps Google pending during GBP propagation grace window and prevents unre
   assert.equal(unrelatedSave.sources[0].status, 'out_of_sync');
   assert.equal(unrelatedSave.sources[1].status, 'out_of_sync');
   assert.equal(unrelatedSave.outOfSyncCount, 2);
+});
+
+test('readBuiltWebsiteHoursImpl, triggerLiveGoogleRefreshImpl, websiteRowPromise, and validateWebsiteRebuild handle every edge case', async () => {
+  const quietLog = { error: () => {}, warn: () => {} };
+
+  // readBuiltWebsiteHoursImpl: 404 -> missing; 500, bad JSON, thrown fetch, thrown text() -> corrupt (never rejects)
+  const r404 = await readBuiltWebsiteHoursImpl(
+    { ASSETS: { fetch: async () => new Response('not found', { status: 404 }) } },
+    'https://admin.sunnyandranney.com/admin/store-hours/',
+    { log: quietLog },
+  );
+  assert.equal(r404.kind, 'missing');
+
+  const r500 = await readBuiltWebsiteHoursImpl(
+    { ASSETS: { fetch: async () => new Response('err', { status: 500 }) } },
+    'https://admin.sunnyandranney.com/admin/store-hours/',
+    { log: quietLog },
+  );
+  assert.equal(r500.kind, 'corrupt');
+
+  const rBadJson = await readBuiltWebsiteHoursImpl(
+    { ASSETS: { fetch: async () => new Response('<html>oops</html>', { status: 200 }) } },
+    'https://admin.sunnyandranney.com/admin/store-hours/',
+    { log: quietLog },
+  );
+  assert.equal(rBadJson.kind, 'corrupt');
+
+  const rThrownFetch = await readBuiltWebsiteHoursImpl(
+    {
+      ASSETS: {
+        fetch: async () => {
+          throw new Error('network down');
+        },
+      },
+    },
+    'https://admin.sunnyandranney.com/admin/store-hours/',
+    { log: quietLog },
+  );
+  assert.equal(rThrownFetch.kind, 'corrupt');
+
+  const rThrownBody = await readBuiltWebsiteHoursImpl(
+    {
+      ASSETS: {
+        fetch: async () => ({
+          status: 200,
+          ok: true,
+          text: async () => {
+            throw new Error('stream aborted');
+          },
+        }),
+      },
+    },
+    'https://admin.sunnyandranney.com/admin/store-hours/',
+    { log: quietLog },
+  );
+  assert.equal(rThrownBody.kind, 'corrupt');
+
+  const rOk = await readBuiltWebsiteHoursImpl(
+    {
+      ASSETS: {
+        fetch: async () =>
+          new Response(JSON.stringify({ ...MATCHING_GOOGLE, builtAt: '2026-12-27T08:00:00.000Z' }), { status: 200 }),
+      },
+    },
+    'https://admin.sunnyandranney.com/admin/store-hours/',
+    { log: quietLog },
+  );
+  assert.equal(rOk.kind, 'ok');
+  assert.equal(rOk.updatedAt, '2026-12-27T08:00:00.000Z');
+
+  // loadHoursSyncCheckFromDb with websiteRowPromise runs in parallel and integrates website row
+  const fakeDb = {
+    prepare: () => ({
+      all: async () => ({
+        results: [
+          { key: 'settings:hours', value: JSON.stringify(MATCHING_GOOGLE), updated_at: '2026-12-27 11:00:00' },
+          { key: 'settings:apple-hours', value: JSON.stringify(MATCHING_APPLE), updated_at: '2026-12-27 11:05:00' },
+        ],
+      }),
+    }),
+  };
+  const fromPromise = await loadHoursSyncCheckFromDb(fakeDb, { settings: STANDARD_ADMIN }, '2026-12-27', {
+    now: NOW_MS,
+    log: quietLog,
+    websiteRowPromise: Promise.resolve(rOk),
+  });
+  assert.equal(fromPromise.allSynced, true);
+  assert.equal(fromPromise.sources[1].id, 'website');
+  assert.equal(fromPromise.googleMatchesFullWeek, true);
+
+  // triggerLiveGoogleRefreshImpl: uses HOURS_SYNC binding when present (with timeout signal), URL when absent
+  let bindingCalled = false;
+  let bindingHadSignal = false;
+  const viaBinding = await triggerLiveGoogleRefreshImpl(
+    {
+      SYNC_SECRET: 'secret123',
+      HOURS_SYNC: {
+        fetch: async (req) => {
+          bindingCalled = true;
+          bindingHadSignal = Boolean(req.signal);
+          assert.equal(req.headers.get('X-Sync-Secret'), 'secret123');
+          return new Response(JSON.stringify({ ok: true, rebuildQueued: true }), { status: 200 });
+        },
+      },
+    },
+    {
+      fetchImpl: async () => {
+        throw new Error('should not call URL fetch when HOURS_SYNC is bound');
+      },
+      log: quietLog,
+    },
+  );
+  assert.equal(bindingCalled, true);
+  assert.equal(bindingHadSignal, true);
+  assert.deepEqual(viaBinding, { ok: true, rebuildQueued: true });
+
+  let urlCalled = '';
+  const viaUrl = await triggerLiveGoogleRefreshImpl(
+    { SYNC_SECRET: 'secret123', HOURS_SYNC_URL: 'https://hours-sync.example.test/' },
+    {
+      fetchImpl: async (url, init) => {
+        urlCalled = String(url);
+        assert.equal(init.headers['X-Sync-Secret'], 'secret123');
+        assert.ok(init.signal);
+        return new Response(JSON.stringify({ ok: true, rebuildQueued: false }), { status: 200 });
+      },
+      log: quietLog,
+    },
+  );
+  assert.equal(urlCalled, 'https://hours-sync.example.test/sync');
+  assert.deepEqual(viaUrl, { ok: true, rebuildQueued: false });
+
+  const noSecret = await triggerLiveGoogleRefreshImpl({}, { log: quietLog });
+  assert.equal(noSecret.ok, false);
+  assert.equal(noSecret.status, 503);
+
+  // validateWebsiteRebuild: refuses unsaved hours, D1 failure, and incomplete Google week (even if website is unknown)
+  assert.equal(validateWebsiteRebuild({ settings: { set: false } }, fromPromise).status, 409);
+  assert.equal(
+    validateWebsiteRebuild({ settings: { set: true } }, { loadError: LOAD_ERROR_MESSAGE, sources: [] }).status,
+    503,
+  );
+  const incompleteGoogle = buildHoursSyncCheck(
+    {
+      settings: {
+        ...STANDARD_ADMIN,
+        holidays: [{ date: '2027-01-02', label: 'Day After New Year', closed: true, open: '10:00', close: '17:00' }],
+      },
+    },
+    okRow(MATCHING_GOOGLE, '2026-12-26T14:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    { now: Date.parse('2026-12-27T07:00:00.000Z'), websiteRow: missingRow() },
+  );
+  assert.equal(incompleteGoogle.sources[0].status, 'synced');
+  assert.equal(incompleteGoogle.sources[1].status, 'unknown');
+  assert.equal(incompleteGoogle.googleMatchesFullWeek, false);
+  assert.equal(validateWebsiteRebuild({ settings: STANDARD_ADMIN }, incompleteGoogle).status, 409);
+  assert.deepEqual(validateWebsiteRebuild({ settings: STANDARD_ADMIN }, fromPromise), { ok: true });
 });

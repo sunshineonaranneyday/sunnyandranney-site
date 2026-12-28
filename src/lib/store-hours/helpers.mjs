@@ -173,6 +173,20 @@ export function googlePanel(google, isOwner, settingsSet, googleDrifted = false)
     return { cls: 'badge badge-warn', label: 'Google needs push' };
   })();
 
+  /** @type {Array<'retry' | 'send' | 'connect' | 'reconnect' | 'disconnect'>} */
+  const actions = [];
+  if (google.ready && !google.conflict && (!google.synced || googleDrifted) && settingsSet) {
+    actions.push(google.error ? 'retry' : 'send');
+  }
+  if (isOwner && google.source !== 'env') {
+    if (!google.configured && !google.needs_location && !google.connection_error) {
+      if (canConnect) actions.push('connect');
+    } else if (hasOauthRecord) {
+      if (canConnect) actions.push('reconnect');
+      actions.push('disconnect');
+    }
+  }
+
   const statusLine = (() => {
     if (google.needs_location) {
       return isOwner
@@ -194,27 +208,17 @@ export function googlePanel(google, isOwner, settingsSet, googleDrifted = false)
       return `Connected${place ? ` to ${place}` : ''}, but this is a test copy so Google is not changed.`;
     }
     if (googleDrifted) {
-      return `Connected to ${place || 'Google'}${google.account_email ? ` via ${google.account_email}` : ''}, but Google currently shows different hours than Admin. Click Send hours to Google to update it.`;
+      const prefix = `Connected to ${place || 'Google'}${google.account_email ? ` via ${google.account_email}` : ''}, but Google currently shows different hours than Admin.`;
+      if (google.conflict) return `${prefix} Review the differences above before replacing them.`;
+      if (actions.includes('retry')) return `${prefix} Click Retry Google sync to try again.`;
+      if (actions.includes('send')) return `${prefix} Click Send hours to Google to update it.`;
+      return prefix;
     }
     if (google.synced && google.synced_at) {
       return `Synced with ${place || 'Google'} (${formatEasternWhen(google.synced_at)})${google.account_email ? ` via ${google.account_email}` : ''}. Every save updates Google automatically.`;
     }
     return `Connected to ${place || 'Google'}${google.account_email ? ` via ${google.account_email}` : ''}. Every save updates your Google listing automatically.`;
   })();
-
-  /** @type {Array<'retry' | 'send' | 'connect' | 'reconnect' | 'disconnect'>} */
-  const actions = [];
-  if (google.ready && !google.conflict && (!google.synced || googleDrifted) && settingsSet) {
-    actions.push(google.error ? 'retry' : 'send');
-  }
-  if (isOwner && google.source !== 'env') {
-    if (!google.configured && !google.needs_location && !google.connection_error) {
-      if (canConnect) actions.push('connect');
-    } else if (hasOauthRecord) {
-      if (canConnect) actions.push('reconnect');
-      actions.push('disconnect');
-    }
-  }
 
   return { badge, statusLine, actions };
 }

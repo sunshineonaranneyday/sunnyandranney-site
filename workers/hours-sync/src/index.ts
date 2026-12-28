@@ -163,6 +163,7 @@ async function syncFromGoogle(env: Env): Promise<{ ok: boolean; error?: string; 
       'X-Goog-Api-Key': env.GOOGLE_PLACES_API_KEY,
       'X-Goog-FieldMask': 'rating,userRatingCount,reviews,regularOpeningHours,currentOpeningHours',
     },
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!res.ok) {

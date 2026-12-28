@@ -1,6 +1,13 @@
-import { WEBSITE_REBUILD_KEY, loadHoursSyncCheckFromDb, normalizeTimestamp } from './sync-check.mjs';
+import {
+  DEFAULT_HOURS_SYNC_URL,
+  WEBSITE_REBUILD_KEY,
+  loadHoursSyncCheckFromDb,
+  readBuiltWebsiteHoursImpl,
+  triggerLiveGoogleRefreshImpl,
+  validateWebsiteRebuild,
+} from './sync-check.mjs';
 
-export const DEFAULT_HOURS_SYNC_URL = 'https://hours-sync.soard.workers.dev';
+export { DEFAULT_HOURS_SYNC_URL, validateWebsiteRebuild };
 
 export type HoursSyncStatus =
   | 'synced'
@@ -28,6 +35,7 @@ export interface HoursSyncSource {
 export interface HoursSyncCheck {
   allSynced: boolean;
   awaitingInitialSave: boolean;
+  googleMatchesFullWeek: boolean;
   outOfSyncCount: number;
   failedCount: number;
   staleCount: number;
@@ -68,36 +76,7 @@ export async function readBuiltWebsiteHours(
   env: Partial<Cloudflare.Env> | undefined,
   originUrl?: URL | string,
 ): Promise<ParsedRow> {
-  if (!originUrl) return { kind: 'missing', data: null, updatedAt: null };
-  const url = new URL('/hours.json', originUrl);
-  let res: Response;
-  try {
-    res = env?.ASSETS ? await env.ASSETS.fetch(url) : await fetch(url, { signal: AbortSignal.timeout(4000) });
-  } catch (err) {
-    console.warn('[store-hours] Could not fetch built /hours.json:', err);
-    return { kind: 'missing', data: null, updatedAt: null };
-  }
-  if (res.status === 404) return { kind: 'missing', data: null, updatedAt: null };
-  if (!res.ok) {
-    console.warn(`[store-hours] /hours.json returned ${res.status}`);
-    return { kind: 'corrupt', data: null, updatedAt: null };
-  }
-  const text = await res.text();
-  try {
-    const parsed = JSON.parse(text) as { builtAt?: string; days?: unknown[]; holidays?: unknown[] };
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      console.error('[store-hours] Corrupt JSON shape in built /hours.json');
-      return { kind: 'corrupt', data: null, updatedAt: null };
-    }
-    return {
-      kind: 'ok',
-      data: parsed,
-      updatedAt: normalizeTimestamp(parsed.builtAt ?? null),
-    };
-  } catch (err) {
-    console.error('[store-hours] Invalid JSON in built /hours.json:', err);
-    return { kind: 'corrupt', data: null, updatedAt: null };
-  }
+  return readBuiltWebsiteHoursImpl(env, originUrl) as Promise<ParsedRow>;
 }
 
 /**
@@ -161,36 +140,7 @@ export async function queueWebsiteRebuild(
 export async function triggerLiveGoogleRefresh(
   env: Partial<Cloudflare.Env> | undefined,
 ): Promise<{ ok: true; rebuildQueued: boolean } | { ok: false; status: number; message: string }> {
-  if (!env?.SYNC_SECRET) {
-    console.error('[store-hours] SYNC_SECRET is missing; cannot trigger live Google check.');
-    return { ok: false, status: 503, message: 'Live Google check is not configured on this server yet.' };
-  }
-  try {
-    const res = env.HOURS_SYNC
-      ? await env.HOURS_SYNC.fetch(
-          new Request('https://hours-sync/sync', {
-            method: 'POST',
-            headers: { 'X-Sync-Secret': env.SYNC_SECRET },
-          }),
-        )
-      : await fetch(`${(env.HOURS_SYNC_URL || DEFAULT_HOURS_SYNC_URL).replace(/\/$/, '')}/sync`, {
-          method: 'POST',
-          headers: { 'X-Sync-Secret': env.SYNC_SECRET },
-          signal: AbortSignal.timeout(15000),
-        });
-    if (!res.ok) {
-      const detail = await res.text().catch(() => '');
-      console.error(`[store-hours] hours-sync POST /sync returned ${res.status}: ${detail.slice(0, 200)}`);
-      return { ok: false, status: 502, message: 'Could not read Google right now. Try again in a moment.' };
-    }
-    const body = (await res.json().catch(() => ({}))) as { ok?: boolean; rebuildQueued?: boolean };
-    if (body.ok === false) {
-      console.error('[store-hours] hours-sync POST /sync returned ok:false');
-      return { ok: false, status: 502, message: 'Could not read Google right now. Try again in a moment.' };
-    }
-    return { ok: true, rebuildQueued: Boolean(body.rebuildQueued) };
-  } catch (err) {
-    console.error('[store-hours] Live Google check request failed:', err);
-    return { ok: false, status: 502, message: 'Could not reach Google right now. Try again in a moment.' };
-  }
+  return triggerLiveGoogleRefreshImpl(env) as Promise<
+    { ok: true; rebuildQueued: boolean } | { ok: false; status: number; message: string }
+  >;
 }

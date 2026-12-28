@@ -189,6 +189,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
   const disconnectBtnRef = useRef<HTMLButtonElement | null>(null);
   const confirmDisconnectBtnRef = useRef<HTMLButtonElement | null>(null);
   const dirtyRef = useRef(false);
+  const currentSigRef = useRef('');
   const presets = useMemo(() => upcomingHolidayPresets(today), [today]);
 
   useEffect(() => {
@@ -352,6 +353,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
   const currentSig = serializeForm(regular, holidays, appleUrl);
   const dirty = currentSig !== savedSig;
   dirtyRef.current = dirty;
+  currentSigRef.current = currentSig;
   const busy =
     saving ||
     syncingGoogle ||
@@ -413,6 +415,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
     setAttemptedSave(true);
     if (hasValidationErrors) return;
     setSaving(true);
+    const sentSig = currentSig;
     try {
       const payload = {
         regular: regular.map((d) => ({ day: d.day, closed: d.closed, open: d.open, close: d.close })),
@@ -428,13 +431,22 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
         ...(confirmOverwriteGoogle ? { confirm_overwrite_google: true } : {}),
       };
       const answer = await callApi<HoursResponse>('/api/admin/store-hours/', payload);
-      loadFull(answer);
+      if (currentSigRef.current === sentSig) {
+        loadFull(answer);
+      } else {
+        setData(answer);
+        if (answer.sync_check !== undefined) setSyncCheck(answer.sync_check);
+        setOtherSaveConflict(false);
+        setSavedSig(sentSig);
+      }
       refreshNavMarks();
       const pbWarn = answer.price_book && !answer.price_book.updated ? ' Registers could not refresh yet.' : '';
       if (answer.google.conflict) {
         toast('Saved here, but Google has different hours. Check Google below before replacing them.', 'error');
       } else if (answer.google_pushed) {
-        toast(`Saved and pushed to Google. Registers update within a minute; the website updates after Google reflects the change.${pbWarn}`);
+        toast(
+          `Saved and pushed to Google. Registers update within a minute. To update the website today, click Check Google now in a few minutes. Otherwise it updates after the morning check.${pbWarn}`,
+        );
       } else if (answer.google.error) {
         toast(`Saved, but Google did not update: ${answer.google.error}${pbWarn}`, 'error');
       } else {
@@ -713,6 +725,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
                 </div>
 
                 {syncCheck.sources.map((src) => {
+                  const googleSrcStatus = syncCheck.sources.find((s) => s.id === 'google_email')?.status;
                   const badgeCls =
                     src.status === 'synced'
                       ? 'badge badge-approved'
@@ -794,6 +807,15 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
                                 >
                                   {rebuildingWebsite ? 'Queuing rebuild...' : 'Rebuild website'}
                                 </button>
+                              ) : googleSrcStatus === 'synced' ? (
+                                <button
+                                  type="button"
+                                  class="btn btn-small"
+                                  disabled={busy}
+                                  onClick={checkGoogleNow}
+                                >
+                                  {checkingGoogle ? 'Checking Google...' : 'Check Google now'}
+                                </button>
                               ) : (
                                 <button
                                   type="button"
@@ -824,7 +846,9 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
                         src.note && (
                           <p class="muted sh-sync-summary">
                             {src.status === 'pending' && src.pendingKind === 'rebuild_queued' && src.willDeployAt
-                              ? `Website rebuild queued (starts around ${formatEasternWhen(src.willDeployAt)}).`
+                              ? Date.parse(src.willDeployAt) <= Date.now()
+                                ? 'Website rebuild should be running now. Reload in a few minutes to check.'
+                                : `Website rebuild queued (starts around ${formatEasternWhen(src.willDeployAt)}).`
                               : src.note}
                           </p>
                         )}
