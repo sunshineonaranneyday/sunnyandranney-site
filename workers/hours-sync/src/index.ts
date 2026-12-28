@@ -22,6 +22,7 @@ import { appleStatus, checkForSilence, runAppleCheck } from '../../../src/lib/ap
 
 interface Env {
   DB: D1Database;
+  DEPLOY_COORDINATOR?: DurableObjectNamespace;
   GOOGLE_PLACES_API_KEY: string;
   GOOGLE_PLACE_ID: string;
   CF_ACCOUNT_ID?: string;
@@ -136,7 +137,27 @@ async function cacheReviewAvatar(
   }
 }
 
-async function syncFromGoogle(env: Env): Promise<{ ok: boolean; error?: string }> {
+function hoursSignature(h: PlaceHours | null): string | null {
+  if (!h || !Array.isArray(h.days) || h.days.length === 0) return null;
+  return JSON.stringify({
+    days: h.days.map((d) => [d.day, d.closed, d.closed ? '' : d.open, d.closed ? '' : d.close]),
+    holidays: (h.holidays ?? [])
+      .map((x) => [x.date, x.closed, x.closed ? '' : x.open, x.closed ? '' : x.close])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+  });
+}
+
+async function readPrevHours(db: D1Database): Promise<PlaceHours | null> {
+  const row = await db.prepare("SELECT value FROM settings WHERE key = 'settings:hours'").first<{ value: string }>();
+  if (!row?.value) return null;
+  try {
+    return JSON.parse(row.value) as PlaceHours;
+  } catch {
+    return null;
+  }
+}
+
+async function syncFromGoogle(env: Env): Promise<{ ok: boolean; error?: string; hoursChanged?: boolean; rebuildQueued?: boolean }> {
   const res = await fetch(`https://places.googleapis.com/v1/places/${env.GOOGLE_PLACE_ID}`, {
     headers: {
       'X-Goog-Api-Key': env.GOOGLE_PLACES_API_KEY,
@@ -188,8 +209,11 @@ async function syncFromGoogle(env: Env): Promise<{ ok: boolean; error?: string }
     hours,
   };
 
+  const prevHours = await readPrevHours(env.DB);
+  const hoursChanged = Boolean(hours && hoursSignature(prevHours) !== hoursSignature(hours));
+
   // Single write of the unified blob; also keep settings:hours for backwards-compat
-  // with code that reads it directly (Staci chatbot, etc.).
+  // with code that reads it directly (Staci chatbot, weekly email, admin sync check).
   await env.DB.batch([
     env.DB.prepare(
       "INSERT INTO settings (key, value, updated_at) VALUES ('settings:places', ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
@@ -199,7 +223,31 @@ async function syncFromGoogle(env: Env): Promise<{ ok: boolean; error?: string }
     ).bind(JSON.stringify(hours))] : []),
   ]);
 
-  return { ok: true };
+  // If store hours changed on Google, queue a debounced Cloudflare Pages rebuild so static
+  // public pages (Visit, Footer, Home) pick up the new hours right after the morning sync.
+  let rebuildQueued = false;
+  if (hoursChanged && env.DEPLOY_COORDINATOR) {
+    try {
+      const id = env.DEPLOY_COORDINATOR.idFromName('singleton');
+      const stub = env.DEPLOY_COORDINATOR.get(id);
+      const poke = await stub.fetch(new Request('https://do/poke', { method: 'POST' }));
+      if (poke.ok) {
+        rebuildQueued = true;
+        const body = (await poke.json().catch(() => ({}))) as { willDeployAt?: string };
+        await env.DB.prepare(
+          "INSERT INTO settings (key, value, updated_at) VALUES ('settings:hours-rebuild', ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        )
+          .bind(JSON.stringify({ queuedAt: new Date().toISOString(), willDeployAt: body.willDeployAt ?? null }))
+          .run();
+      } else {
+        console.warn(`[places-sync] deploy-coordinator poke returned ${poke.status}`);
+      }
+    } catch (err) {
+      console.warn('[places-sync] deploy-coordinator poke failed:', err);
+    }
+  }
+
+  return { ok: true, hoursChanged, rebuildQueued };
 }
 
 async function readCachedPlaces(db: D1Database): Promise<PlacesData | null> {

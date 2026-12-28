@@ -11,6 +11,11 @@ binding = "DB"
 database_name = "sunnyandranney-db"
 database_id = "a3fbfba9-569c-4dae-af1a-4a1f290963f7"
 
+[[durable_objects.bindings]]
+name = "DEPLOY_COORDINATOR"
+class_name = "DeployCoordinator"
+script_name = "deploy-coordinator"
+
 # Cloudflare Email Service, for the Apple Maps hours emails (src/lib/apple-hours-run.mjs).
 # mail.sunnyandranney.com is onboarded to Email Sending, as for the sales-tax worker.
 [[send_email]]

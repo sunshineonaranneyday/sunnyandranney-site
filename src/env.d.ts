@@ -14,6 +14,8 @@ declare namespace Cloudflare {
     KIT_API_KEY?: string;
     GOOGLE_PLACES_API_KEY?: string;
     GOOGLE_PLACE_ID?: string;
+    /** Optional override for the hours-sync worker base URL (defaults to https://hours-sync.soard.workers.dev). */
+    HOURS_SYNC_URL?: string;
     SHOPIFY_ADMIN_TOKEN?: string;
     CF_ACCESS_TEAM_DOMAIN?: string;
     CF_ACCESS_AUD?: string;
