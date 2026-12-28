@@ -1366,6 +1366,16 @@ const icon = (name: string) =>
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 6%, transparent);
   }
   .badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.85; }
+  /* Wrapping pill: keeps the dot round beside the first line when long words break onto two lines. */
+  .badge-wrap {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    align-items: baseline;
+    border-radius: 0.875rem;
+  }
+  .badge-wrap::before { flex: none; translate: 0 -0.125rem; }
   .badge-pending { background: var(--gold-soft); color: var(--ink); }
   .badge-pending::before { background: color-mix(in srgb, var(--gold) 70%, var(--clay)); opacity: 1; }
   .badge-approved, .badge[data-tone='on'] { background: var(--sage-soft); color: var(--sage); }
