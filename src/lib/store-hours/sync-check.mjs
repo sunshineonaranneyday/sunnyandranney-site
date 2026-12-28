@@ -467,6 +467,10 @@ export function buildHoursSyncCheck(
  * Loads `settings:hours`, `settings:apple-hours`, and `settings:hours-rebuild` from D1 in one query,
  * logs any D1/parse/check errors on the server, and returns an explicit failure
  * object instead of silently hiding the card when D1 is unavailable.
+ * @param {any} db
+ * @param {any} adminState
+ * @param {string} today
+ * @param {{ now?: number, log?: { error: (...a: any[]) => void, warn: (...a: any[]) => void }, websiteRow?: { kind: 'missing' | 'corrupt' | 'ok', data: any, updatedAt: string | null } | null }} [options]
  */
 export async function loadHoursSyncCheckFromDb(
   db,
