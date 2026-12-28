@@ -7,7 +7,7 @@
 import { avatarLoadFailed, shouldPendAvatar } from "./avatar-state.mjs";
 import { medusaNavMarks, rollupGroupMark } from "./nav-status.mjs";
 import { dedupeByHref } from "./pulse";
-import { ADMIN_TOAST_EVENT, type AdminToastDetail } from "./toast-event";
+import { ADMIN_NAV_MARKS_REFRESH_EVENT, ADMIN_TOAST_EVENT, type AdminToastDetail } from "./toast-event";
 
 // ─── Toasts ──────────────────────────────────────────────────
 
@@ -836,23 +836,28 @@ function applyLiveNavMarks(marks: Record<string, LiveNavMark>): void {
       }
       dot.dataset.tone = hasAlert ? "alert" : "plain";
       menuBtn.setAttribute("aria-label", "Menu, has work waiting");
+    } else {
+      dot?.remove();
+      menuBtn.setAttribute("aria-label", "Menu");
     }
   }
 }
 
-async function hydrateLiveNavMarks(): Promise<void> {
+async function hydrateLiveNavMarks(force = false): Promise<void> {
   if (!document.querySelector("[data-open-palette]")) return;
-  try {
-    const raw = sessionStorage.getItem(OPS_MARKS_KEY);
-    if (raw) {
-      const cached = JSON.parse(raw) as { at: number; marks: Record<string, LiveNavMark> };
-      if (cached?.marks && Date.now() - cached.at < OPS_MARKS_TTL) {
-        applyLiveNavMarks(cached.marks);
-        return;
+  if (!force) {
+    try {
+      const raw = sessionStorage.getItem(OPS_MARKS_KEY);
+      if (raw) {
+        const cached = JSON.parse(raw) as { at: number; marks: Record<string, LiveNavMark> };
+        if (cached?.marks && Date.now() - cached.at < OPS_MARKS_TTL) {
+          applyLiveNavMarks(cached.marks);
+          return;
+        }
       }
+    } catch {
+      // Ignore storage read errors.
     }
-  } catch {
-    // Ignore storage read errors.
   }
 
   const getJson = async <T,>(url: string): Promise<T | null> => {
@@ -864,11 +869,12 @@ async function hydrateLiveNavMarks(): Promise<void> {
     }
   };
 
-  const [pickupsRes, emailsRes, casesRes, stuckRes] = await Promise.all([
+  const [pickupsRes, emailsRes, casesRes, stuckRes, hoursRes] = await Promise.all([
     getJson<{ summary?: { needs_call?: number; damaged?: number } }>("/api/admin/medusa/warehouse/pickups/?summary=1"),
     getJson<{ summary?: { needs_review?: number; missing_po?: number; item_mismatches?: number } }>("/api/admin/medusa/purchasing/order-emails/?summary=1"),
     getJson<{ all_counts?: { open?: number } }>("/api/admin/medusa/operations/cases/?status=open&limit=1"),
     getJson<{ counts?: { dead?: number; pending?: number } }>("/api/admin/medusa/operations/stuck-sales/?limit=1"),
+    getJson<{ summary?: { outOfSyncCount?: number; failedCount?: number; staleCount?: number; awaitingInitialSave?: boolean } }>("/api/admin/store-hours/?summary=1"),
   ]);
 
   const marks = medusaNavMarks({
@@ -876,6 +882,7 @@ async function hydrateLiveNavMarks(): Promise<void> {
     orderEmails: emailsRes?.summary ?? null,
     openCases: casesRes?.all_counts?.open ?? null,
     stuckSales: stuckRes?.counts ? (stuckRes.counts.dead ?? 0) + (stuckRes.counts.pending ?? 0) : null,
+    storeHours: hoursRes?.summary ?? null,
   }) as Record<string, LiveNavMark>;
 
   applyLiveNavMarks(marks);
@@ -886,6 +893,14 @@ async function hydrateLiveNavMarks(): Promise<void> {
   }
 }
 void hydrateLiveNavMarks();
+document.addEventListener(ADMIN_NAV_MARKS_REFRESH_EVENT, () => {
+  try {
+    sessionStorage.removeItem(OPS_MARKS_KEY);
+  } catch {
+    // Ignore storage write errors.
+  }
+  void hydrateLiveNavMarks(true);
+});
 
 // The sidebar list scrolls on an iPad or a short window. Bring the current page
 // into view, and mark the edges that have more, since Safari hides scrollbars.

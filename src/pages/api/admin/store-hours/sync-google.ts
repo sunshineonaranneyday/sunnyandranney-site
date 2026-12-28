@@ -21,7 +21,7 @@ export const POST: APIRoute = async (context) => {
       body,
     });
     const today = localDate(new Date().toISOString());
-    const sync_check = await loadHoursSyncCheck(env.DB, data, today);
+    const sync_check = await loadHoursSyncCheck(env, data, today, context.url);
     return json({ ...data, sync_check });
   } catch (err) {
     if (err instanceof MedusaProblem) return json({ error: err.message }, err.status);

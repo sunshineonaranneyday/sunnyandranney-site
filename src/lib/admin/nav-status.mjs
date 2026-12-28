@@ -114,15 +114,16 @@ export function navStatus({ entries, week, send, taxMonths, now, myEmail }) {
 
 /**
  * Live Medusa operational work waiting, turned into the same NavMark shape so
- * Customer pickups, Order emails, and Books carry badges where the work lives.
+ * Customer pickups, Store hours, Order emails, and Books carry badges where the work lives.
  * @param {object} input
  * @param {{ needs_call?: number, damaged?: number } | null} [input.pickups]
  * @param {{ needs_review?: number, missing_po?: number, item_mismatches?: number } | null} [input.orderEmails]
  * @param {number | null} [input.openCases]
  * @param {number | null} [input.stuckSales]
+ * @param {{ outOfSyncCount?: number, failedCount?: number, staleCount?: number, awaitingInitialSave?: boolean } | null} [input.storeHours]
  * @returns {NavStatus}
  */
-export function medusaNavMarks({ pickups, orderEmails, openCases, stuckSales }) {
+export function medusaNavMarks({ pickups, orderEmails, openCases, stuckSales, storeHours }) {
   /** @type {NavStatus} */
   const marks = {};
 
@@ -136,6 +137,26 @@ export function medusaNavMarks({ pickups, orderEmails, openCases, stuckSales }) 
         damaged && `${plural(damaged, 'damaged special order', 'damaged special orders')}`,
       ].filter(Boolean);
       marks['/admin/receiving/pickups/'] = {
+        text: count > MAX_COUNT ? `${MAX_COUNT}+` : String(count),
+        spoken: parts.join(', '),
+        tone: 'alert',
+        count,
+      };
+    }
+  }
+
+  if (storeHours && !storeHours.awaitingInitialSave) {
+    const out = storeHours.outOfSyncCount ?? 0;
+    const failed = storeHours.failedCount ?? 0;
+    const stale = storeHours.staleCount ?? 0;
+    const count = out + failed + stale;
+    if (count > 0) {
+      const parts = [
+        out && `${plural(out, 'place', 'places')} out of sync`,
+        failed && `${plural(failed, 'check', 'checks')} failed`,
+        stale && `${plural(stale, 'check', 'checks')} stale`,
+      ].filter(Boolean);
+      marks['/admin/store-hours/'] = {
         text: count > MAX_COUNT ? `${MAX_COUNT}+` : String(count),
         spoken: parts.join(', '),
         tone: 'alert',

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { toast } from '@/lib/admin/toast-event';
+import { refreshNavMarks, toast } from '@/lib/admin/toast-event';
 import type { HoursSyncCheck } from '@/lib/store-hours/server';
 import {
   DAY_NAMES,
@@ -86,6 +86,9 @@ export interface HoursResponse {
     checklist_text: string;
   };
   google_pushed?: boolean;
+  google_refreshed?: boolean;
+  website_rebuild_queued?: boolean;
+  will_deploy_at?: string | null;
   price_book?: { updated: boolean; version?: string; error?: string };
   sync_check?: HoursSyncCheck | null;
 }
@@ -172,6 +175,8 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
 
   const [saving, setSaving] = useState(false);
   const [syncingGoogle, setSyncingGoogle] = useState(false);
+  const [checkingGoogle, setCheckingGoogle] = useState(false);
+  const [rebuildingWebsite, setRebuildingWebsite] = useState(false);
   const [markingApple, setMarkingApple] = useState(false);
   const [connectingGoogle, setConnectingGoogle] = useState(false);
   const [disconnectingGoogle, setDisconnectingGoogle] = useState(false);
@@ -348,10 +353,53 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
   const busy =
     saving ||
     syncingGoogle ||
+    checkingGoogle ||
+    rebuildingWebsite ||
     markingApple ||
     connectingGoogle ||
     disconnectingGoogle ||
     pickingLocationName !== null;
+
+  const checkGoogleNow = async () => {
+    if (busy) return;
+    setCheckingGoogle(true);
+    try {
+      const answer = await callApi<HoursResponse>('/api/admin/store-hours/check-google/', {});
+      applyServerUpdate(answer, dirty);
+      refreshNavMarks();
+      const googleSrc = answer.sync_check?.sources.find((s) => s.id === 'google_email');
+      if (googleSrc?.status === 'synced') {
+        if (answer.website_rebuild_queued) {
+          toast('Google matches Admin. Queued a website rebuild.');
+        } else {
+          toast('Google matches Admin.');
+        }
+      } else if (googleSrc?.status === 'out_of_sync') {
+        toast('Google still shows different hours than Admin.', 'error');
+      } else {
+        toast('Checked Google.');
+      }
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setCheckingGoogle(false);
+    }
+  };
+
+  const rebuildWebsiteNow = async () => {
+    if (busy) return;
+    setRebuildingWebsite(true);
+    try {
+      const answer = await callApi<HoursResponse>('/api/admin/store-hours/rebuild-website/', {});
+      applyServerUpdate(answer, dirty);
+      refreshNavMarks();
+      toast('Website rebuild queued. Public pages will update shortly.');
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setRebuildingWebsite(false);
+    }
+  };
 
   const save = async (confirmOverwriteGoogle = false) => {
     setAttemptedSave(true);
@@ -373,6 +421,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
       };
       const answer = await callApi<HoursResponse>('/api/admin/store-hours/', payload);
       loadFull(answer);
+      refreshNavMarks();
       const pbWarn = answer.price_book && !answer.price_book.updated ? ' Registers could not refresh yet.' : '';
       if (answer.google.conflict) {
         toast('Saved here, but Google has different hours. Check Google below before replacing them.', 'error');
@@ -399,6 +448,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
         confirmOverwriteGoogle ? { confirm_overwrite_google: true } : {},
       );
       applyServerUpdate(answer, dirty);
+      refreshNavMarks();
       if (answer.google.conflict) {
         toast('Google has different hours. Review the differences before replacing them.', 'error');
       } else if (answer.google_pushed) {
@@ -436,6 +486,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
         ...(badAppleUrl ? {} : { apple_url: trimmedAppleUrl || null }),
       });
       applyServerUpdate(answer, dirty);
+      refreshNavMarks();
       toast('Marked Apple Business Connect as up to date.');
     } catch (err) {
       toast((err as Error).message, 'error');
@@ -480,6 +531,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
         location_name: locationName,
       });
       applyServerUpdate(answer, dirty);
+      refreshNavMarks();
       const place = [answer.google.location_title, answer.google.location_address].filter(Boolean).join(' - ');
       setOauthBanner(place ? { kind: 'ok', text: `Connected to ${place}.` } : null);
       if (answer.google.conflict) {
@@ -512,6 +564,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
     try {
       const answer = await callApi<HoursResponse>('/api/admin/store-hours/google/disconnect/', {});
       applyServerUpdate(answer, dirty);
+      refreshNavMarks();
       setConfirmDisconnect(false);
       setOauthBanner(null);
       toast('Disconnected Google Business Profile.');
@@ -569,9 +622,9 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
         </div>
       )}
 
-      {/* Last morning check across Admin/POS, Google & weekly email, and Apple Maps */}
+      {/* Sync check across Admin/POS, Google & weekly email, Website, and Apple Maps */}
       {syncCheck && (() => {
-        let headerSubtitle = 'Waiting on the first morning check.';
+        let headerSubtitle = 'Waiting on the first check.';
         let headerBadgeCls = 'badge';
         let headerBadgeLabel = 'Not checked yet';
 
@@ -584,11 +637,11 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
           headerBadgeCls = 'badge';
           headerBadgeLabel = 'Not saved yet';
         } else if (syncCheck.outOfSyncCount > 0 && syncCheck.failedCount > 0) {
-          headerSubtitle = `${syncCheck.outOfSyncCount} ${syncCheck.outOfSyncCount === 1 ? 'place was' : 'places were'} out of sync with Admin, and ${syncCheck.failedCount} ${syncCheck.failedCount === 1 ? 'check' : 'checks'} failed.`;
+          headerSubtitle = `${syncCheck.outOfSyncCount} ${syncCheck.outOfSyncCount === 1 ? 'place is' : 'places are'} out of sync with Admin, and ${syncCheck.failedCount} ${syncCheck.failedCount === 1 ? 'check' : 'checks'} failed.`;
           headerBadgeCls = 'badge badge-warn';
           headerBadgeLabel = `${syncCheck.outOfSyncCount} out of sync`;
         } else if (syncCheck.outOfSyncCount > 0) {
-          headerSubtitle = `${syncCheck.outOfSyncCount} ${syncCheck.outOfSyncCount === 1 ? 'place was' : 'places were'} out of sync with Admin on the last morning check.`;
+          headerSubtitle = `${syncCheck.outOfSyncCount} ${syncCheck.outOfSyncCount === 1 ? 'place is' : 'places are'} out of sync with Admin.`;
           headerBadgeCls = 'badge badge-warn';
           headerBadgeLabel = `${syncCheck.outOfSyncCount} out of sync`;
         } else if (syncCheck.failedCount > 0) {
@@ -600,11 +653,11 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
           headerBadgeCls = 'badge badge-warn';
           headerBadgeLabel = 'Stale check';
         } else if (syncCheck.pendingCount > 0) {
-          headerSubtitle = 'Updated in Admin. Waiting for the next morning check to confirm.';
+          headerSubtitle = 'Updated in Admin. Waiting for confirmation or website rebuild.';
           headerBadgeCls = 'badge';
-          headerBadgeLabel = 'Pending check';
+          headerBadgeLabel = 'Pending update';
         } else if (syncCheck.allSynced) {
-          headerSubtitle = 'Every checked place matched Admin on the last morning check.';
+          headerSubtitle = 'Every checked place matches your Admin hours.';
           headerBadgeCls = 'badge badge-approved';
           headerBadgeLabel = 'All in sync';
         }
@@ -613,11 +666,21 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
           <section class="card">
             <div class="sh-sync-head">
               <div>
-                <h2>Last morning check</h2>
+                <h2>Where your hours are</h2>
                 <p class="muted">{headerSubtitle}</p>
               </div>
               <div class="sh-sync-head-actions">
                 <span class={headerBadgeCls}>{headerBadgeLabel}</span>
+                {!syncCheck.loadError && (
+                  <button
+                    type="button"
+                    class="btn btn-small"
+                    disabled={busy}
+                    onClick={checkGoogleNow}
+                  >
+                    {checkingGoogle ? 'Checking Google...' : 'Check Google now'}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -655,13 +718,17 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
                       : src.status === 'out_of_sync'
                         ? 'Out of sync'
                         : src.status === 'pending'
-                          ? 'Pending check'
+                          ? src.id === 'website'
+                            ? 'Pending rebuild'
+                            : 'Pending check'
                           : src.status === 'stale'
                             ? 'Stale check'
                             : src.status === 'error'
                               ? 'Check failed'
                               : src.status === 'uncompared'
-                                ? 'Last read'
+                                ? src.id === 'website'
+                                  ? 'Current build'
+                                  : 'Last read'
                                 : 'Not checked yet';
                   const rowTone =
                     src.status === 'out_of_sync' || src.status === 'stale'
@@ -669,9 +736,16 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
                       : src.status === 'error'
                         ? 'sh-sync-row-error'
                         : '';
-                  const whenPrefix = src.status === 'stale' ? 'Last checked' : 'Checked';
-                  const targetCardId = src.id === 'google_email' ? 'sh-google-card' : 'sh-apple-card';
-                  const actionLabel = src.id === 'google_email' ? 'Review Google' : 'Fix in Apple';
+                  const whenPrefix =
+                    src.id === 'website'
+                      ? 'Built'
+                      : src.id === 'apple_maps'
+                        ? src.status === 'stale'
+                          ? 'Last morning check'
+                          : 'Morning check'
+                        : src.status === 'stale'
+                          ? 'Last checked'
+                          : 'Checked';
 
                   return (
                     <div key={src.id} class={`sh-sync-row ${rowTone}`}>
@@ -697,14 +771,38 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
                               <li key={line}>• {line}</li>
                             ))}
                           </ul>
+                          {src.note && <p class="muted sh-sync-summary">{src.note}</p>}
                           <div class="sh-sync-row-action">
-                            <button
-                              type="button"
-                              class="btn btn-small"
-                              onClick={() => jumpToSection(targetCardId)}
-                            >
-                              {actionLabel}
-                            </button>
+                            {src.id === 'website' ? (
+                              src.canRebuild ? (
+                                <button
+                                  type="button"
+                                  class="btn btn-small"
+                                  disabled={busy}
+                                  onClick={rebuildWebsiteNow}
+                                >
+                                  {rebuildingWebsite ? 'Queuing rebuild...' : 'Rebuild website'}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  class="btn btn-small"
+                                  onClick={() => jumpToSection('sh-google-card')}
+                                >
+                                  Review Google
+                                </button>
+                              )
+                            ) : (
+                              <button
+                                type="button"
+                                class="btn btn-small"
+                                onClick={() =>
+                                  jumpToSection(src.id === 'google_email' ? 'sh-google-card' : 'sh-apple-card')
+                                }
+                              >
+                                {src.id === 'google_email' ? 'Review Google' : 'Fix in Apple'}
+                              </button>
+                            )}
                           </div>
                         </>
                       )}

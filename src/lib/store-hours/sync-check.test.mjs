@@ -152,7 +152,7 @@ test('marks Google and Apple as pending (not out of sync) after a save/push newe
   );
 
   assert.equal(afterGooglePush.sources[0].status, 'pending');
-  assert.equal(afterGooglePush.sources[0].note, 'Sent to Google. Next check tomorrow morning.');
+  assert.match(afterGooglePush.sources[0].note ?? '', /Sent to Google/);
   assert.equal(afterGooglePush.sources[1].status, 'out_of_sync');
   assert.equal(afterGooglePush.outOfSyncCount, 1);
   assert.equal(afterGooglePush.pendingCount, 1);
@@ -381,4 +381,77 @@ test('loadHoursSyncCheckFromDb distinguishes missing rows, corrupt JSON, and D1 
   assert.equal(brokenRes.failedCount, 1);
   assert.equal(parseSyncRow(undefined).kind, 'missing');
   assert.equal(parseSyncRow({ value: '[]', updated_at: '2026-12-27 11:00:00' }).kind, 'corrupt');
+});
+
+test('compares built static website hours, allows rebuild when Google matches, and tracks queued rebuilds', () => {
+  const oldBuiltWebsite = {
+    days: MATCHING_GOOGLE.days.map((d) =>
+      d.day === 'Monday' ? { ...d, closed: false, open: '11:00', close: '14:00' } : d,
+    ),
+    holidays: [],
+    builtAt: '2026-12-20T08:00:00.000Z',
+  };
+
+  // Old static build matching Admin is NEVER flagged stale just for age
+  const matchingOldBuild = buildHoursSyncCheck(
+    { settings: STANDARD_ADMIN },
+    okRow(MATCHING_GOOGLE, '2026-12-27T11:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    {
+      now: NOW_MS,
+      websiteRow: okRow({ ...MATCHING_GOOGLE, builtAt: '2026-12-10T08:00:00.000Z' }, '2026-12-10T08:00:00.000Z'),
+    },
+  );
+  assert.equal(matchingOldBuild.allSynced, true);
+  assert.equal(matchingOldBuild.sources[1].id, 'website');
+  assert.equal(matchingOldBuild.sources[1].status, 'synced');
+
+  // Out-of-sync website while Google ALREADY matches Admin -> canRebuild: true
+  const needsRebuild = buildHoursSyncCheck(
+    { settings: STANDARD_ADMIN },
+    okRow(MATCHING_GOOGLE, '2026-12-27T11:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    {
+      now: NOW_MS,
+      websiteRow: okRow(oldBuiltWebsite, oldBuiltWebsite.builtAt),
+    },
+  );
+  assert.equal(needsRebuild.outOfSyncCount, 1);
+  assert.equal(needsRebuild.sources[1].status, 'out_of_sync');
+  assert.equal(needsRebuild.sources[1].canRebuild, true);
+  assert.deepEqual(needsRebuild.sources[1].diffs, ['Monday: shows 11am–2pm (Admin has Closed)']);
+
+  // Once a rebuild is queued after builtAt (within 60m) -> status: pending, excluded from outOfSyncCount
+  const rebuildQueued = buildHoursSyncCheck(
+    { settings: STANDARD_ADMIN },
+    okRow(MATCHING_GOOGLE, '2026-12-27T11:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    {
+      now: NOW_MS,
+      websiteRow: okRow(oldBuiltWebsite, oldBuiltWebsite.builtAt),
+      rebuildRow: okRow({ queuedAt: '2026-12-27T17:50:00.000Z', willDeployAt: '2026-12-27T18:05:00.000Z' }, '2026-12-27T17:50:00.000Z'),
+    },
+  );
+  assert.equal(rebuildQueued.outOfSyncCount, 0);
+  assert.equal(rebuildQueued.pendingCount, 1);
+  assert.equal(rebuildQueued.sources[1].status, 'pending');
+  assert.match(rebuildQueued.sources[1].note ?? '', /Website rebuild queued/);
+
+  // Out-of-sync website when Google is ALSO out of sync -> canRebuild: false
+  const googleAlsoBehind = buildHoursSyncCheck(
+    { settings: STANDARD_ADMIN },
+    okRow(oldBuiltWebsite, '2026-12-27T11:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    {
+      now: NOW_MS,
+      websiteRow: okRow(oldBuiltWebsite, oldBuiltWebsite.builtAt),
+    },
+  );
+  assert.equal(googleAlsoBehind.sources[1].status, 'out_of_sync');
+  assert.equal(googleAlsoBehind.sources[1].canRebuild, false);
+  assert.match(googleAlsoBehind.sources[1].note ?? '', /pulls from Google on rebuild/);
 });

@@ -226,6 +226,24 @@ test('medusaNavMarks flags Customer pickups, Order emails, and Books when operat
 
   const quietPo = medusaNavMarks({ orderEmails: { needs_review: 0, missing_po: 2, item_mismatches: 0 } })['/admin/buying/order-emails/'];
   assert.equal(quietPo.tone, 'plain');
+
+  assert.equal(
+    medusaNavMarks({ storeHours: { outOfSyncCount: 0, failedCount: 0, staleCount: 0, awaitingInitialSave: false } })['/admin/store-hours/'],
+    undefined,
+  );
+  assert.equal(
+    medusaNavMarks({ storeHours: { outOfSyncCount: 2, failedCount: 0, staleCount: 0, awaitingInitialSave: true } })['/admin/store-hours/'],
+    undefined,
+  );
+  assert.deepEqual(
+    medusaNavMarks({ storeHours: { outOfSyncCount: 2, failedCount: 1, staleCount: 0, awaitingInitialSave: false } })['/admin/store-hours/'],
+    {
+      text: '3',
+      spoken: '2 places out of sync, 1 check failed',
+      tone: 'alert',
+      count: 3,
+    },
+  );
 });
 
 test('rollupGroupMark turns child marks into a compact numeric hub pill without losing spoken context', () => {

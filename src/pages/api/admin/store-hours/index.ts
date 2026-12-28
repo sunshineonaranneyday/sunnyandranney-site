@@ -10,8 +10,8 @@ type MedusaHoursPayload = AdminHoursState & Record<string, unknown>;
 
 /**
  * Manager-checked proxy to Medusa's /admin/store-hours endpoint.
- * Attaches the last morning sync check from D1 (Google & weekly email + Apple Maps)
- * on both GET and POST, and records every save under the signed-in manager's email.
+ * Attaches the sync check from D1 + built website hours on GET and POST,
+ * supports `?summary=1` for live sidebar alert badges, and records saves under the manager's email.
  */
 export const GET: APIRoute = async (context) => {
   const admin = requireRole(context.locals, 'manager');
@@ -20,7 +20,19 @@ export const GET: APIRoute = async (context) => {
   try {
     const data = await medusaJson<MedusaHoursPayload>(env, 'store-hours');
     const today = localDate(new Date().toISOString());
-    const sync_check = await loadHoursSyncCheck(env.DB, data, today);
+    const sync_check = await loadHoursSyncCheck(env, data, today, context.url);
+    if (context.url.searchParams.get('summary') === '1') {
+      return json({
+        summary: sync_check
+          ? {
+              outOfSyncCount: sync_check.outOfSyncCount,
+              failedCount: sync_check.failedCount,
+              staleCount: sync_check.staleCount,
+              awaitingInitialSave: sync_check.awaitingInitialSave,
+            }
+          : null,
+      });
+    }
     return json({ ...data, sync_check });
   } catch (err) {
     if (err instanceof MedusaProblem) return json({ error: err.message }, err.status);
@@ -40,7 +52,7 @@ export const POST: APIRoute = async (context) => {
       body: { ...body, staff_id: admin.email },
     });
     const today = localDate(new Date().toISOString());
-    const sync_check = await loadHoursSyncCheck(env.DB, saved, today);
+    const sync_check = await loadHoursSyncCheck(env, saved, today, context.url);
     return json({ ...saved, sync_check });
   } catch (err) {
     if (err instanceof MedusaProblem) return json({ error: err.message }, err.status);
