@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { toast } from '@/lib/admin/toast-event';
+import type { HoursSyncCheck } from '@/lib/store-hours/server';
 import {
   DAY_NAMES,
   appleBusinessLink,
@@ -86,10 +87,12 @@ export interface HoursResponse {
   };
   google_pushed?: boolean;
   price_book?: { updated: boolean; version?: string; error?: string };
+  sync_check?: HoursSyncCheck | null;
 }
 
 export interface AppProps {
   initial: HoursResponse | null;
+  syncCheck?: HoursSyncCheck | null;
   problem: string;
   today: string;
   isOwner: boolean;
@@ -149,12 +152,14 @@ async function callApi<T>(path: string, body?: object): Promise<T> {
   return data as T;
 }
 
-export default function StoreHoursApp({ initial, problem, today, isOwner }: AppProps) {
+export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = null, problem, today, isOwner }: AppProps) {
   const initRegular = initial?.settings.regular ?? [];
   const initRows = initial ? toRows(initial.settings.holidays) : [];
   const initUrl = initial?.apple.url ?? '';
 
   const [data, setData] = useState<HoursResponse | null>(initial);
+  const [syncCheck, setSyncCheck] = useState<HoursSyncCheck | null>(initialSyncCheck ?? initial?.sync_check ?? null);
+  const [checkingSync, setCheckingSync] = useState(false);
   const [regular, setRegular] = useState<WeekdayHours[]>(initRegular);
   const [holidays, setHolidays] = useState<HolidayRow[]>(initRows);
   const [appleUrl, setAppleUrl] = useState(initUrl);
@@ -234,6 +239,7 @@ export default function StoreHoursApp({ initial, problem, today, isOwner }: AppP
     const rows = toRows(answer.settings.holidays);
     const url = answer.apple.url ?? '';
     setData(answer);
+    if (answer.sync_check !== undefined) setSyncCheck(answer.sync_check);
     setRegular(answer.settings.regular);
     setHolidays(rows);
     setAppleUrl(url);
@@ -247,6 +253,7 @@ export default function StoreHoursApp({ initial, problem, today, isOwner }: AppP
   };
 
   const applyStatusOnly = (answer: HoursResponse) => {
+    if (answer.sync_check !== undefined) setSyncCheck(answer.sync_check);
     setData((prev) =>
       prev
         ? {
@@ -311,7 +318,37 @@ export default function StoreHoursApp({ initial, problem, today, isOwner }: AppP
   const currentSig = serializeForm(regular, holidays, appleUrl);
   const dirty = currentSig !== savedSig;
   const busy =
-    saving || syncingGoogle || markingApple || connectingGoogle || disconnectingGoogle || pickingLocationName !== null;
+    saving ||
+    syncingGoogle ||
+    markingApple ||
+    connectingGoogle ||
+    disconnectingGoogle ||
+    pickingLocationName !== null ||
+    checkingSync;
+
+  const refreshSyncCheck = async () => {
+    if (busy) return;
+    setCheckingSync(true);
+    try {
+      const answer = await callApi<HoursResponse>('/api/admin/store-hours/');
+      applyStatusOnly(answer);
+      const next = answer.sync_check;
+      if (next?.allSynced) {
+        toast('All channels match your Admin hours.');
+      } else if (next && next.outOfSyncCount > 0) {
+        toast(
+          `${next.outOfSyncCount} ${next.outOfSyncCount === 1 ? 'place is' : 'places are'} out of sync with Admin.`,
+          'error',
+        );
+      } else {
+        toast('Refreshed hours sync check.');
+      }
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setCheckingSync(false);
+    }
+  };
 
   const save = async (confirmOverwriteGoogle = false) => {
     setAttemptedSave(true);
@@ -522,6 +559,99 @@ export default function StoreHoursApp({ initial, problem, today, isOwner }: AppP
           <span class={appleBadge.cls}>{appleBadge.label}</span>
         </div>
       </div>
+
+      {/* Live sync check across Admin/POS, Google/website/email, and Apple Maps */}
+      {syncCheck && (
+        <section class="card">
+          <div class="sh-sync-head">
+            <div>
+              <h2>Where your hours are right now</h2>
+              <p class="muted">
+                {syncCheck.allSynced
+                  ? 'Every channel matches your Admin hours.'
+                  : syncCheck.outOfSyncCount > 0
+                    ? `${syncCheck.outOfSyncCount} ${syncCheck.outOfSyncCount === 1 ? 'channel is' : 'channels are'} out of sync with Admin.`
+                    : 'Waiting on one or more daily checks.'}
+              </p>
+            </div>
+            <div class="sh-sync-head-actions">
+              <span
+                class={
+                  syncCheck.allSynced
+                    ? 'badge badge-approved'
+                    : syncCheck.outOfSyncCount > 0
+                      ? 'badge badge-warn'
+                      : 'badge'
+                }
+              >
+                {syncCheck.allSynced
+                  ? 'All in sync'
+                  : syncCheck.outOfSyncCount > 0
+                    ? `${syncCheck.outOfSyncCount} out of sync`
+                    : 'Needs check'}
+              </span>
+              <button type="button" class="btn btn-small btn-ghost" disabled={busy} onClick={refreshSyncCheck}>
+                {checkingSync ? 'Checking...' : 'Check again'}
+              </button>
+            </div>
+          </div>
+
+          <div class="sh-sync-list">
+            <div class="sh-sync-row">
+              <div class="sh-sync-row-top">
+                <span class="sh-sync-name">Admin &amp; POS registers</span>
+                <span class="badge">{data.settings.set ? 'Saved source' : 'Default'}</span>
+              </div>
+              <p class="muted sh-sync-summary">
+                {syncCheck.adminSummary}
+                {data.settings.set ? ' · Registers update within a minute of saving.' : ' · Save below to set live hours.'}
+              </p>
+            </div>
+
+            {syncCheck.sources.map((src) => {
+              const badgeCls =
+                src.status === 'synced'
+                  ? 'badge badge-approved'
+                  : src.status === 'out_of_sync'
+                    ? 'badge badge-warn'
+                    : src.status === 'error'
+                      ? 'badge badge-alert'
+                      : 'badge';
+              const badgeLabel =
+                src.status === 'synced'
+                  ? 'In sync'
+                  : src.status === 'out_of_sync'
+                    ? 'Out of sync'
+                    : src.status === 'error'
+                      ? 'Check failed'
+                      : 'Not checked yet';
+
+              return (
+                <div key={src.id} class={`sh-sync-row ${src.status === 'out_of_sync' ? 'sh-sync-row-warn' : ''}`}>
+                  <div class="sh-sync-row-top">
+                    <span class="sh-sync-name">{src.label}</span>
+                    <div class="sh-sync-row-meta">
+                      {src.checkedAt && <span class="muted sh-sync-when">Checked {formatEasternWhen(src.checkedAt)}</span>}
+                      <span class={badgeCls}>{badgeLabel}</span>
+                    </div>
+                  </div>
+                  {src.status === 'synced' && src.summary && <p class="muted sh-sync-summary">{src.summary}</p>}
+                  {src.status === 'out_of_sync' && src.diffs.length > 0 && (
+                    <ul class="sh-diff-list sh-sync-diffs">
+                      {src.diffs.map((line) => (
+                        <li key={line}>• {line}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {(src.status === 'error' || src.status === 'unknown') && src.note && (
+                    <p class="muted sh-sync-summary">{src.note}</p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Weekly hours */}
       <section class="card">
