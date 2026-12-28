@@ -20,6 +20,8 @@ export const LOAD_ERROR_MESSAGE = 'Could not read the last check. Reload the pag
 export const WEBSITE_REBUILD_KEY = 'settings:hours-rebuild';
 /** Debounced Pages deploy takes 15-30m plus ~2m build; after 60m an un-deployed rebuild is no longer pending. */
 export const REBUILD_PENDING_WINDOW_MS = 60 * 60 * 1000;
+/** Google Business Profile edits routinely take 1-30m to appear in Google Places API reads. */
+export const GOOGLE_PROPAGATION_WINDOW_MS = 30 * 60 * 1000;
 
 /**
  * Normalizes SQLite `YYYY-MM-DD HH:MM:SS` (UTC) or ISO timestamps into valid ISO strings.
@@ -42,16 +44,6 @@ function parseMs(raw) {
   if (!iso) return null;
   const ms = Date.parse(iso);
   return Number.isNaN(ms) ? null : ms;
-}
-
-/** @param {...(string | null | undefined)} values */
-function maxValidMs(...values) {
-  let best = null;
-  for (const v of values) {
-    const ms = parseMs(v);
-    if (ms !== null && (best === null || ms > best)) best = ms;
-  }
-  return best;
 }
 
 /**
@@ -179,14 +171,18 @@ function buildGoogleSource(adminHours, adminState, googleRow, today, nowMs) {
     note: null,
     diffs: [],
     canRebuild: false,
+    pendingKind: null,
+    willDeployAt: null,
   };
 
   if (googleRow.kind === 'corrupt') {
     return { ...base, status: 'error', note: 'Could not read the saved Google hours check.' };
   }
 
+  // Dedicated Google push timestamp (falls back to set_at only when synced_at is missing)
+  // so an unrelated save (like apple_url) cannot mask a real Google mismatch as pending.
   const googlePushMs = adminState.google?.synced
-    ? maxValidMs(adminState.google.synced_at, adminState.settings.set_at)
+    ? parseMs(adminState.google.synced_at) ?? parseMs(adminState.settings.set_at)
     : null;
 
   const googleHours = googleRow.kind === 'ok' ? googleRow.data : null;
@@ -195,7 +191,11 @@ function buildGoogleSource(adminHours, adminState, googleRow, today, nowMs) {
       return { ...base, status: 'error', note: 'Could not read the saved Google hours check.' };
     }
     if (adminState.settings.set && googlePushMs !== null) {
-      return { ...base, status: 'pending', note: 'Sent to Google. Click Check Google now or wait for the morning check.' };
+      return {
+        ...base,
+        status: 'pending',
+        note: 'Sent to Google. Click Check Google now or wait for the morning check.',
+      };
     }
     return { ...base, status: 'unknown', note: 'Google hours have not been read yet.' };
   }
@@ -221,12 +221,20 @@ function buildGoogleSource(adminHours, adminState, googleRow, today, nowMs) {
     return { ...base, status: 'synced', summary };
   }
 
-  if (googlePushMs !== null && (snapshotMs === null || googlePushMs > snapshotMs)) {
+  // Keep status pending when either the snapshot predates the push OR we are still within
+  // Google's GBP -> Places propagation grace window (up to 30m after pushing).
+  const inPropagationGrace =
+    googlePushMs !== null && nowMs >= googlePushMs && nowMs - googlePushMs < GOOGLE_PROPAGATION_WINDOW_MS;
+  if (googlePushMs !== null && (snapshotMs === null || googlePushMs > snapshotMs || inPropagationGrace)) {
+    const note =
+      snapshotMs !== null && snapshotMs >= googlePushMs
+        ? 'Sent to Google. Google Maps can take up to 30 minutes to show updates.'
+        : 'Sent to Google. Click Check Google now or wait for the morning check.';
     return {
       ...base,
       status: 'pending',
       summary,
-      note: 'Sent to Google. Click Check Google now or wait for the morning check.',
+      note,
     };
   }
 
@@ -240,10 +248,11 @@ function buildGoogleSource(adminHours, adminState, googleRow, today, nowMs) {
 
 /**
  * Builds the public Website (`sunnyandranney.com`) row from the static `/hours.json` baked
- * into the currently deployed Cloudflare Pages build. Never marked stale for age alone:
- * a static build from days ago is still accurate if its hours match Admin.
+ * into the currently deployed Cloudflare Pages build.
+ * Compares against the FULL `{ today }` 7-day holiday window (never capped at `builtAt + 6`)
+ * so an older static build missing today's or an upcoming holiday is always flagged.
  */
-function buildWebsiteSource(adminHours, adminState, websiteRow, rebuildRow, googleSource, today, nowMs) {
+function buildWebsiteSource(adminHours, adminState, websiteRow, rebuildRow, googleSource, googleRow, today, nowMs) {
   const rawBuiltAt = websiteRow?.kind === 'ok' ? websiteRow.data?.builtAt ?? websiteRow.updatedAt : websiteRow?.updatedAt;
   const builtAt = normalizeTimestamp(rawBuiltAt);
   const base = {
@@ -255,6 +264,8 @@ function buildWebsiteSource(adminHours, adminState, websiteRow, rebuildRow, goog
     note: null,
     diffs: [],
     canRebuild: false,
+    pendingKind: null,
+    willDeployAt: null,
   };
 
   if (!websiteRow || websiteRow.kind === 'missing') {
@@ -276,8 +287,7 @@ function buildWebsiteSource(adminHours, adminState, websiteRow, rebuildRow, goog
   }
 
   const builtMs = parseMs(builtAt);
-  const windowEnd = builtMs !== null ? addDays(localDate(builtMs), 6) : undefined;
-  const compared = compareHours(adminHours, placeHoursToActual(siteHours), { today, windowEnd });
+  const compared = compareHours(adminHours, placeHoursToActual(siteHours), { today });
   if (compared.matches) {
     return { ...base, status: 'synced', summary };
   }
@@ -291,11 +301,14 @@ function buildWebsiteSource(adminHours, adminState, websiteRow, rebuildRow, goog
     nowMs - queuedMs < REBUILD_PENDING_WINDOW_MS &&
     (builtMs === null || queuedMs > builtMs)
   ) {
+    const willDeployAt = normalizeTimestamp(rebuildRow.data?.willDeployAt ?? null);
     return {
       ...base,
       status: 'pending',
+      pendingKind: 'rebuild_queued',
+      willDeployAt,
       summary,
-      note: 'Website rebuild queued. Public pages will update shortly.',
+      note: 'Website rebuild queued. Public pages update in about 15 to 30 minutes.',
     };
   }
 
@@ -303,19 +316,33 @@ function buildWebsiteSource(adminHours, adminState, websiteRow, rebuildRow, goog
     return {
       ...base,
       status: 'pending',
+      pendingKind: 'waiting_on_google',
       summary,
-      note: 'Waiting for Google check before rebuilding the website.',
+      note: 'Waiting for Google to show the new hours before rebuilding the website.',
     };
   }
 
-  const canRebuild = googleSource.status === 'synced';
+  // Only allow Rebuild website when D1 settings:hours matches Admin across the FULL 7-day
+  // window (including today + 6), so rebuilding never bakes yesterday's incomplete holiday window.
+  const googleHours = googleRow?.kind === 'ok' ? googleRow.data : null;
+  const googleMatchesFullWindow =
+    googleSource.status === 'synced' &&
+    Boolean(googleHours && Array.isArray(googleHours.days) && googleHours.days.length > 0) &&
+    compareHours(adminHours, placeHoursToActual(googleHours), { today }).matches;
+
+  const note = googleMatchesFullWindow
+    ? null
+    : googleSource.status === 'synced'
+      ? 'Click Check Google now to pull the full upcoming week before rebuilding the website.'
+      : 'The website pulls from Google on rebuild. Update Google and check it first, then rebuild.';
+
   return {
     ...base,
     status: 'out_of_sync',
     summary,
     diffs: formatSyncDiffs(compared.fixes, 'Website'),
-    canRebuild,
-    note: canRebuild ? null : 'The website pulls from Google on rebuild. Update Google and check it first, then rebuild.',
+    canRebuild: googleMatchesFullWindow,
+    note,
   };
 }
 
@@ -332,6 +359,8 @@ function buildAppleSource(adminHours, adminState, appleRow, today, nowMs) {
     note: null,
     diffs: [],
     canRebuild: false,
+    pendingKind: null,
+    willDeployAt: null,
   };
 
   if (appleRow.kind === 'corrupt') {
@@ -339,7 +368,7 @@ function buildAppleSource(adminHours, adminState, appleRow, today, nowMs) {
   }
 
   const appleMarkedMs = adminState.apple?.synced
-    ? maxValidMs(adminState.apple.marked_at, adminState.settings.set_at)
+    ? parseMs(adminState.apple.marked_at) ?? parseMs(adminState.settings.set_at)
     : null;
 
   if (appleRow.kind === 'missing') {
@@ -439,7 +468,7 @@ export function buildHoursSyncCheck(
   const googleSource = buildGoogleSource(adminHours, adminState, googleRow, today, now);
   const sources = [googleSource];
   if (websiteRow) {
-    sources.push(buildWebsiteSource(adminHours, adminState, websiteRow, rebuildRow, googleSource, today, now));
+    sources.push(buildWebsiteSource(adminHours, adminState, websiteRow, rebuildRow, googleSource, googleRow, today, now));
   }
   sources.push(buildAppleSource(adminHours, adminState, appleRow, today, now));
 
@@ -470,13 +499,18 @@ export function buildHoursSyncCheck(
  * @param {any} db
  * @param {any} adminState
  * @param {string} today
- * @param {{ now?: number, log?: { error: (...a: any[]) => void, warn: (...a: any[]) => void }, websiteRow?: { kind: 'missing' | 'corrupt' | 'ok', data: any, updatedAt: string | null } | null }} [options]
+ * @param {{
+ *   now?: number,
+ *   log?: { error: (...a: any[]) => void, warn: (...a: any[]) => void },
+ *   websiteRow?: { kind: 'missing' | 'corrupt' | 'ok', data: any, updatedAt: string | null } | null,
+ *   websiteRowPromise?: Promise<{ kind: 'missing' | 'corrupt' | 'ok', data: any, updatedAt: string | null } | null> | null,
+ * }} [options]
  */
 export async function loadHoursSyncCheckFromDb(
   db,
   adminState,
   today,
-  { now = Date.now(), log = console, websiteRow = null } = {},
+  { now = Date.now(), log = console, websiteRow = null, websiteRowPromise = null } = {},
 ) {
   if (!adminState?.settings) return null;
   const adminSummary = weekLines(adminToPlaceHours(adminState.settings).days).join(' · ');
@@ -498,11 +532,14 @@ export async function loadHoursSyncCheckFromDb(
   }
 
   try {
-    const res = await db
-      .prepare(
-        "SELECT key, value, updated_at FROM settings WHERE key IN ('settings:hours', 'settings:apple-hours', 'settings:hours-rebuild')",
-      )
-      .all();
+    const [res, resolvedWebsiteRow] = await Promise.all([
+      db
+        .prepare(
+          "SELECT key, value, updated_at FROM settings WHERE key IN ('settings:hours', 'settings:apple-hours', 'settings:hours-rebuild')",
+        )
+        .all(),
+      websiteRowPromise ?? Promise.resolve(websiteRow),
+    ]);
     const rows = new Map((res.results ?? []).map((r) => [r.key, r]));
     const googleRow = parseSyncRow(rows.get('settings:hours'));
     const appleRow = parseSyncRow(rows.get('settings:apple-hours'));
@@ -514,13 +551,16 @@ export async function loadHoursSyncCheckFromDb(
     if (appleRow.kind === 'corrupt') {
       log.error('[store-hours] Corrupt JSON in D1 settings:apple-hours');
     }
+    if (rebuildRow.kind === 'corrupt') {
+      log.error('[store-hours] Corrupt JSON in D1 settings:hours-rebuild');
+    }
     if (appleRow.kind === 'ok' && appleRow.data?.ok === false && appleRow.data?.error) {
       log.warn('[store-hours] Apple Maps morning check error:', appleRow.data.error);
     }
 
     return buildHoursSyncCheck(adminState, googleRow, appleRow, today, {
       now,
-      websiteRow,
+      websiteRow: resolvedWebsiteRow,
       rebuildRow,
     });
   } catch (err) {

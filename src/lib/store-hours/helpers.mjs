@@ -150,13 +150,14 @@ export function gbpErrorMessage(code) {
  * }} google
  * @param {boolean} isOwner
  * @param {boolean} settingsSet
+ * @param {boolean} [googleDrifted] True when live Google Places shows different hours than Admin.
  * @returns {{
  *   badge: { cls: string, label: string },
  *   statusLine: string,
  *   actions: Array<'retry' | 'send' | 'connect' | 'reconnect' | 'disconnect'>,
  * }}
  */
-export function googlePanel(google, isOwner, settingsSet) {
+export function googlePanel(google, isOwner, settingsSet, googleDrifted = false) {
   const place = [google.location_title, google.location_address].filter(Boolean).join(', ');
   const canConnect = google.can_connect !== false;
   const hasOauthRecord = google.source === 'oauth' || Boolean(google.needs_location) || Boolean(google.connection_error);
@@ -167,6 +168,7 @@ export function googlePanel(google, isOwner, settingsSet) {
     if (google.needs_location) return { cls: 'badge badge-warn', label: 'Pick Google location' };
     if (!google.configured) return { cls: 'badge', label: 'Google not connected' };
     if (!google.live) return { cls: 'badge badge-warn', label: 'Google off (test copy)' };
+    if (googleDrifted) return { cls: 'badge badge-warn', label: 'Google out of sync' };
     if (google.synced) return { cls: 'badge badge-approved', label: 'Google synced' };
     return { cls: 'badge badge-warn', label: 'Google needs push' };
   })();
@@ -191,6 +193,9 @@ export function googlePanel(google, isOwner, settingsSet) {
     if (!google.live) {
       return `Connected${place ? ` to ${place}` : ''}, but this is a test copy so Google is not changed.`;
     }
+    if (googleDrifted) {
+      return `Connected to ${place || 'Google'}${google.account_email ? ` via ${google.account_email}` : ''}, but Google currently shows different hours than Admin. Click Send hours to Google to update it.`;
+    }
     if (google.synced && google.synced_at) {
       return `Synced with ${place || 'Google'} (${formatEasternWhen(google.synced_at)})${google.account_email ? ` via ${google.account_email}` : ''}. Every save updates Google automatically.`;
     }
@@ -199,7 +204,7 @@ export function googlePanel(google, isOwner, settingsSet) {
 
   /** @type {Array<'retry' | 'send' | 'connect' | 'reconnect' | 'disconnect'>} */
   const actions = [];
-  if (google.ready && !google.conflict && !google.synced && settingsSet) {
+  if (google.ready && !google.conflict && (!google.synced || googleDrifted) && settingsSet) {
     actions.push(google.error ? 'retry' : 'send');
   }
   if (isOwner && google.source !== 'env') {

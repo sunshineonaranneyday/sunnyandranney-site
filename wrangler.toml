@@ -36,3 +36,8 @@ database_id = "71ac037d-2682-4336-9cf7-234e97c5b462"
 [[services]]
 binding = "VENDOR_ORDERS"
 service = "vendor-orders"
+
+# Reads Google Places hours into D1 (workers/hours-sync, deployed with npm run deploy:hours-sync).
+[[services]]
+binding = "HOURS_SYNC"
+service = "hours-sync"

@@ -21,6 +21,8 @@ export interface HoursSyncSource {
   note: string | null;
   diffs: string[];
   canRebuild?: boolean;
+  pendingKind?: 'rebuild_queued' | 'waiting_on_google' | null;
+  willDeployAt?: string | null;
 }
 
 export interface HoursSyncCheck {
@@ -68,17 +70,23 @@ export async function readBuiltWebsiteHours(
 ): Promise<ParsedRow> {
   if (!originUrl) return { kind: 'missing', data: null, updatedAt: null };
   const url = new URL('/hours.json', originUrl);
+  let res: Response;
   try {
-    const res = env?.ASSETS ? await env.ASSETS.fetch(url) : await fetch(url, { signal: AbortSignal.timeout(4000) });
-    if (res.status === 404) return { kind: 'missing', data: null, updatedAt: null };
-    if (!res.ok) {
-      console.warn(`[store-hours] /hours.json returned ${res.status}`);
-      return { kind: 'corrupt', data: null, updatedAt: null };
-    }
-    const text = await res.text();
+    res = env?.ASSETS ? await env.ASSETS.fetch(url) : await fetch(url, { signal: AbortSignal.timeout(4000) });
+  } catch (err) {
+    console.warn('[store-hours] Could not fetch built /hours.json:', err);
+    return { kind: 'missing', data: null, updatedAt: null };
+  }
+  if (res.status === 404) return { kind: 'missing', data: null, updatedAt: null };
+  if (!res.ok) {
+    console.warn(`[store-hours] /hours.json returned ${res.status}`);
+    return { kind: 'corrupt', data: null, updatedAt: null };
+  }
+  const text = await res.text();
+  try {
     const parsed = JSON.parse(text) as { builtAt?: string; days?: unknown[]; holidays?: unknown[] };
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      console.error('[store-hours] Corrupt JSON in built /hours.json');
+      console.error('[store-hours] Corrupt JSON shape in built /hours.json');
       return { kind: 'corrupt', data: null, updatedAt: null };
     }
     return {
@@ -87,8 +95,8 @@ export async function readBuiltWebsiteHours(
       updatedAt: normalizeTimestamp(parsed.builtAt ?? null),
     };
   } catch (err) {
-    console.warn('[store-hours] Could not read built /hours.json:', err);
-    return { kind: 'missing', data: null, updatedAt: null };
+    console.error('[store-hours] Invalid JSON in built /hours.json:', err);
+    return { kind: 'corrupt', data: null, updatedAt: null };
   }
 }
 
@@ -103,13 +111,13 @@ export async function loadHoursSyncCheck(
   originUrl?: URL | string,
 ): Promise<HoursSyncCheck | null> {
   if (!adminState?.settings) return null;
-  const websiteRow = originUrl ? await readBuiltWebsiteHours(env, originUrl) : null;
-  return loadHoursSyncCheckFromDb(env?.DB, adminState, today, { websiteRow }) as Promise<HoursSyncCheck | null>;
+  const websiteRowPromise = originUrl ? readBuiltWebsiteHours(env, originUrl) : Promise.resolve(null);
+  return loadHoursSyncCheckFromDb(env?.DB, adminState, today, { websiteRowPromise }) as Promise<HoursSyncCheck | null>;
 }
 
 /**
  * Pokes the shared `DEPLOY_COORDINATOR` Durable Object to queue a debounced Cloudflare Pages
- * rebuild and records the timestamp in D1 so the Website row shows `Pending rebuild` immediately.
+ * rebuild and records the timestamp in D1 so the Website row shows `Rebuild queued` immediately.
  */
 export async function queueWebsiteRebuild(
   env: Partial<Cloudflare.Env> | undefined,
@@ -146,8 +154,9 @@ export async function queueWebsiteRebuild(
 }
 
 /**
- * Triggers a live Google Places read on the `hours-sync` worker (`POST /sync`) so D1
- * `settings:hours` refreshes immediately instead of waiting for tomorrow's 9am UTC cron.
+ * Triggers a live Google Places read on the `hours-sync` worker (`POST /sync`) via the
+ * `HOURS_SYNC` Service Binding (with HTTP URL fallback for local dev) so D1 `settings:hours`
+ * refreshes immediately instead of waiting for tomorrow's 9am UTC cron.
  */
 export async function triggerLiveGoogleRefresh(
   env: Partial<Cloudflare.Env> | undefined,
@@ -156,13 +165,19 @@ export async function triggerLiveGoogleRefresh(
     console.error('[store-hours] SYNC_SECRET is missing; cannot trigger live Google check.');
     return { ok: false, status: 503, message: 'Live Google check is not configured on this server yet.' };
   }
-  const baseUrl = (env.HOURS_SYNC_URL || DEFAULT_HOURS_SYNC_URL).replace(/\/$/, '');
   try {
-    const res = await fetch(`${baseUrl}/sync`, {
-      method: 'POST',
-      headers: { 'X-Sync-Secret': env.SYNC_SECRET },
-      signal: AbortSignal.timeout(15000),
-    });
+    const res = env.HOURS_SYNC
+      ? await env.HOURS_SYNC.fetch(
+          new Request('https://hours-sync/sync', {
+            method: 'POST',
+            headers: { 'X-Sync-Secret': env.SYNC_SECRET },
+          }),
+        )
+      : await fetch(`${(env.HOURS_SYNC_URL || DEFAULT_HOURS_SYNC_URL).replace(/\/$/, '')}/sync`, {
+          method: 'POST',
+          headers: { 'X-Sync-Secret': env.SYNC_SECRET },
+          signal: AbortSignal.timeout(15000),
+        });
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       console.error(`[store-hours] hours-sync POST /sync returned ${res.status}: ${detail.slice(0, 200)}`);

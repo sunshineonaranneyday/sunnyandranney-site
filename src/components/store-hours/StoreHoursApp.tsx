@@ -188,6 +188,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
   const addHolidayBtnRef = useRef<HTMLButtonElement | null>(null);
   const disconnectBtnRef = useRef<HTMLButtonElement | null>(null);
   const confirmDisconnectBtnRef = useRef<HTMLButtonElement | null>(null);
+  const dirtyRef = useRef(false);
   const presets = useMemo(() => upcomingHolidayPresets(today), [today]);
 
   useEffect(() => {
@@ -258,8 +259,8 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
     }
   };
 
-  const applyServerUpdate = (answer: HoursResponse, formIsDirty: boolean) => {
-    if (!formIsDirty) {
+  const applyServerUpdate = (answer: HoursResponse) => {
+    if (!dirtyRef.current) {
       loadFull(answer);
       return;
     }
@@ -350,6 +351,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
 
   const currentSig = serializeForm(regular, holidays, appleUrl);
   const dirty = currentSig !== savedSig;
+  dirtyRef.current = dirty;
   const busy =
     saving ||
     syncingGoogle ||
@@ -365,15 +367,17 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
     setCheckingGoogle(true);
     try {
       const answer = await callApi<HoursResponse>('/api/admin/store-hours/check-google/', {});
-      applyServerUpdate(answer, dirty);
+      applyServerUpdate(answer);
       refreshNavMarks();
       const googleSrc = answer.sync_check?.sources.find((s) => s.id === 'google_email');
       if (googleSrc?.status === 'synced') {
         if (answer.website_rebuild_queued) {
-          toast('Google matches Admin. Queued a website rebuild.');
+          toast('Google matches Admin. Queued a website rebuild (15 to 30 minutes).');
         } else {
           toast('Google matches Admin.');
         }
+      } else if (googleSrc?.status === 'pending') {
+        toast('Google is still updating your new hours. Try Check Google now again in a few minutes.');
       } else if (googleSrc?.status === 'out_of_sync') {
         toast('Google still shows different hours than Admin.', 'error');
       } else {
@@ -391,9 +395,13 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
     setRebuildingWebsite(true);
     try {
       const answer = await callApi<HoursResponse>('/api/admin/store-hours/rebuild-website/', {});
-      applyServerUpdate(answer, dirty);
+      applyServerUpdate(answer);
       refreshNavMarks();
-      toast('Website rebuild queued. Public pages will update shortly.');
+      toast(
+        answer.will_deploy_at
+          ? `Website rebuild queued (starts around ${formatEasternWhen(answer.will_deploy_at)}).`
+          : 'Website rebuild queued. Public pages update in about 15 to 30 minutes.',
+      );
     } catch (err) {
       toast((err as Error).message, 'error');
     } finally {
@@ -426,7 +434,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
       if (answer.google.conflict) {
         toast('Saved here, but Google has different hours. Check Google below before replacing them.', 'error');
       } else if (answer.google_pushed) {
-        toast(`Saved and pushed to Google. Registers update within a minute.${pbWarn}`);
+        toast(`Saved and pushed to Google. Registers update within a minute; the website updates after Google reflects the change.${pbWarn}`);
       } else if (answer.google.error) {
         toast(`Saved, but Google did not update: ${answer.google.error}${pbWarn}`, 'error');
       } else {
@@ -447,7 +455,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
         '/api/admin/store-hours/sync-google/',
         confirmOverwriteGoogle ? { confirm_overwrite_google: true } : {},
       );
-      applyServerUpdate(answer, dirty);
+      applyServerUpdate(answer);
       refreshNavMarks();
       if (answer.google.conflict) {
         toast('Google has different hours. Review the differences before replacing them.', 'error');
@@ -485,7 +493,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
         expected_hash: data.settings.hash,
         ...(badAppleUrl ? {} : { apple_url: trimmedAppleUrl || null }),
       });
-      applyServerUpdate(answer, dirty);
+      applyServerUpdate(answer);
       refreshNavMarks();
       toast('Marked Apple Business Connect as up to date.');
     } catch (err) {
@@ -530,7 +538,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
       const answer = await callApi<HoursResponse>('/api/admin/store-hours/google/location/', {
         location_name: locationName,
       });
-      applyServerUpdate(answer, dirty);
+      applyServerUpdate(answer);
       refreshNavMarks();
       const place = [answer.google.location_title, answer.google.location_address].filter(Boolean).join(' - ');
       setOauthBanner(place ? { kind: 'ok', text: `Connected to ${place}.` } : null);
@@ -563,7 +571,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
     setDisconnectingGoogle(true);
     try {
       const answer = await callApi<HoursResponse>('/api/admin/store-hours/google/disconnect/', {});
-      applyServerUpdate(answer, dirty);
+      applyServerUpdate(answer);
       refreshNavMarks();
       setConfirmDisconnect(false);
       setOauthBanner(null);
@@ -577,7 +585,8 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
     }
   };
 
-  const gPanel = googlePanel(data.google, isOwner, data.settings.set);
+  const googleDrifted = syncCheck?.sources.find((s) => s.id === 'google_email')?.status === 'out_of_sync';
+  const gPanel = googlePanel(data.google, isOwner, data.settings.set, googleDrifted);
   const googleBadge = gPanel.badge;
   const hasDirtyDisabledGoogleAction =
     dirty && gPanel.actions.some((a) => a === 'connect' || a === 'reconnect' || a === 'retry' || a === 'send');
@@ -719,7 +728,9 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
                         ? 'Out of sync'
                         : src.status === 'pending'
                           ? src.id === 'website'
-                            ? 'Pending rebuild'
+                            ? src.pendingKind === 'rebuild_queued'
+                              ? 'Rebuild queued'
+                              : 'Waiting on Google'
                             : 'Pending check'
                           : src.status === 'stale'
                             ? 'Stale check'
@@ -810,7 +821,13 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
                         src.status === 'stale' ||
                         src.status === 'error' ||
                         src.status === 'unknown') &&
-                        src.note && <p class="muted sh-sync-summary">{src.note}</p>}
+                        src.note && (
+                          <p class="muted sh-sync-summary">
+                            {src.status === 'pending' && src.pendingKind === 'rebuild_queued' && src.willDeployAt
+                              ? `Website rebuild queued (starts around ${formatEasternWhen(src.willDeployAt)}).`
+                              : src.note}
+                          </p>
+                        )}
                     </div>
                   );
                 })}

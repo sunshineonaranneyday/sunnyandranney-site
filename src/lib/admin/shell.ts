@@ -843,8 +843,11 @@ function applyLiveNavMarks(marks: Record<string, LiveNavMark>): void {
   }
 }
 
+let opsMarksGen = 0;
+
 async function hydrateLiveNavMarks(force = false): Promise<void> {
   if (!document.querySelector("[data-open-palette]")) return;
+  const gen = ++opsMarksGen;
   if (!force) {
     try {
       const raw = sessionStorage.getItem(OPS_MARKS_KEY);
@@ -876,6 +879,8 @@ async function hydrateLiveNavMarks(force = false): Promise<void> {
     getJson<{ counts?: { dead?: number; pending?: number } }>("/api/admin/medusa/operations/stuck-sales/?limit=1"),
     getJson<{ summary?: { outOfSyncCount?: number; failedCount?: number; staleCount?: number; awaitingInitialSave?: boolean } }>("/api/admin/store-hours/?summary=1"),
   ]);
+
+  if (gen !== opsMarksGen) return;
 
   const marks = medusaNavMarks({
     pickups: pickupsRes?.summary ?? null,

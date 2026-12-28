@@ -279,7 +279,7 @@ export default {
       return new Response(JSON.stringify(cached ?? {}), {
         headers: {
           'Content-Type': 'application/json',
-          'Cache-Control': 'public, max-age=300, s-maxage=300',
+          'Cache-Control': 'no-store',
           'Access-Control-Allow-Origin': '*',
         },
       });

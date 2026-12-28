@@ -10,7 +10,8 @@ type MedusaHoursPayload = AdminHoursState & Record<string, unknown>;
 
 /**
  * Manager-only route to queue a debounced Cloudflare Pages website rebuild via DEPLOY_COORDINATOR
- * when the static public site is behind Google/Admin store hours.
+ * when the static public site is behind Google/Admin store hours. Fails closed if Admin hours
+ * aren't saved, D1 is unreadable, or Google hasn't matched the full 7-day window yet.
  */
 export const POST: APIRoute = async (context) => {
   const admin = requireRole(context.locals, 'manager');
@@ -19,12 +20,28 @@ export const POST: APIRoute = async (context) => {
 
   try {
     const data = await medusaJson<MedusaHoursPayload>(env, 'store-hours');
+    if (!data.settings?.set) {
+      return json({ error: 'Save your store hours first.' }, 409);
+    }
+
     const today = localDate(new Date().toISOString());
     const current = await loadHoursSyncCheck(env, data, today, context.url);
-    const googleSrc = current?.sources.find((s) => s.id === 'google_email');
-    if (googleSrc && googleSrc.status !== 'synced') {
+    if (!current || current.loadError) {
+      return json({ error: current?.loadError ?? 'Could not verify Google hours right now.' }, 503);
+    }
+
+    const googleSrc = current.sources.find((s) => s.id === 'google_email');
+    if (!googleSrc || googleSrc.status !== 'synced') {
       return json(
         { error: 'Google has not matched Admin yet. Update Google and click Check Google now first.' },
+        409,
+      );
+    }
+
+    const websiteSrc = current.sources.find((s) => s.id === 'website');
+    if (websiteSrc?.status === 'out_of_sync' && !websiteSrc.canRebuild) {
+      return json(
+        { error: 'Click Check Google now to pull the full upcoming week before rebuilding the website.' },
         409,
       );
     }
