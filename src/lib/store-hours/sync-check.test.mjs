@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildHoursSyncCheck, normalizeTimestamp } from './sync-check.mjs';
+import {
+  LOAD_ERROR_MESSAGE,
+  buildHoursSyncCheck,
+  loadHoursSyncCheckFromDb,
+  normalizeTimestamp,
+  parseSyncRow,
+} from './sync-check.mjs';
 
-const ADMIN_DEFAULT = {
+const STANDARD_ADMIN = {
   set: true,
+  set_at: '2026-12-27T10:00:00.000Z',
   regular: [
     { day: 0, closed: false, open: '11:00', close: '14:00' },
-    { day: 1, closed: false, open: '11:00', close: '14:00' },
+    { day: 1, closed: true, open: '11:00', close: '14:00' },
     { day: 2, closed: false, open: '10:00', close: '17:00' },
     { day: 3, closed: false, open: '10:00', close: '17:00' },
     { day: 4, closed: false, open: '10:00', close: '17:00' },
@@ -16,106 +23,362 @@ const ADMIN_DEFAULT = {
   holidays: [],
 };
 
-const D1_GOOGLE_MATCHING = {
-  data: {
-    days: [
-      { day: 'Monday', open: '11:00', close: '14:00', closed: false },
-      { day: 'Tuesday', open: '10:00', close: '17:00', closed: false },
-      { day: 'Wednesday', open: '10:00', close: '17:00', closed: false },
-      { day: 'Thursday', open: '10:00', close: '17:00', closed: false },
-      { day: 'Friday', open: '10:00', close: '17:00', closed: false },
-      { day: 'Saturday', open: '10:00', close: '17:00', closed: false },
-      { day: 'Sunday', open: '11:00', close: '14:00', closed: false },
-    ],
-    holidays: [],
-  },
-  updatedAt: '2026-12-27 11:00:00',
+const MATCHING_GOOGLE = {
+  days: [
+    { day: 'Monday', open: '00:00', close: '00:00', closed: true },
+    { day: 'Tuesday', open: '10:00', close: '17:00', closed: false },
+    { day: 'Wednesday', open: '10:00', close: '17:00', closed: false },
+    { day: 'Thursday', open: '10:00', close: '17:00', closed: false },
+    { day: 'Friday', open: '10:00', close: '17:00', closed: false },
+    { day: 'Saturday', open: '10:00', close: '17:00', closed: false },
+    { day: 'Sunday', open: '11:00', close: '14:00', closed: false },
+  ],
+  holidays: [],
 };
 
-const D1_APPLE_MATCHING = {
-  data: {
-    ok: true,
-    checkedAt: '2026-12-27T11:05:00.000Z',
-    readAt: '2026-12-27T11:05:00.000Z',
-    apple: {
-      name: 'Sunny & Ranney',
-      week: {
-        Monday: [[11 * 3600, 14 * 3600]],
-        Tuesday: [[10 * 3600, 17 * 3600]],
-        Wednesday: [[10 * 3600, 17 * 3600]],
-        Thursday: [[10 * 3600, 17 * 3600]],
-        Friday: [[10 * 3600, 17 * 3600]],
-        Saturday: [[10 * 3600, 17 * 3600]],
-        Sunday: [[11 * 3600, 14 * 3600]],
-      },
-      specials: [],
-      closure: null,
-      noHours: false,
+const MATCHING_APPLE = {
+  ok: true,
+  checkedAt: '2026-12-27T11:05:00.000Z',
+  readAt: '2026-12-27T11:05:00.000Z',
+  apple: {
+    name: 'Sunny & Ranney',
+    week: {
+      Monday: [],
+      Tuesday: [[36000, 61200]],
+      Wednesday: [[36000, 61200]],
+      Thursday: [[36000, 61200]],
+      Friday: [[36000, 61200]],
+      Saturday: [[36000, 61200]],
+      Sunday: [[39600, 50400]],
     },
+    specials: [],
+    closure: null,
+    noHours: false,
   },
-  updatedAt: '2026-12-27 11:05:00',
 };
+
+const NOW_MS = Date.parse('2026-12-27T18:00:00.000Z');
+const okRow = (data, updatedAt = '2026-12-27T11:00:00.000Z') => ({ kind: 'ok', data, updatedAt });
+const missingRow = () => ({ kind: 'missing', data: null, updatedAt: null });
 
 test('normalizes SQLite UTC timestamps and ISO strings cleanly', () => {
-  assert.equal(normalizeTimestamp('2026-12-27 11:00:00'), '2026-12-27T11:00:00Z');
-  assert.equal(normalizeTimestamp('2026-12-27T11:05:00.000Z'), '2026-12-27T11:05:00.000Z');
+  assert.equal(normalizeTimestamp('2026-12-27 14:30:00'), '2026-12-27T14:30:00Z');
+  assert.equal(normalizeTimestamp('2026-12-27T14:30:00.000Z'), '2026-12-27T14:30:00.000Z');
   assert.equal(normalizeTimestamp('not-a-date'), null);
   assert.equal(normalizeTimestamp(null), null);
 });
 
-test('reports all in sync when Google/website and Apple Maps match Admin', () => {
-  const result = buildHoursSyncCheck(ADMIN_DEFAULT, D1_GOOGLE_MATCHING, D1_APPLE_MATCHING, '2026-12-27');
+test('reports all in sync when Google & weekly email and Apple Maps match Admin', () => {
+  const result = buildHoursSyncCheck(
+    { settings: STANDARD_ADMIN, google: { synced: true, synced_at: '2026-12-27T10:00:00.000Z' }, apple: { synced: true, marked_at: '2026-12-27T10:00:00.000Z' } },
+    okRow(MATCHING_GOOGLE, '2026-12-27T11:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    { now: NOW_MS },
+  );
+
   assert.equal(result.allSynced, true);
   assert.equal(result.outOfSyncCount, 0);
-  assert.equal(result.issueCount, 0);
-  assert.match(result.adminSummary, /Tue–Sat, 10am–5pm/);
+  assert.equal(result.failedCount, 0);
+  assert.equal(result.staleCount, 0);
+  assert.equal(result.pendingCount, 0);
+  assert.equal(result.sources[0].id, 'google_email');
+  assert.equal(result.sources[0].label, 'Google & weekly email');
   assert.equal(result.sources[0].status, 'synced');
-  assert.equal(result.sources[0].checkedAt, '2026-12-27T11:00:00Z');
-  assert.deepEqual(result.sources[0].diffs, []);
   assert.equal(result.sources[1].status, 'synced');
-  assert.deepEqual(result.sources[1].diffs, []);
 });
 
-test('pinpoints exact weekday and upcoming-week holiday mismatches on Google/website and Apple Maps', () => {
-  const adminEdited = {
-    ...ADMIN_DEFAULT,
-    regular: ADMIN_DEFAULT.regular.map((d) => (d.day === 1 ? { ...d, closed: true } : d)),
+test('pinpoints exact weekday and upcoming-week holiday mismatches with consistent casing', () => {
+  const adminWithHolidays = {
+    ...STANDARD_ADMIN,
     holidays: [
       { date: '2027-01-01', label: "New Year's Day", closed: true, open: '10:00', close: '17:00' },
-      // Far future holiday (> 7 days ahead) must NOT trigger a false mismatch against 7-day Google Places cache
       { date: '2027-07-04', label: 'Independence Day', closed: true, open: '10:00', close: '17:00' },
     ],
   };
 
-  const result = buildHoursSyncCheck(adminEdited, D1_GOOGLE_MATCHING, D1_APPLE_MATCHING, '2026-12-27');
+  const googleDifferent = {
+    ...MATCHING_GOOGLE,
+    days: MATCHING_GOOGLE.days.map((d) => (d.day === 'Monday' ? { ...d, closed: false, open: '11:00', close: '14:00' } : d)),
+    holidays: [],
+  };
+
+  const appleDifferent = {
+    ...MATCHING_APPLE,
+    apple: {
+      ...MATCHING_APPLE.apple,
+      week: { ...MATCHING_APPLE.apple.week, Sunday: [] },
+    },
+  };
+
+  const result = buildHoursSyncCheck(
+    { settings: adminWithHolidays, google: { synced: false }, apple: { synced: false } },
+    okRow(googleDifferent, '2026-12-27T11:00:00.000Z'),
+    okRow(appleDifferent, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    { now: NOW_MS },
+  );
+
   assert.equal(result.allSynced, false);
   assert.equal(result.outOfSyncCount, 2);
-
-  // Google/website still shows Monday 11am-2pm and New Year's Day open 10am-5pm (not closed)
-  assert.equal(result.sources[0].status, 'out_of_sync');
   assert.deepEqual(result.sources[0].diffs, [
     'Monday: shows 11am–2pm (Admin has Closed)',
     "New Year's Day, Fri, Jan 1: shows 10am–5pm (Admin has Closed)",
   ]);
-
-  // Apple Maps also flags Monday and New Year's Day
-  assert.equal(result.sources[1].status, 'out_of_sync');
-  assert.equal(result.sources[1].diffs.length, 2);
-  assert.match(result.sources[1].diffs[0], /^Monday: shows 11am–2pm \(Admin has Closed\)$/);
-  assert.match(result.sources[1].diffs[1], /New Year's Day.*shows 10am–5pm \(Admin has Closed\)/);
+  assert.deepEqual(result.sources[1].diffs, [
+    'Sunday: shows Closed (Admin has 11am–2pm)',
+    "New Year's Day, Fri, Jan 1: shows 10am–5pm (Admin has Closed)",
+  ]);
 });
 
-test('handles missing or failed D1 snapshots cleanly without crashing', () => {
-  const result = buildHoursSyncCheck(
-    ADMIN_DEFAULT,
-    null,
-    { data: { ok: false, checkedAt: '2026-12-27T11:05:00.000Z', error: 'Apple page unreadable' }, updatedAt: null },
+test('marks Google and Apple as pending (not out of sync) after a save/push newer than the morning snapshot', () => {
+  const updatedAdmin = {
+    ...STANDARD_ADMIN,
+    set_at: '2026-12-27T17:30:00.000Z',
+    regular: STANDARD_ADMIN.regular.map((d) => (d.day === 1 ? { ...d, closed: false, open: '11:00', close: '14:00' } : d)),
+  };
+
+  // Right after saving & pushing to Google, before marking Apple updated
+  const afterGooglePush = buildHoursSyncCheck(
+    {
+      settings: updatedAdmin,
+      google: { synced: true, synced_at: '2026-12-27T17:30:05.000Z' },
+      apple: { synced: false, marked_at: '2026-12-26T12:00:00.000Z' },
+    },
+    okRow(MATCHING_GOOGLE, '2026-12-27T11:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
     '2026-12-27',
+    { now: NOW_MS },
   );
+
+  assert.equal(afterGooglePush.sources[0].status, 'pending');
+  assert.equal(afterGooglePush.sources[0].note, 'Sent to Google. Next check tomorrow morning.');
+  assert.equal(afterGooglePush.sources[1].status, 'out_of_sync');
+  assert.equal(afterGooglePush.outOfSyncCount, 1);
+  assert.equal(afterGooglePush.pendingCount, 1);
+
+  // After also clicking "I updated Apple"
+  const afterAppleMarked = buildHoursSyncCheck(
+    {
+      settings: updatedAdmin,
+      google: { synced: true, synced_at: '2026-12-27T17:30:05.000Z' },
+      apple: { synced: true, marked_at: '2026-12-27T17:35:00.000Z' },
+    },
+    okRow(MATCHING_GOOGLE, '2026-12-27T11:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    { now: NOW_MS },
+  );
+
+  assert.equal(afterAppleMarked.sources[0].status, 'pending');
+  assert.equal(afterAppleMarked.sources[1].status, 'pending');
+  assert.equal(afterAppleMarked.sources[1].note, 'Marked updated in Apple Business. Next check tomorrow morning.');
+  assert.equal(afterAppleMarked.outOfSyncCount, 0);
+  assert.equal(afterAppleMarked.pendingCount, 2);
+  assert.equal(afterAppleMarked.allSynced, false);
+});
+
+test('marks snapshots older than 3 days as stale and never counts them as allSynced', () => {
+  const oldGoogleAt = '2026-12-23T11:00:00.000Z';
+  const oldApple = {
+    ...MATCHING_APPLE,
+    checkedAt: '2026-12-23T11:05:00.000Z',
+    readAt: '2026-12-23T11:05:00.000Z',
+  };
+
+  const result = buildHoursSyncCheck(
+    { settings: STANDARD_ADMIN },
+    okRow(MATCHING_GOOGLE, oldGoogleAt),
+    okRow(oldApple, '2026-12-23T11:05:00.000Z'),
+    '2026-12-27',
+    { now: NOW_MS },
+  );
+
+  assert.equal(result.allSynced, false);
+  assert.equal(result.staleCount, 2);
+  assert.equal(result.sources[0].status, 'stale');
+  assert.equal(result.sources[0].checkedAt, oldGoogleAt);
+  assert.equal(result.sources[1].status, 'stale');
+});
+
+test('caps Google holiday comparison at the snapshot local date plus 6 days', () => {
+  // Snapshot taken yesterday (2026-12-26 Eastern), so Google only covered through 2027-01-01 (2026-12-26 + 6).
+  // Today is 2026-12-27, so today + 6 is 2027-01-02 (outside yesterday's Google snapshot window).
+  const adminWithFutureHoliday = {
+    ...STANDARD_ADMIN,
+    holidays: [
+      { date: '2027-01-02', label: 'Day After New Year', closed: true, open: '10:00', close: '17:00' },
+    ],
+  };
+
+  const result = buildHoursSyncCheck(
+    { settings: adminWithFutureHoliday },
+    okRow(MATCHING_GOOGLE, '2026-12-26T14:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    { now: Date.parse('2026-12-27T07:00:00.000Z') },
+  );
+
+  assert.equal(result.sources[0].status, 'synced');
+  assert.deepEqual(result.sources[0].diffs, []);
+  // Apple still compares today + 6 (2027-01-02)
+  assert.equal(result.sources[1].status, 'out_of_sync');
+  assert.deepEqual(result.sources[1].diffs, ['Saturday, Jan 2: shows 10am–5pm (Admin has Closed)']);
+});
+
+test('skips comparison when Admin hours have not been saved yet (set: false)', () => {
+  const unsavedAdmin = { ...STANDARD_ADMIN, set: false, set_at: null };
+  const googleDifferent = {
+    ...MATCHING_GOOGLE,
+    days: MATCHING_GOOGLE.days.map((d) => (d.day === 'Monday' ? { ...d, closed: false, open: '11:00', close: '14:00' } : d)),
+  };
+
+  const result = buildHoursSyncCheck(
+    { settings: unsavedAdmin },
+    okRow(googleDifferent, '2026-12-27T11:00:00.000Z'),
+    okRow(MATCHING_APPLE, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    { now: NOW_MS },
+  );
+
+  assert.equal(result.awaitingInitialSave, true);
   assert.equal(result.allSynced, false);
   assert.equal(result.outOfSyncCount, 0);
-  assert.equal(result.issueCount, 2);
+  assert.equal(result.sources[0].status, 'uncompared');
+  assert.ok(result.sources[0].summary);
+  assert.equal(result.sources[1].status, 'uncompared');
+  assert.ok(result.sources[1].summary);
+});
+
+test('handles Apple closures, Apple noHours, and special dates present only on Google or Apple', () => {
+  const googleExtraHoliday = {
+    ...MATCHING_GOOGLE,
+    holidays: [{ date: '2026-12-31', label: "New Year's Eve", closed: false, open: '10:00', close: '14:00' }],
+  };
+  const appleTemporaryClosure = {
+    ...MATCHING_APPLE,
+    apple: {
+      ...MATCHING_APPLE.apple,
+      closure: 'temporary',
+      noHours: true,
+      specials: [{ date: '2027-01-01', hours: [] }],
+    },
+  };
+
+  const result = buildHoursSyncCheck(
+    { settings: STANDARD_ADMIN },
+    okRow(googleExtraHoliday, '2026-12-27T11:00:00.000Z'),
+    okRow(appleTemporaryClosure, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    { now: NOW_MS },
+  );
+
+  assert.deepEqual(result.sources[0].diffs, [
+    "New Year's Eve, Thu, Dec 31: shows 10am–2pm (Admin has 10am–5pm)",
+  ]);
+  assert.deepEqual(result.sources[1].diffs, [
+    'Apple Maps says the store is temporarily closed.',
+    'Apple Maps shows no store hours.',
+    "New Year's Day, Fri, Jan 1: shows Closed (Admin has 10am–5pm)",
+  ]);
+
+  const applePermanent = {
+    ...MATCHING_APPLE,
+    apple: { ...MATCHING_APPLE.apple, closure: 'permanent' },
+  };
+  const permResult = buildHoursSyncCheck(
+    { settings: STANDARD_ADMIN },
+    okRow(MATCHING_GOOGLE, '2026-12-27T11:00:00.000Z'),
+    okRow(applePermanent, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    { now: NOW_MS },
+  );
+  assert.deepEqual(permResult.sources[1].diffs, ['Apple Maps says the store is permanently closed.']);
+});
+
+test('failed Apple check uses checkedAt for the attempt, preserves older readAt, and hides internal error text', () => {
+  const failedApple = {
+    ok: false,
+    checkedAt: '2026-12-27T11:05:00.000Z',
+    readAt: '2026-12-24T11:05:00.000Z',
+    apple: MATCHING_APPLE.apple,
+    error: 'Apple Maps sent a page without its place data (no shell-props JSON).',
+  };
+
+  const result = buildHoursSyncCheck(
+    { settings: STANDARD_ADMIN },
+    missingRow(),
+    okRow(failedApple, '2026-12-27T11:05:00.000Z'),
+    '2026-12-27',
+    { now: NOW_MS },
+  );
+
   assert.equal(result.sources[0].status, 'unknown');
+  assert.equal(result.sources[0].note, 'Google hours have not been read yet.');
   assert.equal(result.sources[1].status, 'error');
-  assert.equal(result.sources[1].note, 'Apple page unreadable');
+  assert.equal(result.sources[1].checkedAt, '2026-12-27T11:05:00.000Z');
+  assert.equal(result.sources[1].lastReadAt, '2026-12-24T11:05:00.000Z');
+  assert.equal(result.failedCount, 1);
+  assert.doesNotMatch(result.sources[1].note ?? '', /shell-props|D1/i);
+});
+
+test('loadHoursSyncCheckFromDb distinguishes missing rows, corrupt JSON, and D1 failures with logging', async () => {
+  const errors = [];
+  const warns = [];
+  const log = {
+    error: (...args) => errors.push(args.join(' ')),
+    warn: (...args) => warns.push(args.join(' ')),
+  };
+
+  // Corrupt JSON becomes status 'error', not 'unknown'
+  const corruptDb = {
+    prepare: () => ({
+      all: async () => ({
+        results: [
+          { key: 'settings:hours', value: '{not valid json', updated_at: '2026-12-27 11:00:00' },
+          {
+            key: 'settings:apple-hours',
+            value: JSON.stringify({ ok: false, checkedAt: '2026-12-27T11:05:00.000Z', error: 'no shell-props JSON' }),
+            updated_at: '2026-12-27 11:05:00',
+          },
+        ],
+      }),
+    }),
+  };
+
+  const corruptRes = await loadHoursSyncCheckFromDb(corruptDb, { settings: STANDARD_ADMIN }, '2026-12-27', {
+    now: NOW_MS,
+    log,
+  });
+  assert.equal(corruptRes.loadError, null);
+  assert.equal(corruptRes.sources[0].status, 'error');
+  assert.equal(corruptRes.sources[1].status, 'error');
+  assert.equal(corruptRes.failedCount, 2);
+  assert.ok(errors.some((m) => m.includes('Corrupt JSON')));
+  assert.ok(warns.some((m) => m.includes('no shell-props JSON')));
+
+  // Missing DB returns explicit loadError instead of silent null
+  const noDbRes = await loadHoursSyncCheckFromDb(undefined, { settings: STANDARD_ADMIN }, '2026-12-27', {
+    now: NOW_MS,
+    log,
+  });
+  assert.equal(noDbRes.loadError, LOAD_ERROR_MESSAGE);
+  assert.equal(noDbRes.failedCount, 1);
+
+  // Thrown D1 query returns explicit loadError and logs
+  const brokenDb = {
+    prepare: () => ({
+      all: async () => {
+        throw new Error('D1_ERROR: database unavailable');
+      },
+    }),
+  };
+  const brokenRes = await loadHoursSyncCheckFromDb(brokenDb, { settings: STANDARD_ADMIN }, '2026-12-27', {
+    now: NOW_MS,
+    log,
+  });
+  assert.equal(brokenRes.loadError, LOAD_ERROR_MESSAGE);
+  assert.equal(brokenRes.failedCount, 1);
+  assert.equal(parseSyncRow(undefined).kind, 'missing');
+  assert.equal(parseSyncRow({ value: '[]', updated_at: '2026-12-27 11:00:00' }).kind, 'corrupt');
 });
