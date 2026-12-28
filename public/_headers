@@ -48,6 +48,10 @@
 /_settings/*
   Cache-Control: public, max-age=300, stale-while-revalidate=3600
 
+# Published store hours snapshot — revalidate on every request so admin checks see the latest build
+/hours.json
+  Cache-Control: no-cache
+
 # API routes — never cache (dynamic, per-user responses)
 /api/*
   Cache-Control: no-store, no-cache, must-revalidate

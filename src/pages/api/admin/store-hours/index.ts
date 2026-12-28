@@ -17,11 +17,16 @@ export const GET: APIRoute = async (context) => {
   const admin = requireRole(context.locals, 'manager');
   if (admin instanceof Response) return admin;
   const env = context.locals.runtime.env;
+  const isSummary = context.url.searchParams.get('summary') === '1';
   try {
-    const data = await medusaJson<MedusaHoursPayload>(env, 'store-hours');
+    const data = await medusaJson<MedusaHoursPayload>(
+      env,
+      'store-hours',
+      isSummary ? { signal: AbortSignal.timeout(5_000) } : {},
+    );
     const today = localDate(new Date().toISOString());
     const sync_check = await loadHoursSyncCheck(env, data, today, context.url);
-    if (context.url.searchParams.get('summary') === '1') {
+    if (isSummary) {
       return json({
         summary: sync_check
           ? {

@@ -114,6 +114,61 @@ test('googlePanel computes exact badge, status line, and actions for every state
   assert.match(syncedOauth.statusLine, /Sunny & Ranney/);
   assert.deepEqual(syncedOauth.actions, ['reconnect', 'disconnect']);
 
+  // Connected via OAuth & synced, but live Google drifted -> shows out of sync badge + send button
+  const driftedOauth = googlePanel(
+    {
+      ...base,
+      configured: true,
+      ready: true,
+      source: 'oauth',
+      synced: true,
+      synced_at: '2026-12-27T17:00:00.000Z',
+      location_title: 'Sunny & Ranney',
+      location_address: '109 Oak St, Roswell, GA',
+      account_email: 'owner@example.com',
+    },
+    true,
+    true,
+    true,
+  );
+  assert.equal(driftedOauth.badge.label, 'Google out of sync');
+  assert.deepEqual(driftedOauth.actions, ['send', 'reconnect', 'disconnect']);
+  assert.match(driftedOauth.statusLine, /Click Send hours to Google/);
+
+  const driftedConflict = googlePanel(
+    {
+      ...base,
+      configured: true,
+      ready: true,
+      source: 'oauth',
+      synced: true,
+      conflict: { differences: ['Monday differs'] },
+    },
+    true,
+    true,
+    true,
+  );
+  assert.equal(driftedConflict.badge.label, 'Google has other hours');
+  assert.match(driftedConflict.statusLine, /Review the differences above/);
+  assert.doesNotMatch(driftedConflict.statusLine, /Send hours to Google/);
+
+  const driftedError = googlePanel(
+    {
+      ...base,
+      configured: true,
+      ready: true,
+      source: 'oauth',
+      synced: true,
+      error: 'Temporary Google error',
+    },
+    true,
+    true,
+    true,
+  );
+  assert.deepEqual(driftedError.actions, ['retry', 'reconnect', 'disconnect']);
+  assert.match(driftedError.statusLine, /Click Retry Google sync/);
+  assert.doesNotMatch(driftedError.statusLine, /Send hours to Google/);
+
   // Connected via OAuth, failed sync -> shows retry
   const failedOauth = googlePanel(
     { ...base, configured: true, ready: true, source: 'oauth', error: 'Quota exceeded' },

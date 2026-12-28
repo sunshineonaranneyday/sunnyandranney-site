@@ -843,8 +843,11 @@ function applyLiveNavMarks(marks: Record<string, LiveNavMark>): void {
   }
 }
 
+let opsMarksGen = 0;
+
 async function hydrateLiveNavMarks(force = false): Promise<void> {
   if (!document.querySelector("[data-open-palette]")) return;
+  const gen = ++opsMarksGen;
   if (!force) {
     try {
       const raw = sessionStorage.getItem(OPS_MARKS_KEY);
@@ -877,6 +880,8 @@ async function hydrateLiveNavMarks(force = false): Promise<void> {
     getJson<{ summary?: { outOfSyncCount?: number; failedCount?: number; staleCount?: number; awaitingInitialSave?: boolean } }>("/api/admin/store-hours/?summary=1"),
   ]);
 
+  if (gen !== opsMarksGen) return;
+
   const marks = medusaNavMarks({
     pickups: pickupsRes?.summary ?? null,
     orderEmails: emailsRes?.summary ?? null,
@@ -886,10 +891,13 @@ async function hydrateLiveNavMarks(force = false): Promise<void> {
   }) as Record<string, LiveNavMark>;
 
   applyLiveNavMarks(marks);
-  try {
-    sessionStorage.setItem(OPS_MARKS_KEY, JSON.stringify({ at: Date.now(), marks }));
-  } catch {
-    // Ignore storage write errors.
+  const allLoaded = [pickupsRes, emailsRes, casesRes, stuckRes, hoursRes].every((r) => r !== null);
+  if (allLoaded) {
+    try {
+      sessionStorage.setItem(OPS_MARKS_KEY, JSON.stringify({ at: Date.now(), marks }));
+    } catch {
+      // Ignore storage write errors.
+    }
   }
 }
 void hydrateLiveNavMarks();

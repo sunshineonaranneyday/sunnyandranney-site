@@ -163,6 +163,7 @@ async function syncFromGoogle(env: Env): Promise<{ ok: boolean; error?: string; 
       'X-Goog-Api-Key': env.GOOGLE_PLACES_API_KEY,
       'X-Goog-FieldMask': 'rating,userRatingCount,reviews,regularOpeningHours,currentOpeningHours',
     },
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!res.ok) {
@@ -279,7 +280,7 @@ export default {
       return new Response(JSON.stringify(cached ?? {}), {
         headers: {
           'Content-Type': 'application/json',
-          'Cache-Control': 'public, max-age=300, s-maxage=300',
+          'Cache-Control': 'no-store',
           'Access-Control-Allow-Origin': '*',
         },
       });
