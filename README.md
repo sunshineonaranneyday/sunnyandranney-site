@@ -230,6 +230,23 @@ Run these once against the remote database, in order, before deploying the code 
 1. `npx wrangler d1 execute sunnyandranney-db --remote --file migrations/0015_vendor_logins.sql` creates the table.
 2. `npx wrangler d1 execute sunnyandranney-db --remote --file migrations/0016_vendor_logins_password_later.sql` lets a username be saved before its password.
 
+### Ordering in a vendor's dealer cart (Best)
+
+Best is ordered in its dealer portal, not by email. When a customer pays for a piece
+that has to come from Best, Medusa puts it on Best's draft PO and POSTs the PO's id to
+`https://sunnyandranney.com/api/vendor-order/` with `VENDOR_LOGIN_READ_KEY` (the
+setting above). The admin then builds the PO as a quote in Best's cart in Cloudflare's
+headless browser, run by the `vendor-orders` Worker (`workers/vendor-orders`), which
+the site reaches through its `VENDOR_ORDERS` service binding. A buyer checks the quote
+on the PO page and presses Send to Best, which releases it to Best's sales rep.
+
+Deploy in this order, the first time and whenever these change:
+
+1. `npx wrangler d1 execute sunnyandranney-db --remote --file migrations/0018_vendor_portal_orders.sql` creates the table.
+2. `npx wrangler d1 execute sunnyandranney-db --remote --file migrations/0019_vendor_portal_claims.sql` adds the claim and per-line reasons.
+3. `npm run deploy:vendor-orders` deploys the Worker. The site's binding needs it to exist.
+4. Deploy the site.
+
 ### Gusto connection
 
 **Who counts as store staff.** Gusto holds the store and the charity as one

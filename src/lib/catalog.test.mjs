@@ -135,6 +135,7 @@ test('resolveLegacyRedirect and shop-redirect worker cover a full Shopify sitema
     ['/products/scrubbly%E2%84%A2-sponge', '/shop/scrubbly-sponge/'],
     ['/products/old-chair-slug', '/shop/roswell-linen-swivel/'],
     ['/collections/seating', '/shop/?collection=seating'],
+    ['/collections/outdoor', '/shop/?collection=outdoor'],
     ['/collections/all', '/shop/'],
     ['/collections/frontpage', '/shop/'],
     ['/collections/', '/shop/'],

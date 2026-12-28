@@ -1,7 +1,6 @@
 ---
 export const prerender = false;
 
-import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import {
@@ -93,8 +92,6 @@ const hasNext = Boolean(list && offset + list.products.length < list.total);
       <a class="btn btn-primary" href="/admin/buying/products/new/">New product</a>
     </div>
   </div>
-
-  <SectionSubnav section="buying" current="/admin/buying/products/" />
 
   {problem && <div class="notice"><span>{problem}</span></div>}
 

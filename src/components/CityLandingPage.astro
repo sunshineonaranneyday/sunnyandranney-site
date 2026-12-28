@@ -4,9 +4,12 @@
  * Each city page passes unique prose + data; shared layout, schema, and reviews.
  */
 import Base from '@/layouts/Base.astro';
+import StoreMap from '@/components/StoreMap.astro';
 import { getContactStatic, getHoursStatic, getReviewsStatic, formatHoursShort, formatHoursLines, toOpeningHoursSpecification } from '@/lib/settings';
 import { fetchGooglePlaceData } from '@/lib/google-places';
 import { cfImage, cfSrcset } from '@/lib/images';
+import { STORE_GEO, STORE_MAP_URL, STORE_NAME, STORE_OG_IMAGE, STORE_SCHEMA_ID } from '@/lib/store-location.mjs';
+import { categoryHref } from '@/lib/shop-categories.mjs';
 
 interface FAQ { q: string; a: string; }
 
@@ -14,7 +17,7 @@ export interface Props {
   slug: string;               // e.g. 'furniture-store-alpharetta-ga'
   cityName: string;           // 'Alpharetta'
   cityStateShort: string;     // 'Alpharetta, GA'
-  distanceLine: string;       // '15 minutes · 6 miles south of our Roswell showroom'
+  distanceLine: string;       // '10 Minutes · 6 Miles North of Our Roswell Showroom'
   h1: string;                 // 'Furniture Store Serving Alpharetta, GA'
   title: string;              // Full <title>
   description: string;        // meta description
@@ -59,18 +62,17 @@ const heroImageSrc = cfImage(heroImageBase, { width: 880, quality: 80 });
 const heroImageSrcset = cfSrcset(heroImageBase, [480, 720, 880, 1200], 80);
 const heroImageSizes = '(max-width: 767px) 100vw, 50vw';
 
-// Schema: FurnitureStore with city-specific areaServed
+// Schema: single canonical FurnitureStore entity, with city-specific areaServed + WebPage
 const localSchema = {
   '@context': 'https://schema.org',
   '@type': 'FurnitureStore',
-  '@id': `${pageUrl}#furniturestore`,
-  name: `Sunny & Ranney — Furniture Store Serving ${p.cityName}, GA`,
+  '@id': STORE_SCHEMA_ID,
+  name: STORE_NAME,
   alternateName: 'Sunny and Ranney',
-  description: p.description,
-  url: pageUrl,
-  mainEntityOfPage: pageUrl,
+  description: 'Family-owned designer furniture store in Historic Roswell, GA. 100% of profits fund bedroom makeovers for kids with special needs.',
+  url: 'https://sunnyandranney.com/',
   image: [
-    'https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ/about/sunny-ranney-storefront/og',
+    STORE_OG_IMAGE,
     'https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ/sunny-ranney-interior/og',
   ],
   logo: 'https://imagedelivery.net/ROYFuPmfN2vPS6mt5sCkZQ/logo-tagline-light-bg/full',
@@ -86,8 +88,8 @@ const localSchema = {
     postalCode: zip,
     addressCountry: 'US',
   },
-  geo: { '@type': 'GeoCoordinates', latitude: 34.0234, longitude: -84.3616 },
-  hasMap: 'https://maps.app.goo.gl/QXwgPyiX93HkwjwDA',
+  geo: { '@type': 'GeoCoordinates', ...STORE_GEO },
+  hasMap: STORE_MAP_URL,
   openingHoursSpecification: hours ? toOpeningHoursSpecification(hours) : [],
   areaServed: {
     '@type': 'City',
@@ -111,9 +113,19 @@ const localSchema = {
       author: { '@type': 'Person', name: r.name },
       reviewRating: { '@type': 'Rating', ratingValue: r.rating, bestRating: 5 },
       reviewBody: r.text,
-      itemReviewed: { '@id': `${pageUrl}#furniturestore` },
+      itemReviewed: { '@id': STORE_SCHEMA_ID },
     })),
   }),
+};
+
+const webPageSchema = {
+  '@context': 'https://schema.org',
+  '@type': 'WebPage',
+  '@id': `${pageUrl}#webpage`,
+  url: pageUrl,
+  name: p.title,
+  description: p.description,
+  about: { '@id': STORE_SCHEMA_ID },
 };
 
 const breadcrumbSchema = {
@@ -148,12 +160,14 @@ const faqSchema = {
 <Base
   title={p.title}
   description={p.description}
+  image={STORE_OG_IMAGE}
   lcpImage={heroImageSrc}
   lcpImageSrcset={heroImageSrcset}
   lcpImageSizes={heroImageSizes}
   localBusiness={false}
 >
   <script type="application/ld+json" set:html={JSON.stringify(localSchema)}/>
+  <script type="application/ld+json" set:html={JSON.stringify(webPageSchema)}/>
   <script type="application/ld+json" set:html={JSON.stringify(breadcrumbSchema)}/>
   <script type="application/ld+json" set:html={JSON.stringify(faqSchema)}/>
 
@@ -203,7 +217,7 @@ const faqSchema = {
             src={heroImageSrc}
             srcset={heroImageSrcset}
             sizes={heroImageSizes}
-            alt={`Sunny & Ranney designer furniture showroom serving ${p.cityName}, GA — located on Oak Street in Historic Roswell`}
+            alt={`Sunny & Ranney designer furniture showroom serving ${p.cityName}, GA, located on Oak Street in Historic Roswell`}
             width="880"
             height="660"
             fetchpriority="high"
@@ -220,9 +234,9 @@ const faqSchema = {
           <h2>How We Serve {p.cityName} Homes</h2>
           <p>{p.designStyle}</p>
           <p>
-            Our Historic Roswell showroom is a short drive from {p.cityName} — most customers pick up their
+            Our Historic Roswell showroom is a short drive from {p.cityName}. Most customers pick up their
             pieces here, and for larger items we're glad to connect you with a trusted local delivery service.
-            Bring your floor plan, your designer, or just your questions — we'll help you find pieces that fit
+            Bring your floor plan, your designer, or just your questions, and we'll help you find pieces that fit
             your home and your taste.
           </p>
           <p>
@@ -267,15 +281,7 @@ const faqSchema = {
           <a class="city__btn city__btn--primary" href="https://maps.app.goo.gl/QXwgPyiX93HkwjwDA" target="_blank" rel="noopener noreferrer">Open in Google Maps</a>
         </div>
         <div class="city__map">
-          <iframe
-            src="https://www.google.com/maps?q=109A+Oak+Street+Roswell+GA+30075&output=embed"
-            width="100%"
-            height="420"
-            style="border:0;border-radius:12px;"
-            loading="lazy"
-            referrerpolicy="no-referrer-when-downgrade"
-            title={`Map of Sunny & Ranney furniture store near ${p.cityName}, GA`}
-          ></iframe>
+          <StoreMap title={`Map of Sunny & Ranney furniture store near ${p.cityName}, GA`} />
         </div>
       </div>
     </section>
@@ -285,12 +291,12 @@ const faqSchema = {
       <div class="container">
         <h2>What You'll Find in Our Showroom</h2>
         <div class="city__cats">
-          <a href="/shop/?collection=living"><span>Living Room</span><small>Sofas, sectionals, chairs</small></a>
-          <a href="/shop/?collection=dining"><span>Dining</span><small>Tables, chairs, buffets</small></a>
-          <a href="/shop/?collection=bedroom"><span>Bedroom</span><small>Beds, nightstands, dressers</small></a>
-          <a href="/shop/?collection=rugs-collection"><span>Rugs</span><small>Hand-knotted &amp; area rugs</small></a>
-          <a href="/shop/?collection=art-mirrors"><span>Art &amp; Mirrors</span><small>Original art, mirrors</small></a>
-          <a href="/shop/?collection=outdoor"><span>Outdoor</span><small>Patio &amp; garden</small></a>
+          <a href={categoryHref('living')}><span>Living Room</span><small>Sofas, sectionals, chairs</small></a>
+          <a href={categoryHref('dining')}><span>Dining</span><small>Tables, chairs, cabinets</small></a>
+          <a href={categoryHref('bedroom')}><span>Bedroom</span><small>Beds, nightstands, dressers</small></a>
+          <a href={categoryHref('rugs-collection')}><span>Rugs</span><small>Modern &amp; textured area rugs</small></a>
+          <a href={categoryHref('art-mirrors')}><span>Art &amp; Mirrors</span><small>Wall art, mirrors, sculptures</small></a>
+          <a href={categoryHref('lighting-collection')}><span>Lighting</span><small>Table &amp; floor lamps</small></a>
         </div>
       </div>
     </section>
@@ -373,7 +379,7 @@ const faqSchema = {
     margin: 0 0 0.5rem;
   }
   .city p { line-height: 1.7; font-size: 1rem; margin: 0 0 var(--space-sm); max-width: 68ch; color: #3a3a3a; }
-  .city a { color: var(--color-link); }
+  .city a:not(.city__btn) { color: var(--color-link); }
   .city p a, .city li a, .city__faq a { text-decoration: underline; text-underline-offset: 2px; }
 
   /* Hero */
@@ -469,6 +475,9 @@ const faqSchema = {
   .city__cats {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
     gap: var(--space-sm); margin-top: var(--space-md);
+  }
+  @media (min-width: 768px) {
+    .city__cats { grid-template-columns: repeat(3, 1fr); }
   }
   .city__cats a {
     display: flex; flex-direction: column; gap: 0.25rem;

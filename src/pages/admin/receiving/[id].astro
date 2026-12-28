@@ -36,7 +36,7 @@ const place = locations.find((l) => l.id === po?.location_id)?.name;
 <AdminBase title={po ? `Receive ${po.display_number}` : 'Receive'}>
   <div class="page-header">
     <div>
-      <a class="back" href="/admin/receiving/"><Fragment set:html={svg('left', 16)} />Receiving</a>
+      <a class="back" href="/admin/receiving/"><Fragment set:html={svg('left', 16)} />Deliveries</a>
       {
         po && (
           <>

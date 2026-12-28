@@ -1,0 +1,67 @@
+---
+import ShopCatalog from '@/components/ShopCatalog.astro';
+import { getCollectionsStatic } from '@/lib/settings';
+import { fetchShopData, type ShopData } from '@/lib/shop-data';
+import { activeCategoriesFrom, categoryUrl, getCategorySeo } from '@/lib/shop-categories.mjs';
+import type { Product } from '@/lib/shopify';
+
+export const prerender = true;
+
+export async function getStaticPaths() {
+  const [collectionSettings, shopData] = await Promise.all([
+    getCollectionsStatic(),
+    fetchShopData(),
+  ]);
+
+  if (!shopData.hasShopify) {
+    throw new Error('[shop/category] Refusing to build category pages without catalog data.');
+  }
+
+  const categories = activeCategoriesFrom(collectionSettings);
+
+  return categories.map((col) => {
+    const seo = getCategorySeo(col.handle, col.label);
+    const categoryProducts = shopData.products.filter((p) =>
+      (shopData.productCollections[p.handle] || []).includes(col.handle)
+    );
+    return {
+      params: { handle: col.handle },
+      props: {
+        seo,
+        categoryProducts,
+        shopData,
+      },
+    };
+  });
+}
+
+interface Props {
+  seo: ReturnType<typeof getCategorySeo>;
+  categoryProducts: Product[];
+  shopData: ShopData;
+}
+
+const { seo, categoryProducts, shopData } = Astro.props;
+const canonicalUrl = categoryUrl(seo.handle);
+---
+
+<ShopCatalog
+  title={seo.title}
+  description={seo.description}
+  heading={seo.heading}
+  intro={seo.intro}
+  canonicalUrl={canonicalUrl}
+  lockedCollection={seo.handle}
+  noindex={categoryProducts.length === 0}
+  breadcrumbs={[
+    { name: 'Home', href: '/' },
+    { name: 'Shop', href: '/shop/' },
+    { name: seo.label },
+  ]}
+  products={categoryProducts}
+  hasShopify={shopData.hasShopify}
+  productCollections={shopData.productCollections}
+  collectionTitles={shopData.collectionTitles}
+  collectionSubcategories={shopData.collectionSubcategories}
+  staffPickHandles={shopData.staffPickHandles}
+/>

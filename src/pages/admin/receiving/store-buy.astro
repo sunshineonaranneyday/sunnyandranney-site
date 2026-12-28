@@ -1,6 +1,7 @@
 ---
 export const prerender = false;
 
+import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import type { Vendor } from '@/lib/buying';
@@ -37,11 +38,13 @@ if (!problem) {
 <AdminBase title="Bought at a store">
   <div class="page-header">
     <div>
-      <a class="back" href="/admin/receiving/"><Fragment set:html={svg('left', 16)} />Receiving</a>
+      <a class="back" href="/admin/buying/"><Fragment set:html={svg('left', 16)} />Purchase orders</a>
       <h1>Bought at a store</h1>
       <p class="muted">Add the receipt and what's on it that we'll sell. It goes into the store's stock at what you paid, the receipt goes to Mercury, and the price tags print.</p>
     </div>
   </div>
+
+  <SectionSubnav section="buying" current="/admin/receiving/store-buy/" />
 
   {problem && <div class="notice"><span>{problem}</span></div>}
 

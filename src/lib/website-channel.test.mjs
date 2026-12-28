@@ -33,7 +33,9 @@ function fakeShopify(products, { refuse = null, slow = 0 } = {}) {
   const calls = [];
   const gql = async (query, vars) => {
     if (query.includes('collectionByHandle')) {
-      const nodes = products.filter((p) => p.collections.includes(vars.h));
+      const nodes = products
+        .filter((p) => p.collections.includes(vars.h))
+        .map((p) => ({ ...p, collections: { nodes: p.collections.map((handle) => ({ handle })) } }));
       // Like Shopify: no such collection, no answer.
       if (!nodes.length) return { data: { collectionByHandle: null } };
       return { data: { collectionByHandle: { products: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } };
@@ -58,7 +60,7 @@ const SITE = ['living', 'dining', 'bedroom'];
 
 test('ensure reads the product fresh, then sends one publish and one unpublish, only when needed', async () => {
   const { gql, calls } = fakeShopify([sofa]);
-  assert.deepEqual(await ensureWebsiteChannels(gql, sofa.id, SITE), { handle: sofa.handle, published: [HEADLESS, GOOGLE], unpublished: [ONLINE_STORE] });
+  assert.deepEqual(await ensureWebsiteChannels(gql, sofa.id, SITE), { handle: sofa.handle, inWebsite: true, published: [HEADLESS, GOOGLE], unpublished: [ONLINE_STORE] });
   assert.deepEqual(calls, [
     { name: 'publishablePublish', id: sofa.id, ids: [HEADLESS, GOOGLE] },
     { name: 'publishableUnpublish', id: sofa.id, ids: [ONLINE_STORE] },
@@ -71,7 +73,7 @@ test('ensure reads the product fresh, then sends one publish and one unpublish, 
 test('ensure tells a website piece from one without a page by its collections', async () => {
   const candle = { ...sofa, id: 'gid://shopify/Product/9', handle: 'candle', onGoogle: true, collections: ['gifts'] };
   const { gql, calls } = fakeShopify([candle]);
-  assert.deepEqual(await ensureWebsiteChannels(gql, candle.id, SITE), { handle: 'candle', published: [HEADLESS], unpublished: [GOOGLE] });
+  assert.deepEqual(await ensureWebsiteChannels(gql, candle.id, SITE), { handle: 'candle', inWebsite: false, published: [HEADLESS], unpublished: [GOOGLE] });
   assert.equal(calls.length, 2);
 });
 
@@ -112,6 +114,23 @@ test('the sweep stops fixing at its deadline, counts the rest, and still lists w
 
 test('a collection switched on for the website but missing in Shopify fails the check', async () => {
   await assert.rejects(sweepWebsiteChannels(fakeShopify(catalog).gql, ['living', 'lighting'], new Set()), /lighting: not found/);
+});
+
+test('the sweep unpublishes Google for pieces only in disabled collections, skips missing disabled ones, and never marks them missing from the site', async () => {
+  const patioChair = { id: 'gid://shopify/Product/10', handle: 'playa-outdoor-chair', title: 'Playa Outdoor Chair', status: 'ACTIVE', tags: [], totalInventory: 2, onHeadless: true, onPos: true, onGoogle: true, onOnlineStore: false, collections: ['outdoor'] };
+  const dualTable = { id: 'gid://shopify/Product/11', handle: 'teak-dining-table', title: 'Teak Dining Table', status: 'ACTIVE', tags: [], totalInventory: 1, onHeadless: true, onPos: true, onGoogle: true, onOnlineStore: false, collections: ['outdoor', 'dining'] };
+  const { gql, calls } = fakeShopify([...catalog, patioChair, dualTable]);
+  const out = await sweepWebsiteChannels(gql, SITE, new Set(['maverly-rocker-recl-sand-bhf', 'teak-dining-table']), {
+    disabledCollections: ['outdoor', 'removed-in-shopify'],
+  });
+  assert.equal(out.checked, 6);
+  assert.deepEqual(
+    out.fixed.find((f) => f.handle === 'playa-outdoor-chair'),
+    { handle: 'playa-outdoor-chair', published: [], unpublished: [GOOGLE] },
+  );
+  assert.equal(out.fixed.find((f) => f.handle === 'teak-dining-table'), undefined, 'piece still in an enabled collection stays on Google');
+  assert.equal(out.missing.find((m) => m.handle === 'playa-outdoor-chair'), undefined, 'disabled-only piece is not reported missing from the live site');
+  assert.ok(calls.some((c) => c.name === 'publishableUnpublish' && c.id === patioChair.id && c.ids.includes(GOOGLE)));
 });
 
 test('a piece only counts as missing once it has been missing over two hours', () => {

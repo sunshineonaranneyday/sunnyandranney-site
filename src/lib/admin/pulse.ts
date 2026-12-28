@@ -282,3 +282,267 @@ export function dedupeByHref<T extends { href: string }>(primary: T[], secondary
     return true;
   });
 }
+
+export function plural(count: number, singular: string, pluralWord = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : pluralWord}`;
+}
+
+export function givingCountLabel(gifts: number, roundUps: number): string {
+  const parts: string[] = [];
+  if (gifts > 0) parts.push(plural(gifts, 'gift'));
+  if (roundUps > 0) parts.push(plural(roundUps, 'round-up'));
+  return parts.join(', ') || '0 gifts';
+}
+
+function formatReasonLabel(code: string, displayName: string): string {
+  const trimmed = displayName.trim();
+  if (trimmed && trimmed !== code) return trimmed;
+  const raw = (trimmed || code).replace(/_/g, ' ').trim();
+  if (!raw) return 'No reason';
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
+}
+
+export interface RawMedusaSalesReport {
+  cost_coverage_target?: number;
+  sales: {
+    orders: number;
+    gross_cents: number;
+    discount_cents: number;
+    discount_share: number;
+    returns_cents: number;
+    net_sales_cents: number;
+    tax_cents: number;
+    cogs_cents: number;
+    gross_profit_cents: number;
+    cost_coverage: number;
+    donations: {
+      gifts: number;
+      gifts_cents: number;
+      round_ups: number;
+      round_ups_cents: number;
+      total_cents: number;
+    };
+  };
+  tenders: Array<{ type: string; cents: number }>;
+  by_staff: Array<{ staff: string; name?: string; orders: number; net_cents: number; discount_cents?: number }>;
+  discounts: {
+    by_reason: Array<{ name: string; display_name: string; lines: number; discount_cents: number }>;
+    by_staff: Array<{ name: string; display_name: string; lines: number; discount_cents: number }>;
+    by_approver: Array<{ name: string; display_name: string; lines: number; discount_cents: number }>;
+  };
+  margin_by_vendor: Array<{
+    name: string;
+    net_cents: number;
+    costed_net_cents: number;
+    cogs_cents: number;
+    margin_cents: number;
+    margin: number | null;
+  }>;
+  margin_by_category: Array<{
+    name: string;
+    net_cents: number;
+    costed_net_cents: number;
+    cogs_cents: number;
+    margin_cents: number;
+    margin: number | null;
+  }>;
+  giving: {
+    given_cents: number;
+    round_ups: number;
+    round_ups_cents: number;
+    gifts: number;
+    gifts_cents: number;
+    reader_yes_rate: number | null;
+    by_cashier: Array<{
+      staff_id: string;
+      name?: string;
+      round_ups: number;
+      round_ups_cents: number;
+      gifts: number;
+      gifts_cents: number;
+    }>;
+  };
+}
+
+export interface NormalizedMarginRow {
+  name: string;
+  netCents: number;
+  costedNetCents: number;
+  cogsCents: number;
+  marginCents: number;
+  margin: number | null;
+}
+
+export interface NormalizedDiscountRow {
+  id: string;
+  displayName: string;
+  lines: number;
+  discountCents: number;
+}
+
+export interface NormalizedCashierGivingRow {
+  staffId: string;
+  name: string;
+  gifts: number;
+  roundUps: number;
+  totalCents: number;
+}
+
+export interface NormalizedSalesReport {
+  costCoverageTarget: number;
+  sales: RawMedusaSalesReport['sales'];
+  donationsTotalCents: number;
+  donationsRoundUps: number;
+  donationsGifts: number;
+  tenders: Array<{ type: string; cents: number }>;
+  byStaff: Array<{ staff: string; name: string; orders: number; netCents: number }>;
+  discounts: {
+    by_reason: NormalizedDiscountRow[];
+    by_staff: NormalizedDiscountRow[];
+    by_approver: NormalizedDiscountRow[];
+  };
+  marginByVendor: NormalizedMarginRow[];
+  marginByCategory: NormalizedMarginRow[];
+  giving: {
+    givenCents: number;
+    roundUps: number;
+    roundUpsCents: number;
+    gifts: number;
+    giftsCents: number;
+    readerYesRate: number | null;
+    byCashier: NormalizedCashierGivingRow[];
+  };
+}
+
+function requireNumber(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`Unexpected sales report format: missing or invalid ${field}`);
+  }
+  return value;
+}
+
+function optionalNullableNumber(value: unknown, field: string): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`Unexpected sales report format: invalid ${field}`);
+  }
+  return value;
+}
+
+/**
+ * Validates and normalizes Medusa's `GET /admin/reports/sales` payload for
+ * `/admin/sales-tax/books/reports/`. Rejects missing or non-numeric required
+ * fields instead of turning mismatches into silent $0.00 values.
+ */
+export function normalizeSalesReport(raw: RawMedusaSalesReport): NormalizedSalesReport {
+  if (!raw || typeof raw !== 'object' || !raw.sales || typeof raw.sales !== 'object') {
+    throw new Error('Unexpected sales report format: missing sales');
+  }
+  const s = raw.sales;
+  const d = s.donations;
+  if (!d || typeof d !== 'object') {
+    throw new Error('Unexpected sales report format: missing sales.donations');
+  }
+  const sales: RawMedusaSalesReport['sales'] = {
+    orders: requireNumber(s.orders, 'sales.orders'),
+    gross_cents: requireNumber(s.gross_cents, 'sales.gross_cents'),
+    discount_cents: requireNumber(s.discount_cents, 'sales.discount_cents'),
+    discount_share: requireNumber(s.discount_share, 'sales.discount_share'),
+    returns_cents: requireNumber(s.returns_cents, 'sales.returns_cents'),
+    net_sales_cents: requireNumber(s.net_sales_cents, 'sales.net_sales_cents'),
+    tax_cents: requireNumber(s.tax_cents, 'sales.tax_cents'),
+    cogs_cents: requireNumber(s.cogs_cents, 'sales.cogs_cents'),
+    gross_profit_cents: requireNumber(s.gross_profit_cents, 'sales.gross_profit_cents'),
+    cost_coverage: requireNumber(s.cost_coverage, 'sales.cost_coverage'),
+    donations: {
+      gifts: requireNumber(d.gifts, 'sales.donations.gifts'),
+      gifts_cents: requireNumber(d.gifts_cents, 'sales.donations.gifts_cents'),
+      round_ups: requireNumber(d.round_ups, 'sales.donations.round_ups'),
+      round_ups_cents: requireNumber(d.round_ups_cents, 'sales.donations.round_ups_cents'),
+      total_cents: requireNumber(d.total_cents, 'sales.donations.total_cents'),
+    },
+  };
+
+  const numMargin = (rows: RawMedusaSalesReport['margin_by_vendor'], label: string): NormalizedMarginRow[] => {
+    if (!Array.isArray(rows)) throw new Error(`Unexpected sales report format: missing ${label}`);
+    return rows.map((r, i) => ({
+      name: r.name || 'Uncategorized',
+      netCents: requireNumber(r.net_cents, `${label}[${i}].net_cents`),
+      costedNetCents: requireNumber(r.costed_net_cents, `${label}[${i}].costed_net_cents`),
+      cogsCents: requireNumber(r.cogs_cents, `${label}[${i}].cogs_cents`),
+      marginCents: requireNumber(r.margin_cents, `${label}[${i}].margin_cents`),
+      margin: optionalNullableNumber(r.margin, `${label}[${i}].margin`),
+    }));
+  };
+
+  const numDisc = (
+    rows: Array<{ name: string; display_name: string; lines: number; discount_cents: number }>,
+    label: string,
+    formatReason: boolean,
+  ): NormalizedDiscountRow[] => {
+    if (!Array.isArray(rows)) throw new Error(`Unexpected sales report format: missing ${label}`);
+    return rows
+      .map((r, i) => ({
+        id: r.name ?? '',
+        displayName: formatReason ? formatReasonLabel(r.name ?? '', r.display_name ?? '') : r.display_name || r.name || 'Staff',
+        lines: requireNumber(r.lines, `${label}[${i}].lines`),
+        discountCents: requireNumber(r.discount_cents, `${label}[${i}].discount_cents`),
+      }))
+      .filter((r) => r.discountCents > 0);
+  };
+
+  if (!Array.isArray(raw.tenders)) throw new Error('Unexpected sales report format: missing tenders');
+  if (!Array.isArray(raw.by_staff)) throw new Error('Unexpected sales report format: missing by_staff');
+  if (!raw.discounts || typeof raw.discounts !== 'object') throw new Error('Unexpected sales report format: missing discounts');
+  if (!raw.giving || typeof raw.giving !== 'object') throw new Error('Unexpected sales report format: missing giving');
+  if (!Array.isArray(raw.giving.by_cashier)) throw new Error('Unexpected sales report format: missing giving.by_cashier');
+
+  const g = raw.giving;
+  const byCashier: NormalizedCashierGivingRow[] = g.by_cashier
+    .map((r, i) => {
+      const gifts = requireNumber(r.gifts, `giving.by_cashier[${i}].gifts`);
+      const giftsCents = requireNumber(r.gifts_cents, `giving.by_cashier[${i}].gifts_cents`);
+      const roundUps = requireNumber(r.round_ups, `giving.by_cashier[${i}].round_ups`);
+      const roundUpsCents = requireNumber(r.round_ups_cents, `giving.by_cashier[${i}].round_ups_cents`);
+      return {
+        staffId: r.staff_id ?? '',
+        name: r.name || r.staff_id || 'Staff',
+        gifts,
+        roundUps,
+        totalCents: giftsCents + roundUpsCents,
+      };
+    })
+    .filter((r) => r.totalCents > 0 || r.gifts > 0 || r.roundUps > 0)
+    .sort((a, b) => b.totalCents - a.totalCents || a.name.localeCompare(b.name));
+
+  return {
+    costCoverageTarget: raw.cost_coverage_target === undefined ? 0.95 : requireNumber(raw.cost_coverage_target, 'cost_coverage_target'),
+    sales,
+    donationsTotalCents: sales.donations.total_cents,
+    donationsRoundUps: sales.donations.round_ups,
+    donationsGifts: sales.donations.gifts,
+    tenders: raw.tenders.map((t, i) => ({ type: t.type, cents: requireNumber(t.cents, `tenders[${i}].cents`) })),
+    byStaff: raw.by_staff.map((r, i) => ({
+      staff: r.staff,
+      name: r.name || r.staff,
+      orders: requireNumber(r.orders, `by_staff[${i}].orders`),
+      netCents: requireNumber(r.net_cents, `by_staff[${i}].net_cents`),
+    })),
+    discounts: {
+      by_reason: numDisc(raw.discounts.by_reason, 'discounts.by_reason', true),
+      by_staff: numDisc(raw.discounts.by_staff, 'discounts.by_staff', false),
+      by_approver: numDisc(raw.discounts.by_approver, 'discounts.by_approver', false),
+    },
+    marginByVendor: numMargin(raw.margin_by_vendor, 'margin_by_vendor'),
+    marginByCategory: numMargin(raw.margin_by_category, 'margin_by_category'),
+    giving: {
+      givenCents: requireNumber(g.given_cents, 'giving.given_cents'),
+      roundUps: requireNumber(g.round_ups, 'giving.round_ups'),
+      roundUpsCents: requireNumber(g.round_ups_cents, 'giving.round_ups_cents'),
+      gifts: requireNumber(g.gifts, 'giving.gifts'),
+      giftsCents: requireNumber(g.gifts_cents, 'giving.gifts_cents'),
+      readerYesRate: optionalNullableNumber(g.reader_yes_rate, 'giving.reader_yes_rate'),
+      byCashier,
+    },
+  };
+}

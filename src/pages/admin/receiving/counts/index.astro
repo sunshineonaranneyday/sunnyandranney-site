@@ -1,7 +1,6 @@
 ---
 export const prerender = false;
 
-import SectionSubnav from '@/components/admin/SectionSubnav.astro';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { svg } from '@/lib/admin-ui';
 import { day } from '@/lib/buying';
@@ -81,8 +80,6 @@ const tabCounts: Record<View, number> = {
       )
     }
   </div>
-
-  <SectionSubnav section="receiving" current="/admin/receiving/counts/" />
 
   {
     problem === 'not-connected' && (

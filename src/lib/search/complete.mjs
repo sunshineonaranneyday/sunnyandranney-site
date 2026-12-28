@@ -25,8 +25,8 @@ const hasFiller = (phrase) => tokens(phrase).some((w) => STOP.has(w));
 const BROAD = new Set(['chair']);
 /** A look needs this many pieces of a kind before it's worth suggesting. */
 const MIN_LOOK = 3;
-/** How a kind reads after a look word ("gray outdoor furniture", not "gray outdoor"). */
-const KIND_NOUN = { outdoor: 'outdoor furniture', console: 'console table' };
+/** How a kind reads after a look word ("gray console table", not "gray console"). */
+const KIND_NOUN = { console: 'console table' };
 /** How a look reads before a kind ("rectangular dining table"). */
 const LOOK_WORD = { rectangle: 'rectangular' };
 /** Looks that say nothing a shopper would search for with a kind ("feather sofa"). */

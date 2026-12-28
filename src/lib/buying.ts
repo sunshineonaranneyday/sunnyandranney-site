@@ -25,6 +25,8 @@ export interface PoLine {
   position: number;
   variant_id: string;
   vendor_sku: string | null;
+  /** What the vendor is to make (for Best: finish, cover and grade) and who it's for. */
+  vendor_options?: string | null;
   title: string;
   quantity_ordered: number;
   quantity_received: number;

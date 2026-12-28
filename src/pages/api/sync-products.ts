@@ -131,6 +131,7 @@ function adminGraphql(domain: string, adminToken: string) {
 
 const COVERAGE_KEY = 'settings:website_coverage';
 const WEBSITE_COLLECTIONS: string[] = collectionsConfig.filter((c: any) => c.enabled).map((c: any) => c.handle);
+const DISABLED_COLLECTIONS: string[] = collectionsConfig.filter((c: any) => !c.enabled).map((c: any) => c.handle);
 /** How long a sweep inside a webhook's spare time may spend fixing; the rest waits for the next. */
 const SWEEP_FIX_MS = 10_000;
 
@@ -150,7 +151,7 @@ async function sweepAndRecordCoverage(domain: string, origin: string) {
     const adminToken = await getAdminAccessToken(domain, env.SHOPIFY_CLIENT_ID, env.SHOPIFY_CLIENT_SECRET);
     const site = await fetch(`${origin}/shop/data.json`, { signal: AbortSignal.timeout(15000) }).then((r) => (r.ok ? r.json() : null)) as { productDataMap?: Record<string, unknown> } | null;
     if (!site?.productDataMap) throw new Error('The live site’s product list couldn’t be read.');
-    const sweep = await sweepWebsiteChannels(adminGraphql(domain, adminToken), WEBSITE_COLLECTIONS, new Set(Object.keys(site.productDataMap)), { deadline: Date.now() + SWEEP_FIX_MS });
+    const sweep = await sweepWebsiteChannels(adminGraphql(domain, adminToken), WEBSITE_COLLECTIONS, new Set(Object.keys(site.productDataMap)), { deadline: Date.now() + SWEEP_FIX_MS, disabledCollections: DISABLED_COLLECTIONS });
     const cov = coverage(sweep.missing, previous?.firstSeen ?? {}, new Date());
     record = { ...cov, checked: sweep.checked, fixed: sweep.fixed, failed: sweep.failed, pending: sweep.pending, error: null };
     if (sweep.fixed.length || sweep.failed.length || sweep.pending) console.log(JSON.stringify({ at: 'website-sweep', fixed: sweep.fixed.length, failed: sweep.failed, pending: sweep.pending }));
@@ -562,6 +563,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   // single token exchange. Non-fatal on failure — a miss gets caught on the
   // next products/update webhook or the next full sync's sweep.
   let channelResult: { published?: string[]; unpublished?: string[]; error?: string } | null = null;
+  let productInWebsite: boolean | null = null;
   let redirectResult: { handle?: string; action?: string; error?: string } | null = null;
 
   const needsAdminApi =
@@ -585,6 +587,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     if (adminToken && product?.id) {
       try {
         const done = await ensureWebsiteChannels(adminGraphql(domain, adminToken), `gid://shopify/Product/${product.id}`, WEBSITE_COLLECTIONS);
+        productInWebsite = done.inWebsite;
         channelResult = { published: done.published, unpublished: done.unpublished };
         if (done.published.length || done.unpublished.length) console.log(JSON.stringify({ at: 'website-channel', ...done }));
       } catch (err: any) {
@@ -627,6 +630,59 @@ export const POST: APIRoute = async ({ request, locals }) => {
       if (!node.handle) throw new Error('webhook missing handle');
 
       const id = node.handle.slice(0, 64);
+
+      if (productInWebsite === false) {
+        // Not in any enabled website collection: remove from chat vectors, availability, and valid handles.
+        await vectorize.deleteByIds([id]).catch(() => {});
+        await env.DB.prepare('DELETE FROM product_availability WHERE handle = ?').bind(node.handle).run().catch(() => {});
+        try {
+          const row = await env.DB.prepare(
+            "SELECT value FROM settings WHERE key = 'settings:valid_product_handles'"
+          ).first<{ value: string }>();
+          const prev: string[] = row ? JSON.parse(row.value) : [];
+          if (prev.includes(id)) {
+            const next = prev.filter((h) => h !== id);
+            await env.DB.prepare(
+              "INSERT INTO settings (key, value, updated_at) VALUES ('settings:valid_product_handles', ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+            ).bind(JSON.stringify(next)).run();
+          }
+        } catch { /* non-critical */ }
+
+        await fullSyncIfDue();
+
+        return new Response(
+          JSON.stringify({
+            success: true,
+            path: 'single-product',
+            handle: node.handle,
+            embedded: false,
+            removed: true,
+            rebuilt: false,
+            channels: channelResult,
+            redirect: redirectResult,
+          }),
+          { headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (productInWebsite === null) {
+        // Couldn't verify collections via Admin API: let the next full sync reconcile rather than exposing a disabled piece.
+        await markCatalogChanged().catch(() => {});
+        await fullSyncIfDue();
+        return new Response(
+          JSON.stringify({
+            success: true,
+            path: 'single-product',
+            handle: node.handle,
+            embedded: false,
+            rebuilt: false,
+            channels: channelResult,
+            redirect: redirectResult,
+          }),
+          { headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
       const text = buildEmbeddingText(node);
       const nextHash = await sha256Hex(text);
 

@@ -14,6 +14,10 @@ declare namespace Cloudflare {
     KIT_API_KEY?: string;
     GOOGLE_PLACES_API_KEY?: string;
     GOOGLE_PLACE_ID?: string;
+    /** Service binding to the hours-sync Worker (workers/hours-sync) for live Google Places refreshes. */
+    HOURS_SYNC?: Fetcher;
+    /** Optional URL fallback for the hours-sync worker when the service binding isn't present (local dev). */
+    HOURS_SYNC_URL?: string;
     SHOPIFY_ADMIN_TOKEN?: string;
     CF_ACCESS_TEAM_DOMAIN?: string;
     CF_ACCESS_AUD?: string;
@@ -34,6 +38,8 @@ declare namespace Cloudflare {
     VENDOR_LOGIN_KEY?: string;
     /** Medusa proves itself with this when it asks /api/vendor-login for a vendor's login: set once here and in Medusa Cloud. */
     VENDOR_LOGIN_READ_KEY?: string;
+    /** The vendor-orders Worker (workers/vendor-orders): orders in vendors' dealer portals in a headless browser. */
+    VENDOR_ORDERS?: import('@/lib/vendor-portals/order-parts').VendorOrdersWorker;
     /** The Medusa backend the buying and warehouse pages call, and its secret admin key. */
     MEDUSA_BACKEND_URL?: string;
     MEDUSA_ADMIN_KEY?: string;

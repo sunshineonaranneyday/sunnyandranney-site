@@ -2,9 +2,11 @@
 export const prerender = true;
 
 import Base from '@/layouts/Base.astro';
+import Breadcrumbs from '@/components/Breadcrumbs.astro';
 import { cfImage, cfSrcset, SIZES } from '@/lib/images';
 import { getCollectionByHandle, getProductByHandle, getProducts, formatPriceShort as fmt, type Product, type ShopifyImage, type ProductVariant, type ProductMedia } from '@/lib/storefront';
 import { getCollectionsStatic, getHeroStatic, getHoursStatic, formatHoursShort } from '@/lib/settings';
+import { activeCategoriesFrom, categoryHref, categoryUrl } from '@/lib/shop-categories.mjs';
 
 // Shopify altText often carries raw filenames ("Screenshot2026....png", "IMG_1234").
 // Fall back to the product title so screen readers get something meaningful.
@@ -19,18 +21,25 @@ function cleanAlt(alt: string | null | undefined, fallback: string): string {
 export async function getStaticPaths() {
   // Only build PDPs for products in admin-enabled collections
   const collectionSettings = await getCollectionsStatic();
-  const enabledHandles = collectionSettings
+  const enabledCollections = collectionSettings
     ?.filter(c => c.enabled)
-    .sort((a, b) => a.order - b.order)
-    .map(c => c.handle) ?? [];
+    .sort((a, b) => a.order - b.order) ?? [];
+  const activeNavMap = new Map(
+    activeCategoriesFrom(collectionSettings).map((c) => [c.handle, c.label]),
+  );
 
   const allProducts: Product[] = [];
   const seen = new Set<string>();
+  const primaryCategoryByHandle = new Map<string, { handle: string; label: string }>();
 
-  for (const handle of enabledHandles) {
-    const collection = await getCollectionByHandle(handle);
+  for (const col of enabledCollections) {
+    const collection = await getCollectionByHandle(col.handle);
     if (!collection) continue;
+    const activeLabel = activeNavMap.get(col.handle);
     for (const product of collection.products) {
+      if (activeLabel && !primaryCategoryByHandle.has(product.handle)) {
+        primaryCategoryByHandle.set(product.handle, { handle: col.handle, label: activeLabel });
+      }
       if (!seen.has(product.id)) {
         seen.add(product.id);
         allProducts.push(product);
@@ -91,12 +100,16 @@ export async function getStaticPaths() {
 
   return allProducts.map(product => ({
     params: { handle: product.handle },
-    props: { product, relatedProducts: relatedMap.get(product.handle) || [], isStaffPick: staffPickHandles.has(product.handle) },
+    props: {
+      product,
+      relatedProducts: relatedMap.get(product.handle) || [],
+      isStaffPick: staffPickHandles.has(product.handle),
+      primaryCategory: primaryCategoryByHandle.get(product.handle) || null,
+    },
   }));
 }
 
-const { handle } = Astro.params;
-const { product, relatedProducts, isStaffPick } = Astro.props;
+const { product, relatedProducts, isStaffPick, primaryCategory } = Astro.props;
 
 if (!product) {
   return Astro.redirect('/shop/');
@@ -201,9 +214,7 @@ const productSchema = {
       '@type': 'MerchantReturnPolicy',
       applicableCountry: 'US',
       returnPolicyCategory: 'https://schema.org/MerchantReturnNotPermitted',
-      returnMethod: 'https://schema.org/ReturnInStore',
-      returnFees: 'https://schema.org/FreeReturn',
-      returnPolicyUrl: 'https://sunnyandranney.com/return-policy/',
+      merchantReturnLink: 'https://sunnyandranney.com/return-policy/',
     },
   },
 };
@@ -212,10 +223,10 @@ const breadcrumbSchema = {
   '@context': 'https://schema.org',
   '@type': 'BreadcrumbList',
   itemListElement: [
-    { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://sunnyandranney.com' },
+    { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://sunnyandranney.com/' },
     { '@type': 'ListItem', position: 2, name: 'Shop', item: 'https://sunnyandranney.com/shop/' },
-    ...(product.productType ? [
-      { '@type': 'ListItem', position: 3, name: product.productType.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' '), item: `https://sunnyandranney.com/shop/?type=${encodeURIComponent(product.productType)}` },
+    ...(primaryCategory ? [
+      { '@type': 'ListItem', position: 3, name: primaryCategory.label, item: categoryUrl(primaryCategory.handle) },
       { '@type': 'ListItem', position: 4, name: product.title, item: productUrl },
     ] : [
       { '@type': 'ListItem', position: 3, name: product.title, item: productUrl },
@@ -228,6 +239,8 @@ const breadcrumbSchema = {
   title={product.seo?.title || product.title}
   description={product.seo?.description || product.description?.slice(0, 160)}
   image={mainImage?.url}
+  imageWidth={mainImage?.width}
+  imageHeight={mainImage?.height}
   lcpImage={lcpImage}
   lcpImageSrcset={lcpImageSrcset}
   lcpImageSizes={lcpImageSizes}
@@ -238,34 +251,21 @@ const breadcrumbSchema = {
 
   <section class="pdp section">
     <div class="container">
-      <nav class="breadcrumbs" aria-label="Breadcrumb">
-        <ol class="breadcrumbs__list" role="list">
-          <li><a href="/">Home</a></li>
-          <li><a href="/shop/">Shop</a></li>
-          {product.productType && (
-            <li><a href={`/shop/?type=${encodeURIComponent(product.productType)}`} id="breadcrumb-category">{product.productType.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ')}</a></li>
-          )}
-          <li><a href={`/shop/${product.handle}/`} title={product.title} aria-current="page" tabindex="-1">{product.title}</a></li>
-        </ol>
-      </nav>
-      <script is:inline>
-        (function() {
-          try {
-            var params = new URLSearchParams(window.location.search);
-            var collection = params.get('collection');
-            var type = params.get('type');
-            var catLink = document.getElementById('breadcrumb-category');
-            if (!catLink || (!collection && !type)) return;
-            var backParams = new URLSearchParams();
-            if (collection) backParams.set('collection', collection);
-            if (type) backParams.set('type', type);
-            catLink.href = '/shop/?' + backParams.toString();
-            if (collection) {
-              catLink.textContent = collection === 'new-arrivals' ? 'New Arrivals' : collection.split('-').map(function(w) { return w.charAt(0).toUpperCase() + w.slice(1); }).join(' ');
-            }
-          } catch(e) {}
-        })();
-      </script>
+      <Breadcrumbs
+        items={[
+          { name: 'Home', href: '/' },
+          { name: 'Shop', href: '/shop/' },
+          ...(primaryCategory
+            ? [{ name: primaryCategory.label, href: categoryHref(primaryCategory.handle) }]
+            : product.productType
+              ? [{
+                  name: product.productType.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' '),
+                  href: `/shop/?type=${encodeURIComponent(product.productType)}`,
+                }]
+              : []),
+          { name: product.title },
+        ]}
+      />
 
       <div class="pdp-grid">
         <!-- Image Gallery -->
@@ -704,75 +704,6 @@ const breadcrumbSchema = {
 <style>
   .pdp.section {
     padding-top: var(--space-lg);
-  }
-
-  .breadcrumbs {
-    margin-bottom: var(--space-lg);
-  }
-
-  .breadcrumbs__list {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0;
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    font-size: 0.78rem;
-    color: var(--color-stone);
-  }
-
-  .breadcrumbs__list li {
-    display: flex;
-    align-items: center;
-  }
-
-  /* Chevron separator — decorative, empty content so screen readers skip it */
-  .breadcrumbs__list li + li::before {
-    content: '';
-    display: inline-block;
-    width: 5px;
-    height: 5px;
-    border-right: 1.5px solid var(--color-stone);
-    border-top: 1.5px solid var(--color-stone);
-    transform: rotate(45deg);
-    margin: 0 0.6rem;
-    opacity: 0.6;
-    flex-shrink: 0;
-  }
-
-  .breadcrumbs__list a {
-    color: var(--color-stone);
-    text-decoration: none;
-    transition: color 0.2s;
-  }
-
-  .breadcrumbs__list a:hover {
-    color: var(--color-charcoal);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-    text-decoration-color: var(--color-cream-dark);
-  }
-
-  /* Current page — crawlable link, styled as non-interactive */
-  .breadcrumbs__list li:last-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 280px;
-  }
-
-  .breadcrumbs__list a[aria-current="page"] {
-    color: var(--color-charcoal);
-    font-weight: 500;
-    pointer-events: none;
-    text-decoration: none;
-  }
-
-  @media (min-width: 768px) {
-    .breadcrumbs__list li:last-child {
-      max-width: 400px;
-    }
   }
 
   .pdp-grid {

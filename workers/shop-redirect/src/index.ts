@@ -46,7 +46,9 @@ export default {
       });
     }
 
-    const mapped = resolveLegacyRedirect(pathname, {}, { medusaMode });
+    // Leave active category resolution to the main site (always in sync with collections.json),
+    // so this manually-deployed worker never 301s a disabled seasonal category to a 404.
+    const mapped = resolveLegacyRedirect(pathname, {}, { medusaMode, activeCategoryHandles: [] });
     const destination = mapped
       ? new URL(mapped, STOREFRONT_ORIGIN)
       : new URL(pathname + url.search + url.hash, STOREFRONT_ORIGIN);
