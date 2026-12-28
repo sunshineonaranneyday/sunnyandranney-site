@@ -321,7 +321,7 @@ export const wallSnapshot = (w: Wall) => (w.picks.length ? JSON.stringify({ l: w
 export const fieldId = (key: string) => `em-${key.replace(/[.]/g, '-')}`;
 export const who = (email: string) => email.split('@')[0].replace(/^./, (c) => c.toUpperCase());
 export const at = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-export const toast = (message: string, tone?: 'ok' | 'error') => document.dispatchEvent(new CustomEvent('admin:toast', { detail: { message, tone } }));
+export { toast } from '@/lib/admin/toast-event';
 export const usd = (n: number) => '$' + (Number.isInteger(n) ? n.toLocaleString('en-US') : n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 
 /** A photo at a size and crop, as a thumbnail, sent the way the email sends it (a JPEG). */

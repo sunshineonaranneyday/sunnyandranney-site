@@ -5,6 +5,7 @@ import StoreHoursApp, { type AppProps, type HoursResponse } from '@/components/s
 import '@/components/store-hours/store-hours.css';
 import AdminBase from '@/layouts/AdminBase.astro';
 import { MedusaProblem, medusaConfigured, medusaJson } from '@/lib/medusa-admin';
+import { loadHoursSyncCheck } from '@/lib/store-hours/server';
 import { localDate } from '@/lib/time-clock/hours.mjs';
 
 if (Astro.locals.admin?.role !== 'manager') return new Response('Not authorized', { status: 403 });
@@ -23,13 +24,21 @@ if (!problem) {
   }
 }
 
-const props: AppProps = { initial, problem, today };
+const syncCheck = initial ? await loadHoursSyncCheck(env.DB, initial, today) : null;
+
+const props: AppProps = {
+  initial,
+  syncCheck,
+  problem,
+  today,
+  isOwner: Astro.locals.admin?.owner === true,
+};
 const serialized = JSON.stringify(props).replace(/</g, '\\u003c');
 ---
 
 <AdminBase title="Store hours">
   <div id="store-hours-root"><StoreHoursApp {...props} /></div>
-  <script type="application/json" id="store-hours-data" set:html={serialized} />
+  <script type="application/json" is:inline id="store-hours-data" set:html={serialized} />
 </AdminBase>
 
 <script>
