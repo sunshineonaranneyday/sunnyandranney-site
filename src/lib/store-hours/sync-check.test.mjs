@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   LOAD_ERROR_MESSAGE,
+  appleCheckedAt,
   buildHoursSyncCheck,
   loadHoursSyncCheckFromDb,
   normalizeTimestamp,
   parseSyncRow,
+  readAppleLastCheckedAtFromDb,
+  readAppleWorkflowRunStatusImpl,
   readBuiltWebsiteHoursImpl,
+  triggerLiveAppleRefreshImpl,
   triggerLiveGoogleRefreshImpl,
   validateWebsiteRebuild,
 } from './sync-check.mjs';
@@ -175,7 +179,10 @@ test('marks Google and Apple as pending (not out of sync) after a save/push newe
 
   assert.equal(afterAppleMarked.sources[0].status, 'pending');
   assert.equal(afterAppleMarked.sources[1].status, 'pending');
-  assert.equal(afterAppleMarked.sources[1].note, 'Marked updated in Apple Business. Next check tomorrow morning.');
+  assert.equal(
+    afterAppleMarked.sources[1].note,
+    'Marked updated in Apple Business. Click Check Apple now or wait for the morning check.',
+  );
   assert.equal(afterAppleMarked.outOfSyncCount, 0);
   assert.equal(afterAppleMarked.pendingCount, 2);
   assert.equal(afterAppleMarked.allSynced, false);
@@ -322,6 +329,7 @@ test('failed Apple check uses checkedAt for the attempt, preserves older readAt,
   assert.equal(result.sources[1].checkedAt, '2026-12-27T11:05:00.000Z');
   assert.equal(result.sources[1].lastReadAt, '2026-12-24T11:05:00.000Z');
   assert.equal(result.failedCount, 1);
+  assert.equal(result.sources[1].note, 'We could not read Apple Maps on the last check. Click Check Apple now to try again.');
   assert.doesNotMatch(result.sources[1].note ?? '', /shell-props|D1/i);
 });
 
@@ -771,6 +779,127 @@ test('readBuiltWebsiteHoursImpl, triggerLiveGoogleRefreshImpl, websiteRowPromise
   const noSecret = await triggerLiveGoogleRefreshImpl({}, { log: quietLog });
   assert.equal(noSecret.ok, false);
   assert.equal(noSecret.status, 503);
+
+  // triggerLiveAppleRefreshImpl: dispatches apple-hours.yml on main via GitHub API
+  let appleDispatchUrl = '';
+  let appleDispatchBody = '';
+  const appleOk = await triggerLiveAppleRefreshImpl(
+    { GITHUB_TOKEN: 'ghp_test123', GITHUB_REPO: 'sunshineonaranneyday/sunnyandranney-site' },
+    {
+      fetchImpl: async (url, init) => {
+        appleDispatchUrl = String(url);
+        appleDispatchBody = String(init.body);
+        assert.equal(init.method, 'POST');
+        assert.equal(init.headers.Authorization, 'Bearer ghp_test123');
+        assert.ok(init.signal);
+        return new Response(null, { status: 204 });
+      },
+      log: quietLog,
+    },
+  );
+  assert.deepEqual(appleOk, { ok: true });
+  assert.equal(
+    appleDispatchUrl,
+    'https://api.github.com/repos/sunshineonaranneyday/sunnyandranney-site/actions/workflows/apple-hours.yml/dispatches',
+  );
+  assert.equal(appleDispatchBody, JSON.stringify({ ref: 'main' }));
+
+  const appleNoToken = await triggerLiveAppleRefreshImpl({}, { log: quietLog });
+  assert.equal(appleNoToken.ok, false);
+  assert.equal(appleNoToken.status, 503);
+
+  const appleForbidden = await triggerLiveAppleRefreshImpl(
+    { GITHUB_TOKEN: 'ghp_readonly' },
+    {
+      fetchImpl: async () => new Response('Resource not accessible by personal access token', { status: 403 }),
+      log: quietLog,
+    },
+  );
+  assert.equal(appleForbidden.ok, false);
+  assert.equal(appleForbidden.status, 502);
+  assert.match(appleForbidden.message, /Ask Peter Ranney to check the setup/);
+
+  // appleCheckedAt + readAppleLastCheckedAtFromDb: ok:true, ok:false, missing, corrupt, null db
+  const appleDb = {
+    prepare: () => ({
+      first: async () => ({
+        value: JSON.stringify({ ok: true, readAt: '2026-12-28T21:35:00.000Z', checkedAt: '2026-12-28T21:35:00.000Z' }),
+        updated_at: '2026-12-28 21:35:00',
+      }),
+    }),
+  };
+  assert.equal(await readAppleLastCheckedAtFromDb(appleDb), '2026-12-28T21:35:00.000Z');
+  const appleFailedDb = {
+    prepare: () => ({
+      first: async () => ({
+        value: JSON.stringify({ ok: false, checkedAt: '2026-12-29T12:00:00.000Z', readAt: '2026-12-28T21:35:00.000Z' }),
+        updated_at: '2026-12-29 12:00:00',
+      }),
+    }),
+  };
+  assert.equal(await readAppleLastCheckedAtFromDb(appleFailedDb), '2026-12-29T12:00:00.000Z');
+  const appleMissingDb = { prepare: () => ({ first: async () => null }) };
+  assert.equal(await readAppleLastCheckedAtFromDb(appleMissingDb), null);
+  const appleCorruptDb = {
+    prepare: () => ({ first: async () => ({ value: '{bad json', updated_at: '2026-12-29 11:00:00' }) }),
+  };
+  assert.equal(await readAppleLastCheckedAtFromDb(appleCorruptDb), '2026-12-29T11:00:00Z');
+  assert.equal(await readAppleLastCheckedAtFromDb(null), null);
+  assert.equal(appleCheckedAt(null), null);
+
+  // readAppleWorkflowRunStatusImpl: running, completed, failed, old runs ignored, fail-open on error
+  assert.equal(
+    await readAppleWorkflowRunStatusImpl(
+      { GITHUB_TOKEN: 'ghp_test123' },
+      '2026-12-29T16:00:00.000Z',
+      {
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              workflow_runs: [{ created_at: '2026-12-29T16:00:02Z', status: 'in_progress', conclusion: null }],
+            }),
+            { status: 200 },
+          ),
+        log: quietLog,
+      },
+    ),
+    'running',
+  );
+  assert.equal(
+    await readAppleWorkflowRunStatusImpl(
+      { GITHUB_TOKEN: 'ghp_test123' },
+      '2026-12-29T16:00:00.000Z',
+      {
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              workflow_runs: [{ created_at: '2026-12-29T16:00:02Z', status: 'completed', conclusion: 'failure' }],
+            }),
+            { status: 200 },
+          ),
+        log: quietLog,
+      },
+    ),
+    'failed',
+  );
+  assert.equal(
+    await readAppleWorkflowRunStatusImpl(
+      { GITHUB_TOKEN: 'ghp_test123' },
+      '2026-12-29T16:00:00.000Z',
+      {
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              workflow_runs: [{ created_at: '2026-12-28T11:00:00Z', status: 'completed', conclusion: 'failure' }],
+            }),
+            { status: 200 },
+          ),
+        log: quietLog,
+      },
+    ),
+    'running',
+  );
+  assert.equal(await readAppleWorkflowRunStatusImpl({}, '2026-12-29T16:00:00.000Z', { log: quietLog }), 'unknown');
 
   // validateWebsiteRebuild: refuses unsaved hours, D1 failure, and incomplete Google week (even if website is unknown)
   assert.equal(validateWebsiteRebuild({ settings: { set: false } }, fromPromise).status, 409);

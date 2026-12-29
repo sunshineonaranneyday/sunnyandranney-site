@@ -18,6 +18,10 @@ declare namespace Cloudflare {
     HOURS_SYNC?: Fetcher;
     /** Optional URL fallback for the hours-sync worker when the service binding isn't present (local dev). */
     HOURS_SYNC_URL?: string;
+    /** GitHub PAT with Actions read/write on GITHUB_REPO; triggers apple-hours.yml on Check Apple now. */
+    GITHUB_TOKEN?: string;
+    /** Optional owner/repo override for the Apple Maps GitHub Action (defaults to sunshineonaranneyday/sunnyandranney-site). */
+    GITHUB_REPO?: string;
     SHOPIFY_ADMIN_TOKEN?: string;
     CF_ACCESS_TEAM_DOMAIN?: string;
     CF_ACCESS_AUD?: string;

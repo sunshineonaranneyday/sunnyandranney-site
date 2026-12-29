@@ -184,6 +184,19 @@ Cloudflare Pages variables, `/admin` denies everyone:
 | `ADMIN_EMAIL_EMAILS` | Logins that help with the weekly email and reach nothing else |
 | `CF_ACCESS_EMAIL_AUD` | The audience tag of the "Sunny & Ranney weekly email" Access application |
 
+### Store hours: live Apple Maps check
+
+The `Apple Maps hours` GitHub Action (`.github/workflows/apple-hours.yml`) reads the
+store's public Apple Maps page every morning and posts it to `hours-sync` (`POST /apple`),
+because `maps.apple.com` returns 403 to Cloudflare Workers directly. Clicking **Check Apple now**
+on `/admin/store-hours/` dispatches that same workflow on demand via `POST /api/admin/store-hours/check-apple/`
+and polls `GET /api/admin/store-hours/check-apple/` until the fresh snapshot lands in D1.
+
+| Setting | What it is |
+|---|---|
+| `GITHUB_TOKEN` | GitHub fine-grained PAT with **Actions: Read and write** on `sunshineonaranneyday/sunnyandranney-site`. Store it as a secret on the Cloudflare Pages project |
+| `GITHUB_REPO` | Optional `owner/repo` override (defaults to `sunshineonaranneyday/sunnyandranney-site`) |
+
 The admin lives at **https://admin.sunnyandranney.com**. No Access application
 covers the store's own addresses (`sunnyandranney.com`, `www`);
 `admin` is a proxied CNAME to the Pages project, and the Access application
