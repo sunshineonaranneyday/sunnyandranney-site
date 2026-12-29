@@ -5,8 +5,11 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   appleBusinessLink,
+  appleCheckToast,
+  applePanel,
   gbpErrorMessage,
   googlePanel,
+  isAppleCheckFresher,
   isValidCalendarDate,
   timeError,
   upcomingHolidayPresets,
@@ -220,6 +223,147 @@ test('googlePanel computes exact badge, status line, and actions for every state
   );
   assert.equal(unreadable.badge.label, 'Google error');
   assert.deepEqual(unreadable.actions, ['reconnect', 'disconnect']);
+});
+
+test('applePanel auto-clears from the Apple Maps check and surfaces live drift', () => {
+  const needsUpdateManual = {
+    synced: false,
+    needs_update: true,
+    marked_at: null,
+    marked_by: null,
+    changes: ['Sunday: 11am-2pm'],
+  };
+  const markedSyncedManual = {
+    synced: true,
+    needs_update: false,
+    marked_at: '2026-12-27T23:58:00.000Z',
+    marked_by: 'peter@example.com',
+    changes: [],
+  };
+
+  // Automatic check confirms Apple Maps matches Admin -> auto-clears without manual click or leftover API intro
+  const autoSynced = applePanel(
+    needsUpdateManual,
+    { status: 'synced', checkedAt: '2026-12-28T21:35:00.000Z', diffs: [] },
+    true,
+  );
+  assert.equal(autoSynced.badge.label, 'Apple synced');
+  assert.equal(autoSynced.badge.cls, 'badge badge-approved');
+  assert.equal(autoSynced.markDisabled, true);
+  assert.equal(autoSynced.markLabel, 'Apple is up to date');
+  assert.deepEqual(autoSynced.diffs, []);
+  assert.match(autoSynced.statusLine, /^Apple Maps matched Admin \(checked/);
+
+  // Automatic check detects drift even if someone previously clicked "I updated Apple"
+  const liveDrifted = applePanel(
+    markedSyncedManual,
+    { status: 'out_of_sync', checkedAt: '2026-12-28T21:35:00.000Z', diffs: ['Monday: shows Closed (Admin has 11am-2pm)'] },
+    true,
+  );
+  assert.equal(liveDrifted.badge.label, 'Apple needs update');
+  assert.equal(liveDrifted.badge.cls, 'badge badge-warn');
+  assert.equal(liveDrifted.markDisabled, false);
+  assert.equal(liveDrifted.markLabel, 'I updated Apple');
+  assert.equal(liveDrifted.diffsTitle, 'Apple Maps currently differs from Admin:');
+  assert.deepEqual(liveDrifted.diffs, ['Monday: shows Closed (Admin has 11am-2pm)']);
+  assert.match(liveDrifted.statusLine, /^Apple Maps differed from Admin \(checked/);
+
+  // out_of_sync with empty live diffs falls back to Medusa changes (or omits diff box when none)
+  const driftedFallback = applePanel(
+    needsUpdateManual,
+    { status: 'out_of_sync', checkedAt: '2026-12-28T21:35:00.000Z', diffs: [] },
+    true,
+  );
+  assert.equal(driftedFallback.diffsTitle, 'Changed since Apple was last updated:');
+  assert.deepEqual(driftedFallback.diffs, ['Sunday: 11am-2pm']);
+  const driftedNoDiffs = applePanel(
+    markedSyncedManual,
+    { status: 'out_of_sync', checkedAt: '2026-12-28T21:35:00.000Z', diffs: [] },
+    true,
+  );
+  assert.equal(driftedNoDiffs.diffsTitle, null);
+  assert.deepEqual(driftedNoDiffs.diffs, []);
+
+  // Marked updated in Apple Business, waiting on automatic check
+  const pendingCheck = applePanel(
+    { synced: true, needs_update: false, marked_at: '2026-12-28T22:00:00.000Z', marked_by: 'peter@example.com', changes: [] },
+    { status: 'pending', checkedAt: '2026-12-28T21:35:00.000Z', diffs: [] },
+    true,
+  );
+  assert.equal(pendingCheck.badge.label, 'Apple check pending');
+  assert.equal(pendingCheck.badge.cls, 'badge');
+  assert.equal(pendingCheck.markDisabled, true);
+  assert.equal(pendingCheck.markLabel, 'Marked updated');
+  assert.match(pendingCheck.statusLine, /Click Check Apple now or wait for the morning check/);
+
+  // Error or stale check NEVER shows green "Apple synced" even if manually marked
+  const errorSynced = applePanel(markedSyncedManual, { status: 'error', checkedAt: null, diffs: [] }, true);
+  assert.equal(errorSynced.badge.label, 'Apple not confirmed');
+  assert.equal(errorSynced.badge.cls, 'badge');
+  assert.match(errorSynced.statusLine, /last Apple Maps check failed/);
+  assert.match(errorSynced.statusLine, /Last marked updated by peter@example.com/);
+  assert.equal(errorSynced.markDisabled, true);
+
+  const staleSynced = applePanel(markedSyncedManual, { status: 'stale', checkedAt: '2026-12-20T12:00:00.000Z', diffs: [] }, true);
+  assert.equal(staleSynced.badge.label, 'Apple not confirmed');
+  assert.equal(staleSynced.badge.cls, 'badge');
+  assert.match(staleSynced.statusLine, /over 3 days old/);
+  assert.match(staleSynced.statusLine, /Last marked updated by peter@example.com/);
+
+  const errorNeedsUpdate = applePanel(needsUpdateManual, { status: 'error', checkedAt: null, diffs: [] }, true);
+  assert.equal(errorNeedsUpdate.badge.label, 'Apple needs update');
+  assert.equal(errorNeedsUpdate.diffsTitle, 'Changed since Apple was last updated:');
+  assert.deepEqual(errorNeedsUpdate.diffs, ['Sunday: 11am-2pm']);
+  assert.equal(errorNeedsUpdate.markDisabled, false);
+
+  // Unknown or missing syncCheck falls back to Medusa manual state with unified "Apple synced" label
+  const unknownSynced = applePanel(markedSyncedManual, { status: 'unknown', checkedAt: null, diffs: [] }, true);
+  assert.equal(unknownSynced.badge.label, 'Apple synced');
+  assert.equal(unknownSynced.badge.cls, 'badge badge-approved');
+  assert.equal(unknownSynced.markDisabled, true);
+
+  const nullSynced = applePanel(markedSyncedManual, null, true);
+  assert.equal(nullSynced.badge.label, 'Apple synced');
+  assert.equal(nullSynced.markDisabled, true);
+
+  const unknownUnconfirmed = applePanel(
+    { synced: false, needs_update: false, marked_at: null, marked_by: null, changes: [] },
+    { status: 'unknown', checkedAt: null, diffs: [] },
+    true,
+  );
+  assert.equal(unknownUnconfirmed.badge.label, 'Apple not confirmed');
+  assert.equal(unknownUnconfirmed.markDisabled, false);
+
+  // Before initial save in Admin
+  const unsaved = applePanel(
+    needsUpdateManual,
+    { status: 'uncompared', checkedAt: '2026-12-28T21:35:00.000Z', diffs: [] },
+    false,
+  );
+  assert.equal(unsaved.badge.label, 'Apple not confirmed');
+  assert.equal(unsaved.diffs.length, 0);
+});
+
+test('isAppleCheckFresher and appleCheckToast handle every polling baseline and status', () => {
+  assert.equal(isAppleCheckFresher(null, null), false);
+  assert.equal(isAppleCheckFresher('', '2026-12-28T21:35:00.000Z'), false);
+  assert.equal(isAppleCheckFresher('2026-12-28T21:35:00.000Z', null), true);
+  assert.equal(isAppleCheckFresher('2026-12-28T21:35:00.000Z', '2026-12-28T21:35:00.000Z'), false);
+  assert.equal(isAppleCheckFresher('2026-12-28T21:34:59.000Z', '2026-12-28T21:35:00.000Z'), false);
+  assert.equal(isAppleCheckFresher('2026-12-28T21:35:01.000Z', '2026-12-28T21:35:00.000Z'), true);
+  assert.equal(isAppleCheckFresher('not-a-date', 'not-a-date'), false);
+  assert.equal(isAppleCheckFresher('not-a-date-b', 'not-a-date-a'), true);
+
+  assert.deepEqual(appleCheckToast('synced'), { text: 'Apple Maps matches Admin.', tone: 'ok' });
+  assert.deepEqual(appleCheckToast('out_of_sync'), {
+    text: 'Apple Maps still shows different hours than Admin.',
+    tone: 'error',
+  });
+  assert.deepEqual(appleCheckToast('error'), {
+    text: 'Could not read Apple Maps right now. Try again in a moment.',
+    tone: 'error',
+  });
+  assert.deepEqual(appleCheckToast('pending'), { text: 'Checked Apple Maps.', tone: 'ok' });
 });
 
 test('StoreHoursApp and shared toast-event helper stay SSR-safe with one shell listener', () => {
