@@ -4,9 +4,12 @@ import type { HoursSyncCheck } from '@/lib/store-hours/server';
 import {
   DAY_NAMES,
   appleBusinessLink,
+  appleCheckToast,
+  applePanel,
   formatEasternWhen,
   gbpErrorMessage,
   googlePanel,
+  isAppleCheckFresher,
   isValidCalendarDate,
   timeError,
   upcomingHolidayPresets,
@@ -176,6 +179,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
   const [saving, setSaving] = useState(false);
   const [syncingGoogle, setSyncingGoogle] = useState(false);
   const [checkingGoogle, setCheckingGoogle] = useState(false);
+  const [checkingApple, setCheckingApple] = useState(false);
   const [rebuildingWebsite, setRebuildingWebsite] = useState(false);
   const [markingApple, setMarkingApple] = useState(false);
   const [connectingGoogle, setConnectingGoogle] = useState(false);
@@ -190,6 +194,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
   const confirmDisconnectBtnRef = useRef<HTMLButtonElement | null>(null);
   const dirtyRef = useRef(false);
   const currentSigRef = useRef('');
+  const unmountedRef = useRef(false);
   const presets = useMemo(() => upcomingHolidayPresets(today), [today]);
 
   useEffect(() => {
@@ -223,7 +228,10 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
       window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
     }
 
-    return () => window.removeEventListener('pageshow', onPageShow);
+    return () => {
+      unmountedRef.current = true;
+      window.removeEventListener('pageshow', onPageShow);
+    };
   }, []);
 
   if (!data) {
@@ -392,6 +400,58 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
     }
   };
 
+  const checkAppleNow = async () => {
+    if (checkingApple || busy) return;
+    setCheckingApple(true);
+    try {
+      const currentAppleCheckedAt = syncCheck?.sources.find((s) => s.id === 'apple_maps')?.checkedAt ?? null;
+      const triggered = await callApi<{ ok: boolean; previous_checked_at?: string | null; started_at?: string }>(
+        '/api/admin/store-hours/check-apple/',
+        {},
+      );
+      const baseline = triggered.previous_checked_at ?? currentAppleCheckedAt;
+      const params = new URLSearchParams();
+      if (triggered.started_at) params.set('since', triggered.started_at);
+      if (baseline) params.set('baseline', baseline);
+      const pollPath = `/api/admin/store-hours/check-apple/${params.size ? `?${params.toString()}` : ''}`;
+
+      // Poll lightweight D1 + workflow status every 4s for up to 4 minutes (60 attempts)
+      const maxPolls = 60;
+      for (let attempt = 0; attempt < maxPolls; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        if (unmountedRef.current) return;
+        try {
+          const status = await callApi<{ checked_at?: string | null; run_status?: string }>(pollPath);
+          if (unmountedRef.current) return;
+          if (isAppleCheckFresher(status.checked_at, baseline)) {
+            const answer = await callApi<HoursResponse>('/api/admin/store-hours/');
+            if (unmountedRef.current) return;
+            applyServerUpdate(answer);
+            refreshNavMarks();
+            const appleSrc = answer.sync_check?.sources.find((s) => s.id === 'apple_maps');
+            const msg = appleCheckToast(appleSrc?.status);
+            toast(msg.text, msg.tone === 'error' ? 'error' : undefined);
+            return;
+          }
+          if (status.run_status === 'failed') {
+            toast('The Apple check failed to run. Try again in a moment.', 'error');
+            return;
+          }
+        } catch {
+          // Transient poll error; keep polling until timeout.
+        }
+      }
+
+      if (!unmountedRef.current) {
+        toast('Apple check is taking longer than usual. Reload in a minute to check.');
+      }
+    } catch (err) {
+      if (!unmountedRef.current) toast((err as Error).message, 'error');
+    } finally {
+      if (!unmountedRef.current) setCheckingApple(false);
+    }
+  };
+
   const rebuildWebsiteNow = async () => {
     if (busy) return;
     setRebuildingWebsite(true);
@@ -498,7 +558,7 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
   };
 
   const markAppleUpdated = async () => {
-    if (dirty || busy || !data.settings.set) return;
+    if (dirty || busy || checkingApple || !data.settings.set) return;
     setMarkingApple(true);
     try {
       const answer = await callApi<HoursResponse>('/api/admin/store-hours/apple-synced/', {
@@ -603,11 +663,9 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
   const hasDirtyDisabledGoogleAction =
     dirty && gPanel.actions.some((a) => a === 'connect' || a === 'reconnect' || a === 'retry' || a === 'send');
 
-  const appleBadge = data.apple.synced
-    ? { cls: 'badge badge-approved', label: 'Apple up to date' }
-    : data.apple.needs_update
-      ? { cls: 'badge badge-warn', label: 'Apple needs update' }
-      : { cls: 'badge', label: 'Apple not confirmed' };
+  const appleSource = syncCheck?.sources.find((s) => s.id === 'apple_maps') ?? null;
+  const aPanel = applePanel(data.apple, appleSource, data.settings.set);
+  const appleBadge = aPanel.badge;
 
   const existingDates = new Set(holidays.map((h) => h.date));
   const availablePresets = presets.filter((p) => !existingDates.has(p.date));
@@ -693,14 +751,24 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
               <div class="sh-sync-head-actions">
                 <span class={headerBadgeCls}>{headerBadgeLabel}</span>
                 {!syncCheck.loadError && (
-                  <button
-                    type="button"
-                    class="btn btn-small"
-                    disabled={busy}
-                    onClick={checkGoogleNow}
-                  >
-                    {checkingGoogle ? 'Checking Google...' : 'Check Google now'}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      class="btn btn-small"
+                      disabled={busy}
+                      onClick={checkGoogleNow}
+                    >
+                      {checkingGoogle ? 'Checking Google...' : 'Check Google now'}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-small"
+                      disabled={busy || checkingApple}
+                      onClick={checkAppleNow}
+                    >
+                      {checkingApple ? 'Checking Apple...' : 'Check Apple now'}
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -726,16 +794,19 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
 
                 {syncCheck.sources.map((src) => {
                   const googleSrcStatus = syncCheck.sources.find((s) => s.id === 'google_email')?.status;
-                  const badgeCls =
-                    src.status === 'synced'
+                  const isAppleChecking = src.id === 'apple_maps' && checkingApple;
+                  const badgeCls = isAppleChecking
+                    ? 'badge'
+                    : src.status === 'synced'
                       ? 'badge badge-approved'
                       : src.status === 'out_of_sync' || src.status === 'stale'
                         ? 'badge badge-warn'
                         : src.status === 'error'
                           ? 'badge badge-alert'
                           : 'badge';
-                  const badgeLabel =
-                    src.status === 'synced'
+                  const badgeLabel = isAppleChecking
+                    ? 'Checking...'
+                    : src.status === 'synced'
                       ? 'In sync'
                       : src.status === 'out_of_sync'
                         ? 'Out of sync'
@@ -754,8 +825,9 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
                                   ? 'Current build'
                                   : 'Last read'
                                 : 'Not checked yet';
-                  const rowTone =
-                    src.status === 'out_of_sync' || src.status === 'stale'
+                  const rowTone = isAppleChecking
+                    ? ''
+                    : src.status === 'out_of_sync' || src.status === 'stale'
                       ? 'sh-sync-row-warn'
                       : src.status === 'error'
                         ? 'sh-sync-row-error'
@@ -763,13 +835,9 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
                   const whenPrefix =
                     src.id === 'website'
                       ? 'Built'
-                      : src.id === 'apple_maps'
-                        ? src.status === 'stale'
-                          ? 'Last morning check'
-                          : 'Morning check'
-                        : src.status === 'stale'
-                          ? 'Last checked'
-                          : 'Checked';
+                      : src.status === 'stale'
+                        ? 'Last checked'
+                        : 'Checked';
 
                   return (
                     <div key={src.id} class={`sh-sync-row ${rowTone}`}>
@@ -785,73 +853,79 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
                           <span class={badgeCls}>{badgeLabel}</span>
                         </div>
                       </div>
-                      {(src.status === 'synced' || src.status === 'uncompared') && src.summary && (
-                        <p class="muted sh-sync-summary">{src.summary}</p>
-                      )}
-                      {src.status === 'out_of_sync' && src.diffs.length > 0 && (
+                      {isAppleChecking ? (
+                        <p class="muted sh-sync-summary">Checking Apple Maps now...</p>
+                      ) : (
                         <>
-                          <ul class="sh-diff-list sh-sync-diffs">
-                            {src.diffs.map((line) => (
-                              <li key={line}>• {line}</li>
-                            ))}
-                          </ul>
-                          {src.note && <p class="muted sh-sync-summary">{src.note}</p>}
-                          <div class="sh-sync-row-action">
-                            {src.id === 'website' ? (
-                              src.canRebuild ? (
-                                <button
-                                  type="button"
-                                  class="btn btn-small"
-                                  disabled={busy}
-                                  onClick={rebuildWebsiteNow}
-                                >
-                                  {rebuildingWebsite ? 'Queuing rebuild...' : 'Rebuild website'}
-                                </button>
-                              ) : googleSrcStatus === 'synced' ? (
-                                <button
-                                  type="button"
-                                  class="btn btn-small"
-                                  disabled={busy}
-                                  onClick={checkGoogleNow}
-                                >
-                                  {checkingGoogle ? 'Checking Google...' : 'Check Google now'}
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  class="btn btn-small"
-                                  onClick={() => jumpToSection('sh-google-card')}
-                                >
-                                  Review Google
-                                </button>
-                              )
-                            ) : (
-                              <button
-                                type="button"
-                                class="btn btn-small"
-                                onClick={() =>
-                                  jumpToSection(src.id === 'google_email' ? 'sh-google-card' : 'sh-apple-card')
-                                }
-                              >
-                                {src.id === 'google_email' ? 'Review Google' : 'Fix in Apple'}
-                              </button>
+                          {(src.status === 'synced' || src.status === 'uncompared') && src.summary && (
+                            <p class="muted sh-sync-summary">{src.summary}</p>
+                          )}
+                          {src.status === 'out_of_sync' && src.diffs.length > 0 && (
+                            <>
+                              <ul class="sh-diff-list sh-sync-diffs">
+                                {src.diffs.map((line) => (
+                                  <li key={line}>• {line}</li>
+                                ))}
+                              </ul>
+                              {src.note && <p class="muted sh-sync-summary">{src.note}</p>}
+                              <div class="sh-sync-row-action">
+                                {src.id === 'website' ? (
+                                  src.canRebuild ? (
+                                    <button
+                                      type="button"
+                                      class="btn btn-small"
+                                      disabled={busy}
+                                      onClick={rebuildWebsiteNow}
+                                    >
+                                      {rebuildingWebsite ? 'Queuing rebuild...' : 'Rebuild website'}
+                                    </button>
+                                  ) : googleSrcStatus === 'synced' ? (
+                                    <button
+                                      type="button"
+                                      class="btn btn-small"
+                                      disabled={busy}
+                                      onClick={checkGoogleNow}
+                                    >
+                                      {checkingGoogle ? 'Checking Google...' : 'Check Google now'}
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      class="btn btn-small"
+                                      onClick={() => jumpToSection('sh-google-card')}
+                                    >
+                                      Review Google
+                                    </button>
+                                  )
+                                ) : (
+                                  <button
+                                    type="button"
+                                    class="btn btn-small"
+                                    onClick={() =>
+                                      jumpToSection(src.id === 'google_email' ? 'sh-google-card' : 'sh-apple-card')
+                                    }
+                                  >
+                                    {src.id === 'google_email' ? 'Review Google' : 'Fix in Apple'}
+                                  </button>
+                                )}
+                              </div>
+                            </>
+                          )}
+                          {(src.status === 'pending' ||
+                            src.status === 'stale' ||
+                            src.status === 'error' ||
+                            src.status === 'unknown') &&
+                            src.note && (
+                              <p class="muted sh-sync-summary">
+                                {src.status === 'pending' && src.pendingKind === 'rebuild_queued' && src.willDeployAt
+                                  ? Date.parse(src.willDeployAt) <= Date.now()
+                                    ? 'Website rebuild should be running now. Reload in a few minutes to check.'
+                                    : `Website rebuild queued (starts around ${formatEasternWhen(src.willDeployAt)}).`
+                                  : src.note}
+                              </p>
                             )}
-                          </div>
                         </>
                       )}
-                      {(src.status === 'pending' ||
-                        src.status === 'stale' ||
-                        src.status === 'error' ||
-                        src.status === 'unknown') &&
-                        src.note && (
-                          <p class="muted sh-sync-summary">
-                            {src.status === 'pending' && src.pendingKind === 'rebuild_queued' && src.willDeployAt
-                              ? Date.parse(src.willDeployAt) <= Date.now()
-                                ? 'Website rebuild should be running now. Reload in a few minutes to check.'
-                                : `Website rebuild queued (starts around ${formatEasternWhen(src.willDeployAt)}).`
-                              : src.note}
-                          </p>
-                        )}
                     </div>
                   );
                 })}
@@ -1208,19 +1282,14 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
       <section id="sh-apple-card" tabIndex={-1} class="card">
         <div class="sh-section-head">
           <h2>Apple Business Connect</h2>
-          <p class="muted">
-            Apple does not offer a direct API for a single store.{' '}
-            {data.apple.marked_at
-              ? `Last marked updated by ${data.apple.marked_by ?? 'staff'}, ${formatEasternWhen(data.apple.marked_at)}.`
-              : 'Use the three steps below after saving hours.'}
-          </p>
+          <p class="muted">{aPanel.statusLine}</p>
         </div>
 
-        {data.apple.needs_update && data.apple.changes.length > 0 && (
+        {aPanel.diffsTitle && aPanel.diffs.length > 0 && (
           <div class="sh-diff-box">
-            <p class="sh-alert-title">Changed since Apple was last updated:</p>
+            <p class="sh-alert-title">{aPanel.diffsTitle}</p>
             <ul class="sh-diff-list">
-              {data.apple.changes.map((line) => (
+              {aPanel.diffs.map((line) => (
                 <li key={line}>• {line}</li>
               ))}
             </ul>
@@ -1248,10 +1317,10 @@ export default function StoreHoursApp({ initial, syncCheck: initialSyncCheck = n
             <button
               type="button"
               class="btn btn-small"
-              disabled={!data.settings.set || dirty || busy || data.apple.synced}
+              disabled={!data.settings.set || dirty || busy || checkingApple || aPanel.markDisabled}
               onClick={markAppleUpdated}
             >
-              {markingApple ? 'Saving...' : data.apple.synced ? 'Apple is up to date' : 'I updated Apple'}
+              {markingApple ? 'Saving...' : aPanel.markLabel}
             </button>
             {appleDisabledReason && <span class="muted">{appleDisabledReason}</span>}
           </li>

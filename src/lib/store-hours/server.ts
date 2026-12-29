@@ -2,7 +2,10 @@ import {
   DEFAULT_HOURS_SYNC_URL,
   WEBSITE_REBUILD_KEY,
   loadHoursSyncCheckFromDb,
+  readAppleLastCheckedAtFromDb,
+  readAppleWorkflowRunStatusImpl,
   readBuiltWebsiteHoursImpl,
+  triggerLiveAppleRefreshImpl,
   triggerLiveGoogleRefreshImpl,
   validateWebsiteRebuild,
 } from './sync-check.mjs';
@@ -143,4 +146,29 @@ export async function triggerLiveGoogleRefresh(
   return triggerLiveGoogleRefreshImpl(env) as Promise<
     { ok: true; rebuildQueued: boolean } | { ok: false; status: number; message: string }
   >;
+}
+
+/**
+ * Triggers the `apple-hours.yml` GitHub Action on demand so Apple Maps is checked immediately
+ * and posted to `hours-sync` (`POST /apple`) into D1 `settings:apple-hours`.
+ */
+export async function triggerLiveAppleRefresh(
+  env: Partial<Cloudflare.Env> | undefined,
+): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  return triggerLiveAppleRefreshImpl(env) as Promise<{ ok: true } | { ok: false; status: number; message: string }>;
+}
+
+/** Reads the last Apple Maps check timestamp from D1 `settings:apple-hours`. */
+export async function readAppleLastCheckedAt(
+  env: Partial<Cloudflare.Env> | undefined,
+): Promise<string | null> {
+  return readAppleLastCheckedAtFromDb(env?.DB);
+}
+
+/** Checks whether a dispatched Apple Maps GitHub Action run is still running or failed. */
+export async function readAppleWorkflowRunStatus(
+  env: Partial<Cloudflare.Env> | undefined,
+  sinceIso: string | null | undefined,
+): Promise<'running' | 'completed' | 'failed' | 'unknown'> {
+  return readAppleWorkflowRunStatusImpl(env, sinceIso) as Promise<'running' | 'completed' | 'failed' | 'unknown'>;
 }

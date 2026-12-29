@@ -222,3 +222,190 @@ export function googlePanel(google, isOwner, settingsSet, googleDrifted = false)
 
   return { badge, statusLine, actions };
 }
+
+/**
+ * Pure presentation model for the Apple Business Connect header badge and card.
+ * Trusts the automatic Apple Maps morning check when available so matching hours
+ * auto-clear without requiring a manual "I updated Apple" click, and live drift
+ * surfaces even if someone previously clicked it.
+ *
+ * @param {{
+ *   synced: boolean,
+ *   needs_update: boolean,
+ *   marked_at: string | null,
+ *   marked_by: string | null,
+ *   changes: string[],
+ * }} apple
+ * @param {{
+ *   status: string,
+ *   checkedAt?: string | null,
+ *   diffs?: string[],
+ * } | null | undefined} appleSource
+ * @param {boolean} settingsSet
+ * @returns {{
+ *   badge: { cls: string, label: string },
+ *   statusLine: string,
+ *   diffsTitle: string | null,
+ *   diffs: string[],
+ *   markDisabled: boolean,
+ *   markLabel: string,
+ * }}
+ */
+export function applePanel(apple, appleSource, settingsSet) {
+  const intro = 'Apple does not offer a direct API for a single store.';
+  const status = settingsSet ? appleSource?.status ?? null : null;
+  const changes = Array.isArray(apple.changes) ? apple.changes : [];
+  const markedTail = apple.marked_at
+    ? ` Last marked updated by ${apple.marked_by ?? 'staff'}, ${formatEasternWhen(apple.marked_at)}.`
+    : '';
+
+  if (status === 'synced') {
+    return {
+      badge: { cls: 'badge badge-approved', label: 'Apple synced' },
+      statusLine: appleSource?.checkedAt
+        ? `Apple Maps matched Admin (checked ${formatEasternWhen(appleSource.checkedAt)}).`
+        : 'Apple Maps matches Admin.',
+      diffsTitle: null,
+      diffs: [],
+      markDisabled: true,
+      markLabel: 'Apple is up to date',
+    };
+  }
+
+  if (status === 'out_of_sync') {
+    const liveDiffs = Array.isArray(appleSource?.diffs) ? appleSource.diffs : [];
+    const diffs = liveDiffs.length > 0 ? liveDiffs : changes;
+    const diffsTitle =
+      liveDiffs.length > 0
+        ? 'Apple Maps currently differs from Admin:'
+        : changes.length > 0
+          ? 'Changed since Apple was last updated:'
+          : null;
+    return {
+      badge: { cls: 'badge badge-warn', label: 'Apple needs update' },
+      statusLine: appleSource?.checkedAt
+        ? `Apple Maps differed from Admin (checked ${formatEasternWhen(appleSource.checkedAt)}). Use the three steps below to update Apple.`
+        : 'Apple Maps differs from Admin. Use the three steps below to update Apple.',
+      diffsTitle,
+      diffs,
+      markDisabled: false,
+      markLabel: 'I updated Apple',
+    };
+  }
+
+  if (status === 'pending') {
+    return {
+      badge: { cls: 'badge', label: 'Apple check pending' },
+      statusLine: apple.marked_at
+        ? `${intro} Marked updated by ${apple.marked_by ?? 'staff'}, ${formatEasternWhen(apple.marked_at)}. Click Check Apple now or wait for the morning check.`
+        : `${intro} Marked updated in Apple Business. Click Check Apple now or wait for the morning check.`,
+      diffsTitle: null,
+      diffs: [],
+      markDisabled: true,
+      markLabel: 'Marked updated',
+    };
+  }
+
+  if (status === 'error' || status === 'stale') {
+    const problem =
+      status === 'error'
+        ? `The last Apple Maps check failed.${markedTail} Click Check Apple now to try again.`
+        : `The last Apple Maps check is over 3 days old.${markedTail} Click Check Apple now to refresh.`;
+    if (apple.needs_update) {
+      return {
+        badge: { cls: 'badge badge-warn', label: 'Apple needs update' },
+        statusLine: problem,
+        diffsTitle: changes.length > 0 ? 'Changed since Apple was last updated:' : null,
+        diffs: changes,
+        markDisabled: false,
+        markLabel: 'I updated Apple',
+      };
+    }
+    return {
+      badge: { cls: 'badge', label: 'Apple not confirmed' },
+      statusLine: problem,
+      diffsTitle: null,
+      diffs: [],
+      markDisabled: apple.synced,
+      markLabel: apple.synced ? 'Marked updated' : 'I updated Apple',
+    };
+  }
+
+  const fallbackTail = apple.marked_at
+    ? `Last marked updated by ${apple.marked_by ?? 'staff'}, ${formatEasternWhen(apple.marked_at)}.`
+    : settingsSet && apple.synced
+      ? 'Marked up to date.'
+      : 'Use the three steps below after saving hours.';
+
+  if (!settingsSet) {
+    return {
+      badge: { cls: 'badge', label: 'Apple not confirmed' },
+      statusLine: `${intro} ${fallbackTail}`,
+      diffsTitle: null,
+      diffs: [],
+      markDisabled: false,
+      markLabel: 'I updated Apple',
+    };
+  }
+
+  if (apple.synced) {
+    return {
+      badge: { cls: 'badge badge-approved', label: 'Apple synced' },
+      statusLine: `${intro} ${fallbackTail}`,
+      diffsTitle: null,
+      diffs: [],
+      markDisabled: true,
+      markLabel: 'Apple is up to date',
+    };
+  }
+
+  if (apple.needs_update) {
+    return {
+      badge: { cls: 'badge badge-warn', label: 'Apple needs update' },
+      statusLine: `${intro} ${fallbackTail}`,
+      diffsTitle: changes.length > 0 ? 'Changed since Apple was last updated:' : null,
+      diffs: changes,
+      markDisabled: false,
+      markLabel: 'I updated Apple',
+    };
+  }
+
+  return {
+    badge: { cls: 'badge', label: 'Apple not confirmed' },
+    statusLine: `${intro} ${fallbackTail}`,
+    diffsTitle: null,
+    diffs: [],
+    markDisabled: false,
+    markLabel: 'I updated Apple',
+  };
+}
+
+/**
+ * Returns true when `nextCheckedAt` represents a newer Apple Maps check than `baselineCheckedAt`.
+ * Handles null baselines and unparseable strings safely.
+ * @param {string | null | undefined} nextCheckedAt
+ * @param {string | null | undefined} baselineCheckedAt
+ * @returns {boolean}
+ */
+export function isAppleCheckFresher(nextCheckedAt, baselineCheckedAt) {
+  if (!nextCheckedAt || typeof nextCheckedAt !== 'string') return false;
+  if (!baselineCheckedAt) return true;
+  const nextMs = Date.parse(nextCheckedAt);
+  const prevMs = Date.parse(baselineCheckedAt);
+  if (!Number.isNaN(nextMs) && !Number.isNaN(prevMs)) {
+    return nextMs > prevMs;
+  }
+  return nextCheckedAt !== baselineCheckedAt;
+}
+
+/**
+ * Toast message and tone after a live Apple Maps check lands.
+ * @param {string | null | undefined} status
+ * @returns {{ text: string, tone: 'ok' | 'error' }}
+ */
+export function appleCheckToast(status) {
+  if (status === 'synced') return { text: 'Apple Maps matches Admin.', tone: 'ok' };
+  if (status === 'out_of_sync') return { text: 'Apple Maps still shows different hours than Admin.', tone: 'error' };
+  if (status === 'error') return { text: 'Could not read Apple Maps right now. Try again in a moment.', tone: 'error' };
+  return { text: 'Checked Apple Maps.', tone: 'ok' };
+}

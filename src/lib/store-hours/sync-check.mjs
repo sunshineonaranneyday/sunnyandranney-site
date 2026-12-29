@@ -19,6 +19,9 @@ const WEEK_MON_FIRST = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 export const LOAD_ERROR_MESSAGE = 'Could not read the last check. Reload the page to try again.';
 export const WEBSITE_REBUILD_KEY = 'settings:hours-rebuild';
 export const DEFAULT_HOURS_SYNC_URL = 'https://hours-sync.soard.workers.dev';
+export const DEFAULT_GITHUB_REPO = 'sunshineonaranneyday/sunnyandranney-site';
+export const APPLE_HOURS_WORKFLOW = 'apple-hours.yml';
+const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 /** Debounced Pages deploy takes 15-30m plus ~2m build; after 60m an un-deployed rebuild is no longer pending. */
 export const REBUILD_PENDING_WINDOW_MS = 60 * 60 * 1000;
 /** Google Business Profile edits routinely take 1-30m to appear in Google Places API reads. */
@@ -354,6 +357,22 @@ function buildWebsiteSource(
 }
 
 /**
+ * Returns the canonical check timestamp for a parsed `settings:apple-hours` D1 row.
+ * Shared by `buildAppleSource` and `readAppleLastCheckedAtFromDb` so the UI and polling
+ * baseline can never drift.
+ * @param {{ kind: 'missing' | 'corrupt' | 'ok', data: any, updatedAt: string | null } | null | undefined} appleRow
+ * @returns {string | null}
+ */
+export function appleCheckedAt(appleRow) {
+  if (!appleRow || appleRow.kind !== 'ok') return appleRow?.updatedAt ?? null;
+  const appleState = appleRow.data;
+  if (appleState?.ok === false) {
+    return normalizeTimestamp(appleState.checkedAt) ?? appleRow.updatedAt;
+  }
+  return normalizeTimestamp(appleState?.readAt) ?? normalizeTimestamp(appleState?.checkedAt) ?? appleRow.updatedAt;
+}
+
+/**
  * Builds the Apple Maps row from its parsed D1 snapshot.
  */
 function buildAppleSource(adminHours, adminState, appleRow, today, nowMs) {
@@ -380,33 +399,34 @@ function buildAppleSource(adminHours, adminState, appleRow, today, nowMs) {
 
   if (appleRow.kind === 'missing') {
     if (adminState.settings.set && appleMarkedMs !== null) {
-      return { ...base, status: 'pending', note: 'Marked updated in Apple Business. Next check tomorrow morning.' };
+      return {
+        ...base,
+        status: 'pending',
+        note: 'Marked updated in Apple Business. Click Check Apple now or wait for the morning check.',
+      };
     }
     return { ...base, status: 'unknown', note: 'Apple Maps has not been checked yet.' };
   }
 
   const appleState = appleRow.data;
   const summary = appleWeekSummary(appleState.apple);
+  const checkedAt = appleCheckedAt(appleRow);
 
   if (appleState.ok === false) {
-    const attemptAt = normalizeTimestamp(appleState.checkedAt) ?? appleRow.updatedAt;
     const readAt = normalizeTimestamp(appleState.readAt);
     return {
       ...base,
       status: 'error',
       summary,
-      checkedAt: attemptAt,
-      lastReadAt: readAt && readAt !== attemptAt ? readAt : null,
-      note: 'We could not read Apple Maps on the last morning check. We will try again tomorrow.',
+      checkedAt,
+      lastReadAt: readAt && readAt !== checkedAt ? readAt : null,
+      note: 'We could not read Apple Maps on the last check. Click Check Apple now to try again.',
     };
   }
 
   if (!appleState.apple || typeof appleState.apple !== 'object') {
     return { ...base, status: 'error', note: 'Could not read the saved Apple Maps check.' };
   }
-
-  const checkedAt =
-    normalizeTimestamp(appleState.readAt) ?? normalizeTimestamp(appleState.checkedAt) ?? appleRow.updatedAt;
 
   if (!adminState.settings.set) {
     return { ...base, status: 'uncompared', summary, checkedAt };
@@ -434,7 +454,7 @@ function buildAppleSource(adminHours, adminState, appleRow, today, nowMs) {
       status: 'pending',
       summary,
       checkedAt,
-      note: 'Marked updated in Apple Business. Next check tomorrow morning.',
+      note: 'Marked updated in Apple Business. Click Check Apple now or wait for the morning check.',
     };
   }
 
@@ -622,6 +642,121 @@ export async function triggerLiveGoogleRefreshImpl(env, { fetchImpl = fetch, log
   } catch (err) {
     log.error('[store-hours] Live Google check request failed:', err);
     return { ok: false, status: 502, message: 'Could not reach Google right now. Try again in a moment.' };
+  }
+}
+
+/**
+ * Triggers the `apple-hours.yml` GitHub Action via `workflow_dispatch` so Apple Maps is read
+ * right now (maps.apple.com returns 403 to Cloudflare Workers directly, so the Action fetches
+ * Apple Maps and posts it to `hours-sync` `POST /apple`, updating D1 `settings:apple-hours`).
+ * @param {any} env
+ * @param {{ fetchImpl?: typeof fetch, log?: { error: (...a: any[]) => void } }} [options]
+ */
+export async function triggerLiveAppleRefreshImpl(env, { fetchImpl = fetch, log = console } = {}) {
+  const token = typeof env?.GITHUB_TOKEN === 'string' ? env.GITHUB_TOKEN.trim() : '';
+  if (!token) {
+    log.error('[store-hours] GITHUB_TOKEN is missing; cannot trigger live Apple check.');
+    return { ok: false, status: 503, message: 'Live Apple check is not configured on this server yet.' };
+  }
+  const rawRepo = typeof env?.GITHUB_REPO === 'string' && env.GITHUB_REPO.trim() ? env.GITHUB_REPO.trim() : DEFAULT_GITHUB_REPO;
+  if (!GITHUB_REPO_RE.test(rawRepo)) {
+    log.error(`[store-hours] Invalid GITHUB_REPO value: ${rawRepo}`);
+    return { ok: false, status: 503, message: 'Live Apple check is not configured properly on this server.' };
+  }
+  try {
+    const res = await fetchImpl(
+      `https://api.github.com/repos/${rawRepo}/actions/workflows/${APPLE_HOURS_WORKFLOW}/dispatches`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'sunnyandranney-admin',
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
+        body: JSON.stringify({ ref: 'main' }),
+        signal: AbortSignal.timeout(15_000),
+      },
+    );
+    if (res.status === 204 || res.ok) {
+      return { ok: true };
+    }
+    const detail = await res.text().catch(() => '');
+    log.error(`[store-hours] GitHub workflow_dispatch returned ${res.status}: ${detail.slice(0, 200)}`);
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        status: 502,
+        message: 'Could not start the Apple check. Ask Peter Ranney to check the setup.',
+      };
+    }
+    return { ok: false, status: 502, message: 'Could not start the Apple check right now. Try again in a moment.' };
+  } catch (err) {
+    log.error('[store-hours] Live Apple check dispatch failed:', err);
+    return { ok: false, status: 502, message: 'Could not start the Apple check right now. Try again in a moment.' };
+  }
+}
+
+/**
+ * Checks whether a recently dispatched `apple-hours.yml` run failed before posting to D1.
+ * Fails open (`'unknown'`) on any network/auth error so D1 polling stays authoritative.
+ * @param {any} env
+ * @param {string | null | undefined} sinceIso
+ * @param {{ fetchImpl?: typeof fetch, log?: { warn: (...a: any[]) => void } }} [options]
+ * @returns {Promise<'running' | 'completed' | 'failed' | 'unknown'>}
+ */
+export async function readAppleWorkflowRunStatusImpl(env, sinceIso, { fetchImpl = fetch, log = console } = {}) {
+  const token = typeof env?.GITHUB_TOKEN === 'string' ? env.GITHUB_TOKEN.trim() : '';
+  const sinceMs = parseMs(sinceIso);
+  if (!token || sinceMs === null) return 'unknown';
+  const rawRepo = typeof env?.GITHUB_REPO === 'string' && env.GITHUB_REPO.trim() ? env.GITHUB_REPO.trim() : DEFAULT_GITHUB_REPO;
+  if (!GITHUB_REPO_RE.test(rawRepo)) return 'unknown';
+  try {
+    const res = await fetchImpl(
+      `https://api.github.com/repos/${rawRepo}/actions/workflows/${APPLE_HOURS_WORKFLOW}/runs?event=workflow_dispatch&per_page=5`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'sunnyandranney-admin',
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
+        signal: AbortSignal.timeout(8_000),
+      },
+    );
+    if (!res.ok) return 'unknown';
+    const body = await res.json().catch(() => null);
+    const runs = Array.isArray(body?.workflow_runs) ? body.workflow_runs : [];
+    // Allow 15s clock skew between Cloudflare edge and GitHub's created_at timestamp
+    const match = runs.find((run) => {
+      const createdMs = parseMs(run?.created_at);
+      return createdMs !== null && createdMs >= sinceMs - 15_000;
+    });
+    if (!match) return 'running';
+    if (match.status !== 'completed') return 'running';
+    return match.conclusion === 'success' ? 'completed' : 'failed';
+  } catch (err) {
+    log.warn('[store-hours] Could not read Apple workflow run status:', err);
+    return 'unknown';
+  }
+}
+
+/**
+ * Reads the current `settings:apple-hours` check timestamp from D1 so the client can detect
+ * when a newly dispatched Apple Maps run finishes writing a fresher snapshot.
+ * @param {any} db
+ * @returns {Promise<string | null>}
+ */
+export async function readAppleLastCheckedAtFromDb(db) {
+  if (!db) return null;
+  try {
+    const row = await db
+      .prepare("SELECT value, updated_at FROM settings WHERE key = 'settings:apple-hours'")
+      .first();
+    return appleCheckedAt(parseSyncRow(row));
+  } catch {
+    return null;
   }
 }
 
